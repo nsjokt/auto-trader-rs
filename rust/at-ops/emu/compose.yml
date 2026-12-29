@@ -1,0 +1,24 @@
+# 봉 마감 에뮬레이터(at-ops clock)의 덮어쓰기: 운영 배선 그대로, 시계와 curl 과 자료 볼륨만 바꾼다. 볼륨 이름은 at-ops 가 환경 변수로 주고, 뜨기 전에 운영 것이 아닌지 확인한다.
+x-emu: &emu
+  build: !reset null
+  image: at-emu
+  restart: "no"
+  user: "0"
+  healthcheck: !reset null
+  environment:
+    LD_PRELOAD: /emu/shift.so
+    PATH: /emu:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    EMU_AHEAD_S: ${EMU_AHEAD_S:-0}
+    EMU_HOLD_S: ${EMU_HOLD_S:-0}
+  volumes: !override
+    - data:/app/data
+    - logs:/app/logs
+services:
+  marketdata: *emu
+  rustdesk: *emu
+  rustbot: *emu
+  rustguard: *emu
+  # 띄우지 않는다. .env 가 없는 사본에서도 배선이 읽히게
+  dashboard: {env_file: !reset null}
+  scheduler: {env_file: !reset null}
+  messenger: {env_file: !reset null}

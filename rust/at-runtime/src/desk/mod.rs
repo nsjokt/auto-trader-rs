@@ -1,0 +1,147 @@
+//! 데스크(at-bot desk, M102.1 ②) — 매매 밖에서 파이썬 봇이 하던 일: 알림(tell)·계좌 감시와 이자와 자산 기록(account)·생존 줄(alive).
+//! 원장 자리 duty:<묶음> 을 쥔 쪽만 한다 — 데스크를 갈아 끼우는 동안 둘이 돌아도 같은 알림·이자가 두 번 나가지 않게.
+//! 원장에는 자리 말고도 언제 끊겨도 되는 값만 둔다: 낙폭 상태(dd_guard)·마지막 거래(desk_trades)·막힘 알림(desk_blocks)·전한 상태(desk_tell).
+use crate::ledger::{Db, Ledger, Res};
+use crate::replay::iso_naive;
+use rusqlite::{params, OptionalExtension, Params, Row, Transaction};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+pub mod account;
+pub mod tell;
+
+pub const TTL_S: f64 = 30.0;            // 갱신이 이만큼 끊기면 자리가 빈다
+const BEAT_S: f64 = 10.0;
+const REST_S: f64 = 15.0;               // 실패한 묶음은 이만큼 쉬고 다시 해 본다. 대신할 프로그램은 없다 — 오류는 desk.status.json 과 알림으로 보인다
+
+/// 봇이 만들던 표(core/events·risk_state·engine_control·risk_manager 와 같은 모양). 빈 원장에서만 새로 생긴다.
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, event_type TEXT NOT NULL, engine TEXT, coin TEXT, severity TEXT DEFAULT 'info', message TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
+CREATE INDEX IF NOT EXISTS idx_events_engine ON events(engine);
+CREATE TABLE IF NOT EXISTS risk_state (id INTEGER PRIMARY KEY, trading_state TEXT NOT NULL DEFAULT 'ACTIVE', reason TEXT, updated_at TEXT NOT NULL, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS engine_control (engine_name TEXT PRIMARY KEY, strategy_type TEXT, exchange TEXT, coin TEXT, interval TEXT, active INTEGER NOT NULL DEFAULT 1,
+  effective_active INTEGER DEFAULT 1, regime_at TEXT, paused_at TEXT, paused_reason TEXT, circuit_breaker_count INTEGER NOT NULL DEFAULT 0, last_event_at TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS equity_snapshots (at TEXT NOT NULL, engine TEXT NOT NULL, capital REAL, unrealized REAL, equity REAL, reason TEXT, PRIMARY KEY (at, engine));";
+
+pub(crate) fn iso(t: f64) -> String { iso_naive((t * 1e6).round() as i64) }
+
+/// 엔진 하나의 명세(봇이 쓴 것)와 그 옆의 상태·전한 시각 파일.
+pub struct Spec { pub name: String, pub v: Value, path: PathBuf }
+impl Spec {
+    fn read(path: &Path) -> Res<Spec> {
+        let e = |x: String| format!("명세 {}: {x}", path.display());
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).map_err(|x| e(x.to_string()))?).map_err(|x| e(x.to_string()))?;
+        Ok(Spec { name: v["name"].as_str().ok_or_else(|| e("name 없음".into()))?.into(), v, path: path.into() })
+    }
+    fn beside(&self, ext: &str) -> PathBuf { PathBuf::from(self.path.to_string_lossy().replace(".spec.json", ext)) }
+    /// 전략 계좌에 드는 코인 엔진 — 주식(지갑 파일 따로)·수동 주문(state_dir, 원장 따로)은 아니다.
+    pub fn coin(&self) -> bool { self.v["seed_usd"].is_number() && !self.own() }
+    pub fn own(&self) -> bool { self.v["state_dir"].is_string() }
+    pub fn rust(&self) -> bool { self.v["runtime"] == "rust" }
+    fn text(&self, k: &str) -> Res<&str> { self.v[k].as_str().ok_or_else(|| format!("{}: 명세 {k} 없음", self.name)) }
+    fn num(&self, k: &str) -> Res<f64> { self.v[k].as_f64().ok_or_else(|| format!("{}: 명세 {k} 없음", self.name)) }
+    /// Rust 엔진이 적은 상태. 없음·깨짐·age 초보다 오래됨 = None — 부르는 쪽이 모두 '상태를 모름'으로 다룬다.
+    pub fn status(&self, now: f64, age: f64) -> Option<Value> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.beside(".status.json")).ok()?).ok()?;
+        (now - v["now"].as_f64()? < age).then_some(v)
+    }
+}
+
+pub struct Cfg { pub specs: Vec<PathBuf>, pub state: PathBuf, pub logs: PathBuf, pub owner: String, pub duties: Vec<String> }
+struct Duty { name: String, held: bool, beat: f64, rest: f64, error: Option<String> }
+/// 한 묶음이 한 번 도는 데 필요한 것.
+pub struct Cx<'a> { pub l: &'a Ledger, pub specs: &'a [Spec], pub state: &'a Path, pub now: f64 }
+
+pub struct Desk { cfg: Cfg, l: Ledger, specs: Vec<Spec>, read_at: f64, duties: Vec<Duty>, tell: tell::Tell, account: account::Account, fx: Box<dyn Fn() -> Res<f64>>, said: f64 }
+
+impl Desk {
+    /// fx = 원/달러(지갑 점검의 원화 환산).
+    pub fn new(cfg: Cfg, fx: Box<dyn Fn() -> Res<f64>>) -> Res<Desk> {
+        if let Some(x) = cfg.duties.iter().find(|d| !["tell", "account", "alive"].contains(&d.as_str())) { return Err(format!("--duties 모름 {x}")) }
+        if cfg.duties.is_empty() || cfg.specs.is_empty() { return Err("--duties·--specs 가 비었음".into()) }
+        let l = Ledger::open(&cfg.state.join("trades.db"), &cfg.state.join("paper_state.db"))?;
+        l.write(Db::Trades, Box::new(|t| {
+            t.execute_batch(SCHEMA)?;
+            t.execute("INSERT OR IGNORE INTO risk_state (id, trading_state, reason, updated_at, updated_by) VALUES (1, 'ACTIVE', 'init', ?, 'bot_internal')", [iso(crate::ledger::now_s())])
+        }))?;
+        let duties = cfg.duties.iter().map(|d| Duty { name: d.clone(), held: false, beat: f64::NEG_INFINITY, rest: f64::NEG_INFINITY, error: None }).collect();
+        Ok(Desk { cfg, l, specs: vec![], read_at: f64::NEG_INFINITY, duties, tell: Default::default(), account: Default::default(), fx, said: f64::NEG_INFINITY })
+    }
+
+    /// 1초마다. 일마다의 간격은 각 묶음이 센다.
+    pub fn step(&mut self, now: f64) {
+        if now - self.read_at >= 60.0 {
+            let (good, bad): (Vec<_>, Vec<_>) = self.cfg.specs.iter().map(|p| Spec::read(p)).partition(|r| r.is_ok());
+            for e in bad.into_iter().filter_map(Result::err) { eprintln!("오류: {e}") }
+            if good.len() == self.cfg.specs.len() || self.specs.is_empty() { self.specs = good.into_iter().filter_map(Result::ok).collect() }      // 하나를 못 읽으면 앞의 것 그대로 — 그 엔진만 빠진 채로 돌지 않는다
+            if self.specs.len() == self.cfg.specs.len() { self.read_at = now }
+        }
+        for d in &mut self.duties {
+            if now < d.rest { continue }
+            let r = (|| {
+                if self.specs.len() != self.cfg.specs.len() { return Err("못 읽은 명세가 있음".to_string()) }
+                if now - d.beat >= BEAT_S { d.held = self.l.lease_acquire(&format!("duty:{}", d.name), &self.cfg.owner, now, TTL_S)?; d.beat = now }
+                if !d.held { return Ok(()) }
+                let cx = Cx { l: &self.l, specs: &self.specs, state: &self.cfg.state, now };
+                match d.name.as_str() { "tell" => self.tell.step(&cx), "account" => self.account.step(&cx, &*self.fx), _ => self.tell.alive(&cx, &self.cfg.logs) }
+            })();
+            if let Err(e) = &r {
+                eprintln!("오류: {} — {e} · {REST_S:.0}초 뒤 다시", d.name);
+                if d.error.as_ref() != Some(e) { say(&self.cfg.state, now, "error", &format!("rustdesk: {} 실패 — {e}. 될 때까지 다시 해 본다(그동안 이 일은 멈춰 있다)", d.name)) }
+                (d.held, d.beat, d.rest) = (false, f64::NEG_INFINITY, now + REST_S);
+            }
+            d.error = r.err();
+        }
+        if now - self.said >= BEAT_S {
+            self.said = now;
+            let v = json!({"now": now, "owner": self.cfg.owner, "held": self.duties.iter().filter(|d| d.held).map(|d| &d.name).collect::<Vec<_>>(),
+                           "errors": self.duties.iter().filter_map(|d| d.error.as_ref().map(|e| (d.name.clone(), Value::from(e.as_str())))).collect::<serde_json::Map<_, _>>()});
+            if let Err(e) = put(&self.cfg.state.join("desk.status.json"), &v) { eprintln!("오류: {e}") }
+        }
+    }
+}
+
+/// 파일 하나를 통째로 바꿔 단다(읽는 쪽이 반쯤 쓴 것을 보지 않게).
+pub(crate) fn put(p: &Path, v: &Value) -> Res<()> {
+    let tmp = p.with_extension("desk.tmp");
+    std::fs::write(&tmp, format!("{v}\n")).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+const OUTBOX_MAX: usize = 200;          // core/alerts.OUTBOX_MAX. 긴급은 안 막는다 — 전량 정지·차단기는 한 번만 일어나 다시 알릴 기회가 없다
+static SEQ: AtomicU32 = AtomicU32::new(0);
+/// 알림 하나 = 보관함 파일 하나(core/alerts._outbox_put 과 같은 모양). 예약 작업 alertflush 가 1분마다 보낸다.
+pub fn alert(state: &Path, now: f64, level: &str, text: &str) -> Res<()> {
+    let d = state.join("alert_outbox");
+    let e = |x: std::io::Error| format!("알림 보관함 {}: {x}", d.display());
+    std::fs::create_dir_all(&d).map_err(e)?;
+    if level != "emergency" && std::fs::read_dir(&d).map_err(e)?.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")).count() >= OUTBOX_MAX { return Err(format!("알림 보관함이 가득 참 — 못 남김: {text}")) }
+    let name = d.join(format!("{:013}_desk{}_{:06}", (now * 1000.0) as i64, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));      // 컨테이너마다 1번 프로세스라 이름에 desk 를 넣는다
+    let tmp = name.with_extension("tmp");
+    std::fs::write(&tmp, json!({"t": now, "level": level, "text": text, "source": "auto_trader"}).to_string()).and_then(|_| std::fs::rename(&tmp, name.with_extension("json"))).map_err(e)
+}
+/// 이미 일어난 일의 알림: 못 남겨도 일을 되돌리지 않는다.
+pub(crate) fn say(state: &Path, now: f64, level: &str, text: &str) { if let Err(e) = alert(state, now, level, text) { eprintln!("오류: {e}") } }
+
+/// 사건 한 줄(core/events.record).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn event(t: &Transaction, now: f64, kind: &str, engine: Option<&str>, coin: Option<&str>, severity: &str, message: &str, data: &Value) -> rusqlite::Result<usize> {
+    t.execute("INSERT INTO events (timestamp, event_type, engine, coin, severity, message, data) VALUES (?, ?, ?, ?, ?, ?, ?)", params![iso(now), kind, engine, coin, severity, message, (!data.is_null()).then(|| data.to_string())])
+}
+
+impl Ledger {
+    pub(crate) fn rows<T, P: Params>(&self, sql: &str, p: P, f: impl FnMut(&Row) -> rusqlite::Result<T>) -> Res<Vec<T>> {
+        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let mut q = self.read.prepare_cached(sql).map_err(e)?;
+        let v = q.query_map(p, f).map_err(e)?.collect::<rusqlite::Result<Vec<T>>>().map_err(e);
+        v
+    }
+    pub(crate) fn one<P: Params>(&self, sql: &str, p: P) -> Res<f64> { self.read.query_row(sql, p, |r| r.get(0)).map_err(|x| format!("원장 읽기: {x}")) }
+    /// 계좌 상태(상태, 이유, 건 사람).
+    pub(crate) fn trading_state(&self) -> Res<(String, String, String)> {
+        self.read.query_row("SELECT trading_state, COALESCE(reason, '?'), COALESCE(updated_by, '?') FROM risk_state WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional().map_err(|x| format!("원장 읽기: {x}")).map(|r| r.unwrap_or(("ACTIVE".into(), "default".into(), "?".into())))
+    }
+}

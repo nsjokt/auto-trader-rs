@@ -1,0 +1,152 @@
+# 마켓 캘린더 — 수동 큐레이션 이벤트 + 주식 watchlist (#521)
+#
+# ⚠️ OBSERVATION-ONLY: 이 파일의 어떤 이벤트도 거래 게이트가 아니다. 다가오는 고변동성
+#    구간을 *보여줄* 뿐, 자동으로 포지션을 만들거나 막지 않는다. 노출 조정은 사람의 판단.
+#
+# 역할: FRED API가 자동으로 주는 미국 경제지표(CPI/고용/GDP/PCE/PPI/소매) 외, 무료 API가
+#       부실한 항목을 명시 큐레이션 — FOMC/BOK 금리결정, 토큰 언락, 반감기 등.
+#
+# 형식 (events 각 항목):
+#   - date: "YYYY-MM-DD"  category: macro|coin|stock  title: "..."   (필수)
+#     importance: high|medium|low / symbol / time_kst / detail        (선택)
+#
+# 날짜 출처: FOMC=federalreserve.gov/monetarypolicy/fomccalendars.htm (2026 확정, 결정일=둘째날)
+#            BOK =bok.or.kr 2026 일정 (2026-07-16만 공식 확인; 그 외 회의월은 추정이라 미기입)
+
+# 주식 관측 watchlist (yfinance 실적 발표일 자동 — Phase 0, 관측 전용)
+stock_tickers: [AAPL, MSFT, NVDA, GOOGL, META, AMZN, TSLA]
+
+events:
+  # ── 매크로: FOMC 금리 결정 (2026 확정, 결정일 = 2일 회의의 둘째 날) ──
+  - date: "2026-06-17"
+    category: macro
+    title: "FOMC 금리 결정"
+    importance: high
+    time_kst: "03:00"
+    detail: "미 연준 FOMC (federalreserve.gov 2026 확정)"
+  - date: "2026-07-29"
+    category: macro
+    title: "FOMC 금리 결정"
+    importance: high
+    time_kst: "03:00"
+    detail: "미 연준 FOMC (federalreserve.gov 2026 확정)"
+  - date: "2026-09-16"
+    category: macro
+    title: "FOMC 금리 결정"
+    importance: high
+    time_kst: "03:00"
+    detail: "미 연준 FOMC (federalreserve.gov 2026 확정)"
+  - date: "2026-10-28"
+    category: macro
+    title: "FOMC 금리 결정"
+    importance: high
+    time_kst: "03:00"
+    detail: "미 연준 FOMC (federalreserve.gov 2026 확정)"
+  - date: "2026-12-09"
+    category: macro
+    title: "FOMC 금리 결정"
+    importance: high
+    time_kst: "03:00"
+    detail: "미 연준 FOMC (federalreserve.gov 2026 확정)"
+
+  # ── 매크로: 한국은행 기준금리 (2026-07-16만 공식 확인) ──
+  - date: "2026-07-16"
+    category: macro
+    title: "한국은행 기준금리 결정"
+    importance: medium
+    detail: "BOK 금통위 통화정책방향 (bok.or.kr 2026 확정). 8/10/11월 회의는 날짜 미확정"
+
+  # ── 코인: 반감기 (블록높이 진행에 따라 변동, 추정) ──
+  - date: "2028-04-20"
+    category: coin
+    title: "비트코인 4차 반감기 (추정)"
+    importance: high
+    symbol: "BTC"
+    detail: "블록 보상 반감. 정확 일자는 블록높이 진행에 따라 변동"
+
+  # ── 코인 토큰 언락: 무료 API 부실 → 프로젝트 공식 채널 확인 후 아래 형식으로 추가 ──
+  #   - date: "2026-07-01"
+  #     category: coin
+  #     title: "ARB 토큰 언락"
+  #     importance: medium
+  #     symbol: "ARB"
+  #     detail: "베스팅 대규모 언락 = 공급 충격 가능 (공식 일정 검증 후 기입)"
+
+  # ── 파생 만기(네 마녀의 날/크립토 분기만기) — 관측 전용, 등폭락 신화 반증(2026-07-04 이벤트스터디) ──
+  - date: "2026-09-18"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2026-09-25"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+  - date: "2026-12-18"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2026-12-25"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+  - date: "2027-03-19"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2027-03-26"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+  - date: "2027-06-18"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2027-06-25"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+  - date: "2027-09-17"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2027-09-24"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+  - date: "2027-12-17"
+    category: stock
+    title: "네 마녀의 날(quad witching)"
+    importance: medium
+    detail: "주가지수 선물·옵션·개별주 선옵 동시만기(셋째 금). 실측: 일봉 등폭락 아님·변동성 0.93x(핀닝)·일중 churn만"
+  - date: "2027-12-31"
+    category: coin
+    title: "크립토 분기 만기(CME·Deribit)"
+    importance: medium
+    detail: "BTC/ETH 분기 선물·옵션 만기(마지막 금). 실측(2020-26): 변동성 미상승(0.86-0.96x)·만기발 크래시 없음·post5 약양(무의미 t<1.4)"
+
+  # ── 대통령 선거 사이클/반감기 — 관측 전용 (2026-07-04 이벤트스터디: 주식 Y3 선거전 +14% t3.82 유의·Y2 중간 최약; 크립토는 반감기 교란로 귀속불가) ──
+  - date: "2026-11-03"
+    category: macro
+    title: "미국 중간선거 (Y2 사이클)"
+    importance: high
+    detail: "선거사이클 Y2 중간선거년=주식 역사적 최약(1929+ mean+3.6%)·후반 바닥 잦음→Y3 선거전 랠리. 크립토 2026 YTD -32%(반감기 쿨다운과 교란). 관측만"
+  - date: "2028-04-01"
+    category: coin
+    title: "BTC 4차 반감기 (예상)"
+    importance: high
+    detail: "크립토 4년 패턴의 실제 드라이버(선거 아님). 블록높이 기반 ~2028-04. 관측만·거래 미배선"
+  - date: "2028-11-07"
+    category: macro
+    title: "미국 대선 (Y4 사이클)"
+    importance: high
+    detail: "선거사이클 Y4 선거년. 직전 Y3(2027)=주식 역사적 최강(+14% t3.82). 관측만"

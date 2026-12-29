@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 916" role="img" aria-label="The path of one bar in ten steps: fetch, lease and bars, decide, order fill record">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;fill:#8b949e}
+.l{font-size:11.5px;fill:#8b949e}.n{font-size:13px;fill:#8b949e}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.host{fill:#0d1117;stroke:#30363d}.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="916" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">The path of one bar</text>
+<text class="hs" x="40" y="66">From the exchange to the ledger. Replay and settlement take the same path with a simulated clock.</text>
+<text class="l" x="40" y="118" text-anchor="start">1  FETCH</text>
+<path d="M40 126H920" stroke="#30363d"/>
+<rect class="card" x="40" y="136" width="880" height="52" rx="8"/><circle cx="68" cy="162" r="13" fill="none" stroke="#6e7681" stroke-width="1.5"/>
+<text class="s" x="68" y="167" text-anchor="middle">1</text>
+<text class="t" x="96" y="167" text-anchor="start">Ask for missing bars, 8 s after the close</text>
+<text class="s" x="904" y="167" text-anchor="end">marketdata → exchange</text>
+<rect class="card" x="40" y="198" width="880" height="52" rx="8"/><circle cx="68" cy="224" r="13" fill="none" stroke="#6e7681" stroke-width="1.5"/>
+<text class="s" x="68" y="229" text-anchor="middle">2</text>
+<text class="t" x="96" y="220" text-anchor="start">Bars</text>
+<text class="s" x="904" y="220" text-anchor="end">exchange → marketdata</text>
+<text class="s" x="96" y="239" text-anchor="start">Only bars that pass the gate are stored. Confirmed bars are never rewritten.</text>
+<text class="l" x="40" y="282" text-anchor="start">2  LEASE AND BARS</text>
+<path d="M40 290H920" stroke="#30363d"/>
+<rect class="card" x="40" y="300" width="880" height="52" rx="8"/><circle cx="68" cy="326" r="13" fill="none" stroke="#6e7681" stroke-width="1.5"/>
+<text class="s" x="68" y="331" text-anchor="middle">3</text>
+<text class="t" x="96" y="322" text-anchor="start">Renew the lease</text>
+<text class="s" x="904" y="322" text-anchor="end">run loop → ledger</text>
+<text class="s" x="96" y="341" text-anchor="start">If the lease is lost, this engine stops deciding.</text>
+<rect class="card" x="40" y="362" width="880" height="52" rx="8"/><circle cx="68" cy="388" r="13" fill="none" stroke="#6e7681" stroke-width="1.5"/>
+<text class="s" x="68" y="393" text-anchor="middle">4</text>
+<text class="t" x="96" y="384" text-anchor="start">Read closed bars</text>
+<text class="s" x="904" y="384" text-anchor="end">run loop → marketdata</text>
+<text class="s" x="96" y="403" text-anchor="start">A bar later than 20 s is still judged for the same close when it arrives.</text>
+<text class="l" x="40" y="446" text-anchor="start">3  DECIDE</text>
+<path d="M40 454H920" stroke="#30363d"/>
+<rect class="card" x="40" y="464" width="880" height="52" rx="8"/><circle cx="68" cy="490" r="13" fill="none" stroke="#6e7681" stroke-width="1.5"/>
+<text class="s" x="68" y="495" text-anchor="middle">5</text>
+<text class="t" x="96" y="486" text-anchor="start">Exit guard, then the bar decision</text>
+<text class="s" x="904" y="486" text-anchor="end">run loop → engine</text>
+<text class="s" x="96" y="505" text-anchor="start">Order of precedence: shutdown or lost lease &gt; exit guard &gt; bar decision.</text>
+<text class="l" x="40" y="548" text-anchor="start">4  ORDER · FILL · RECORD</text>
+<path d="M40 556H920" stroke="#30363d"/>
+<rect class="card" x="40" y="566" width="880" height="52" rx="8"/><circle cx="68" cy="592" r="13" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+<text class="s" x="68" y="597" text-anchor="middle">6</text>
+<text class="t" x="96" y="588" text-anchor="start">Record the order as &#x27;sending&#x27;</text>
+<text class="s" x="904" y="588" text-anchor="end">engine → ledger</text>
+<text class="s" x="96" y="607" text-anchor="start">If the record fails, nothing is sent.</text>
+<rect class="card" x="40" y="628" width="880" height="52" rx="8"/><circle cx="68" cy="654" r="13" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+<text class="s" x="68" y="659" text-anchor="middle">7</text>
+<text class="t" x="96" y="659" text-anchor="start">Fill</text>
+<text class="s" x="904" y="659" text-anchor="end">engine → paper wallet</text>
+<rect class="card" x="40" y="690" width="880" height="52" rx="8"/><circle cx="68" cy="716" r="13" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+<text class="s" x="68" y="721" text-anchor="middle">8</text>
+<text class="t" x="96" y="712" text-anchor="start">Ask for the order book</text>
+<text class="s" x="904" y="712" text-anchor="end">paper wallet → marketdata</text>
+<text class="s" x="96" y="731" text-anchor="start">Service down: read the exchange directly. Both fail: error, no entry.</text>
+<rect class="card" x="40" y="752" width="880" height="52" rx="8"/><circle cx="68" cy="778" r="13" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+<text class="s" x="68" y="783" text-anchor="middle">9</text>
+<text class="t" x="96" y="774" text-anchor="start">Price · size · fee</text>
+<text class="s" x="904" y="774" text-anchor="end">paper wallet → engine</text>
+<text class="s" x="96" y="793" text-anchor="start">Unknown result: query only, never resend.</text>
+<rect class="card" x="40" y="814" width="880" height="52" rx="8"/><circle cx="68" cy="840" r="13" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+<text class="s" x="68" y="845" text-anchor="middle">10</text>
+<text class="t" x="96" y="836" text-anchor="start">Fill · wallet · position</text>
+<text class="s" x="904" y="836" text-anchor="end">engine → ledger</text>
+<text class="s" x="96" y="855" text-anchor="start">One transaction; returned after the commit is confirmed.</text>
+</svg>

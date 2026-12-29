@@ -1,0 +1,233 @@
+//! 원장·상태 파일을 읽기만 하는 곳. 표를 만들지도 고치지도 않는다.
+use crate::ctx::{each, files, json_file, name, Ctx};
+use at_runtime::data::Res;
+use rusqlite::{types::ValueRef, Connection, OpenFlags, Params};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// 지갑을 갈라 놓은 날 — 이 앞의 모의매매 기록은 여러 전략의 돈이 섞여 있어 성과로 세지 않는다.
+pub const SINCE: &str = "2026-11-21T00:00:00";
+/// 거래가 아닌 줄(이자·이자 기준점·자금 조정)을 뺀다.
+pub const REAL: &str = "trade_type NOT IN ('floor', 'floor_anchor', 'adjustment')";
+/// 맥이 직접 돌리는 LLM 판단 장부(원장 밖)와 화면에 적는 이름.
+pub const JUDGES: [(&str, &str); 4] = [("live_judge", "LLM 실시간 판단 (관찰)"), ("live_judge_us", "LLM 실시간 판단 — 미국 주식 (관찰)"), ("live_judge_pos", "LLM 실시간 판단 — 보유 정보 변형 (관찰)"), ("live_judge_sns", "LLM 실시간 판단 — Bluesky 변형 (관찰)")];
+
+pub fn db_error(e: rusqlite::Error) -> String { eprintln!("원장 읽기: {e}"); "원장을 못 읽음".into() }      // 원문에는 경로가 섞인다
+
+/// 파일이 없으면 None. wait = 쓰는 중일 때 기다릴 초.
+pub fn open(p: &Path, wait: f64) -> Res<Option<Connection>> {
+    if !p.exists() { return Ok(None) }
+    let c = Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(db_error)?;
+    c.busy_timeout(Duration::from_secs_f64(wait)).map_err(db_error)?;
+    Ok(Some(c))
+}
+pub fn main_db(cx: &Ctx) -> Res<Connection> { open(&cx.root.join("data/trades.db"), 5.0)?.ok_or("원장 파일이 없음".into()) }
+
+/// 표는 쓰는 프로그램이 처음 적을 때 생긴다 → 표가 없는 것은 '아직 기록 없음'이고, 물어보기에 실패한 것은 오류다.
+pub fn has(c: &Connection, table: &str) -> Res<bool> { c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(db_error) }
+
+/// 줄마다 {열 이름: 값}.
+pub fn rows(c: &Connection, sql: &str, args: impl Params) -> Res<Vec<Map<String, Value>>> {
+    let mut st = c.prepare(sql).map_err(db_error)?;
+    let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let got = st.query_map(args, |r| cols.iter().enumerate().map(|(i, k)| Ok((k.clone(), match r.get_ref(i)? {
+        ValueRef::Integer(n) => json!(n), ValueRef::Real(x) => json!(x), ValueRef::Text(t) => json!(String::from_utf8_lossy(t)), _ => Value::Null,
+    }))).collect()).map_err(db_error)?;
+    got.collect::<Result<_, _>>().map_err(db_error)
+}
+/// 첫 줄 첫 칸.
+pub fn one(c: &Connection, sql: &str, args: impl Params) -> Res<Value> { Ok(rows(c, sql, args)?.into_iter().next().and_then(|r| r.into_iter().next()).map_or(Value::Null, |x| x.1)) }
+pub fn arr(v: Vec<Map<String, Value>>) -> Value { v.into_iter().map(Value::Object).collect() }
+
+/// 원장의 metadata·engine_state: JSON 이거나 파이썬 표기({'a': None}). 안 적은 칸은 빈 것, 적혔는데 못 읽으면 그렇다고 — 거래의 사유 칸에 그대로 보인다.
+pub fn meta(raw: &Value) -> Value {
+    let s = raw.as_str().unwrap_or("");
+    if s.trim().is_empty() { return json!({}) }
+    let v = serde_json::from_str(s).ok().or_else(|| { let mut p = Lit { s: s.as_bytes(), i: 0 }; let v = p.value(0)?; p.gap(); (p.i == s.len()).then_some(v) });
+    v.filter(Value::is_object).unwrap_or(json!({"reason": "기록을 못 읽음", "error": "기록을 못 읽음"}))
+}
+
+struct Lit<'a> { s: &'a [u8], i: usize }
+impl Lit<'_> {
+    fn gap(&mut self) { while self.s.get(self.i).is_some_and(u8::is_ascii_whitespace) { self.i += 1 } }
+    fn eat(&mut self, c: u8) -> bool { self.gap(); let ok = self.s.get(self.i) == Some(&c); self.i += ok as usize; ok }
+    fn value(&mut self, depth: usize) -> Option<Value> {
+        if depth > 32 { return None }
+        self.gap();
+        match *self.s.get(self.i)? {
+            b'{' => {
+                self.i += 1;
+                let mut m = Map::new();
+                while !self.eat(b'}') {
+                    let k = match self.value(depth + 1)? { Value::String(k) => k, Value::Number(n) => n.to_string(), _ => return None };
+                    if !self.eat(b':') { return None }
+                    m.insert(k, self.value(depth + 1)?);
+                    if !self.eat(b',') { if self.eat(b'}') { break } return None }
+                }
+                Some(Value::Object(m))
+            }
+            c @ (b'[' | b'(') => {
+                self.i += 1;
+                let (end, mut a) = (if c == b'[' { b']' } else { b')' }, vec![]);
+                while !self.eat(end) {
+                    a.push(self.value(depth + 1)?);
+                    if !self.eat(b',') { if self.eat(end) { break } return None }
+                }
+                Some(Value::Array(a))
+            }
+            q @ (b'\'' | b'"') => { self.i += 1; self.text(q) }
+            _ => {
+                let from = self.i;
+                while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(c)) { self.i += 1 }
+                match std::str::from_utf8(&self.s[from..self.i]).ok()? {
+                    "None" => Some(Value::Null), "True" => Some(json!(true)), "False" => Some(json!(false)),
+                    n if n.contains(|c: char| c.is_ascii_digit()) => n.parse::<i64>().map(|x| json!(x)).or(n.parse::<f64>().map(|x| json!(x))).ok(),
+                    _ => None,      // datetime(...)·nan 등
+                }
+            }
+        }
+    }
+    fn text(&mut self, q: u8) -> Option<Value> {
+        let mut out = vec![];
+        loop {
+            let c = *self.s.get(self.i)?;
+            self.i += 1;
+            if c == q { return String::from_utf8(out).ok().map(Value::String) }
+            if c != b'\\' { out.push(c); continue }
+            let e = *self.s.get(self.i)?;
+            self.i += 1;
+            let hex = match e { b'n' => { out.push(b'\n'); continue } b'r' => { out.push(b'\r'); continue } b't' => { out.push(b'\t'); continue } b'x' => 2, b'u' => 4, b'U' => 8, b'\\' | b'\'' | b'"' => { out.push(e); continue } _ => return None };
+            let n = u32::from_str_radix(std::str::from_utf8(self.s.get(self.i..self.i + hex)?).ok()?, 16).ok()?;
+            self.i += hex;
+            out.extend(char::from_u32(n)?.to_string().as_bytes());
+        }
+    }
+}
+
+pub fn side(m: &Value, first: &str, then: &str) -> &'static str {
+    let s = m[first].as_str().or(m[then].as_str()).unwrap_or("").to_lowercase();
+    if s.contains("long") || s.contains("buy") { "long" } else if s.contains("short") || s.contains("sell") { "short" } else { "?" }
+}
+/// 비었거나 0 인 것을 건너뛰고 첫 값.
+pub fn first<'a>(m: &'a Value, keys: &[&str]) -> &'a Value { keys.iter().map(|k| &m[k]).find(|v| !v.is_null() && *v != "" && v.as_f64() != Some(0.0)).unwrap_or(&Value::Null) }
+/// 원장의 시각(UTC, 소수 초가 붙기도 한다) → 2026-12-26T01:02:03Z
+pub fn at_z(v: &Value) -> Value { v.as_str().filter(|s| !s.is_empty()).map_or(Value::Null, |s| json!(format!("{}Z", s.get(..19).unwrap_or(s).replacen(' ', "T", 1)))) }
+
+/// 지갑을 가른 뒤의 코인 실현 거래, 청산 순.
+pub fn trades(c: &Connection) -> Res<Vec<Map<String, Value>>> { rows(c, &format!("SELECT engine, symbol, opened_at, closed_at, size_usd, pnl_usd, metadata FROM trades WHERE closed_at >= ? AND {REAL} ORDER BY closed_at"), [SINCE]) }
+
+/// 끝난 주문이 아닌데 결과를 모르는 것. 엔진이 살아 있을 때의 줄만 믿는다(멈춘 엔진의 줄은 옛 그림이다).
+pub fn unknown_orders(c: &Connection, alive: impl Fn(&str) -> bool) -> Res<Vec<Value>> {
+    if !has(c, "orders")? { return Ok(vec![]) }
+    Ok(rows(c, "SELECT engine, symbol, side, purpose, state, sent_at FROM orders WHERE state IN ('unknown', 'partial')", [])?.into_iter().filter(|r| r["engine"].as_str().is_some_and(&alive)).map(Value::Object).collect())
+}
+
+/// 배치 목록의 한 줄. aux = 주식 엔진(장부가 원장 밖, state = 상태 파일).
+pub struct Seat { pub engine: String, pub strategy: String, pub label: String, pub aux: bool, pub ok: bool, pub state: Option<PathBuf>, pub legs: Value }
+pub fn roster(cx: &Ctx, c: &Connection) -> Res<Vec<Seat>> {
+    if !has(c, "deploy_roster")? { return Ok(vec![]) }
+    let s = |r: &Map<String, Value>, k: &str| r[k].as_str().unwrap_or("").to_string();
+    Ok(rows(c, "SELECT engine_name, strategy, aux, status, state_path, group_label, legs FROM deploy_roster", [])?.iter().map(|r| {
+        let (engine, aux, mut group) = (s(r, "engine_name"), r["aux"] == 1, s(r, "group_label"));
+        if group.is_empty() { group = s(r, "strategy") }
+        let label = if aux { group } else { label(&engine, &group) };
+        // 다리를 못 읽은 엔진의 보유는 노출 표에서 '모름'으로 따로 센다
+        Seat { label, aux, strategy: s(r, "strategy"), ok: r["status"] == "ok", legs: serde_json::from_str(&s(r, "legs")).unwrap_or(Value::Null), state: r["state_path"].as_str().filter(|p| !p.is_empty()).map(|p| cx.root.join(p)), engine }
+    }).collect())
+}
+/// Name starts of retired engines whose rows stay in the ledger (no registration any more).
+const RETIRED: [&str; 1] = ["stable_kimp_upbit_usdt_"];
+/// A retired engine — its rows are hedge rows (the engine detail's `hedge` flag).
+pub fn retired(engine: &str) -> bool { RETIRED.iter().any(|p| engine.starts_with(p)) }
+/// 엔진 이름 → 화면에 적는 이름. 묶음 이름 뒤에, 엔진 이름에서 전략·거래소 부분을 뗀 꼬리를 붙인다.
+pub fn label(engine: &str, group: &str) -> String {
+    let tail = at_engines::registry::strategies().iter().map(|s| s.prefix).filter(|p| !p.is_empty()).chain(RETIRED).find_map(|p| engine.strip_prefix(p)).unwrap_or(engine);
+    let tail = tail.replace('_', " ").to_uppercase();
+    match tail.as_str() { "MULTI 1D" | "EVENT 1D" | "US" | "1D" | "" => group.into(), t => match t.strip_suffix(" NORMAL") { Some(t) => format!("{group} {t} (normal)"), None => format!("{group} {t}") } }
+}
+/// 목록에 없는 엔진은 이름 그대로.
+pub fn label_of(seats: &[Seat], engine: &str) -> String { seats.iter().find(|s| s.engine == engine).map_or(engine.into(), |s| s.label.clone()) }
+
+/// 1분 넘게 안 바뀐 상태는 낡은 것(stale) — 옛 값을 지금 값처럼 보이지 않게. 적은 시각을 모르는 것도 낡은 것이다.
+pub fn aged(cx: &Ctx, mut d: Value) -> Value {
+    let age = d["now"].as_f64().map(|t| cx.now() - t);
+    d["age_s"] = json!(age.map(|a| (a * 10.0).round() / 10.0));
+    d["stale"] = json!(age.is_none_or(|a| a > 60.0));
+    d
+}
+/// 매매 프로그램이 쓰는 엔진별 상태. 못 읽은 파일도 그 엔진의 줄로 남는다(멈춤 + 까닭) — 빠지면 '문제 없음'으로 보인다.
+pub fn status(cx: &Ctx) -> Res<BTreeMap<String, Value>> {
+    Ok(files(&cx.root.join("data/rust"), ".status.json")?.iter().filter_map(|p| {
+        let broken = |e: String| json!({"engine": name(p).trim_end_matches(".status.json"), "fault": e});
+        let d = match json_file(p) { Ok(None) => return None, Ok(Some(d)) if d["engine"].as_str().is_some_and(|e| !e.is_empty()) => d, Ok(_) => broken("상태 파일에 엔진 이름이 없음".into()), Err(e) => broken(e) };      // None = 목록을 읽은 사이에 지워진 것
+        Some((d["engine"].as_str().unwrap_or("").to_string(), aged(cx, d)))
+    }).collect())
+}
+pub fn live(d: &Value) -> bool { d["stale"] == false && d["state"] == "running" }
+/// (엔진 → 명세, 못 읽은 명세 이름들)
+pub fn specs(cx: &Ctx) -> (BTreeMap<String, Value>, Vec<String>) {
+    let (mut ok, mut lost) = (BTreeMap::new(), vec![]);
+    let l = files(&cx.root.join("data/rust"), ".spec.json").unwrap_or_else(|e| { lost.push(e); vec![] });
+    for p in l {
+        match json_file(&p).ok().flatten().and_then(|d| Some((d["name"].as_str().filter(|n| !n.is_empty())?.to_string(), d))) { Some((_, d)) if d["runtime"].as_str().is_some_and(|r| r != "rust") => {}      // a resting engine (switched off in the config, at-engines boot.rs retire) — not one of the running engines
+            Some((n, d)) => { ok.insert(n, d); } None => lost.push(name(&p).trim_end_matches(".spec.json").to_string()) }
+    }
+    (ok, lost)
+}
+/// 코인 자본 = 시작 자본 + 원장의 모든 손익. 시작 자본은 코인 엔진(account 가 없는 것)의 명세에 있다.
+pub fn capital(cx: &Ctx, c: &Connection) -> Res<f64> {
+    let (all, lost) = specs(cx);
+    let start = all.values().filter(|s| s["account"].is_null()).find_map(|s| s["initial_capital"].as_f64()).ok_or_else(|| if lost.is_empty() { "엔진 명세가 없음".into() } else { format!("엔진 명세를 못 읽음: {}", lost.join(", ")) })?;
+    Ok(start + one(c, "SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades", [])?.as_f64().ok_or("원장의 손익 합이 숫자가 아님")?)
+}
+
+/// 주식 상태 파일. 아직 없으면(거래 전) 빈 것, 있는데 못 읽거나 엔진이 늘 적는 칸이 빠졌으면 오류 — '보유 없음'이라 하지 않는다.
+pub fn stock_state(p: Option<&PathBuf>) -> Res<Value> {
+    let Some(s) = p.map(|p| json_file(p)).transpose().map_err(|_| "주식 상태 파일을 읽지 못함")?.flatten() else { return Ok(json!({})) };
+    let all = |k: &str, f: fn(&Value) -> bool| s[k].as_array().is_some_and(|l| l.iter().all(f));
+    let whole = s["initial_capital"].is_number() && s["shares"].as_object().is_some_and(|m| m.values().all(Value::is_number)) && all("equity_curve", |p| p[0].is_string() && p[1].is_number()) && all("trades", |t| t["ticker"].is_string() && t["price"].is_number() && t["delta_usd"].is_number());
+    if whole { Ok(s) } else { Err("주식 상태 파일에 빠진 칸이 있음".into()) }
+}
+const OLD_CLOSE_S: f64 = 7.0 * 86_400.0;      // 가장 긴 연휴를 넘겨도 일주일 안에는 새 종가가 온다
+/// 주식의 마지막 일봉 종가. 이름은 상태 파일에서 온다 — 경로가 되지 않게 글자를 거른다.
+pub fn last_close(cx: &Ctx, sym: &str) -> Res<f64> {
+    if !sym.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)) { return Err("종목 이름이 이상함".into()) }
+    let p = cx.root.join(format!("data/ohlcv/{sym}_1d.parquet"));
+    if !p.exists() { return Err("종가 없음".into()) }
+    let (day, (_, px)) = at_runtime::data::read_open_close(&p).map_err(|e| { eprintln!("{sym} 종가: {e}"); "종가를 못 읽음" })?.0.pop().ok_or("종가 없음")?;
+    if day < cx.ago(OLD_CLOSE_S)[..10].to_string() { return Err(format!("종가가 {day} 에서 멈춤")) }
+    if px > 0.0 && px.is_finite() { Ok(px) } else { Err(format!("종가가 이상함({px})")) }
+}
+/// 포지션 번호 → 실제로 거래한 종목(주문 줄의 것 — 현물과 무기한이 다르다)의 지금가. 종목은 아는데 값을 못 받으면 까닭, 주문 줄이 없으면 빠진다.
+pub fn prices(cx: &Ctx, c: &Connection, pids: &[Value]) -> Res<HashMap<String, Res<f64>>> {
+    if !has(c, "orders")? { return Ok(HashMap::new()) }
+    let mut inst = vec![];
+    for p in pids.iter().filter_map(Value::as_str) { if let Some(i) = one(c, "SELECT instrument_id FROM orders WHERE position_id = ? AND purpose = 'open' ORDER BY rowid DESC LIMIT 1", [p])?.as_str() { inst.push((p.to_string(), i.to_string())) } }
+    Ok(each(&inst, |(p, i)| (p.clone(), cx.price(i))).into_iter().collect())
+}
+/// 마지막 결산 요약(reports/settlement/<날짜>.json). 아직 없으면 null.
+pub fn settlement(cx: &Ctx) -> Res<Value> {
+    let Some(p) = files(&cx.root.join("reports/settlement"), ".json")?.pop() else { return Ok(Value::Null) };
+    json_file(&p)?.filter(|v| v["engines"].is_array()).ok_or_else(|| format!("결산 {} 에 엔진 목록이 없음", name(&p)))
+}
+/// 판단 장부 하나: (판단, 사건, 상태).
+pub fn book(cx: &Ctx, e: &str) -> Res<(Vec<Value>, Vec<Value>, Value)> {
+    let dir = cx.root.join("data").join(e);
+    let st = dir.join("state.json");
+    let state = json_file(&st)?.unwrap_or(Value::Null);
+    if !state.is_null() && !state["positions"].is_object() { return Err("state.json 에 보유 표가 없음".into()) }
+    Ok((lines(&dir.join("judgments.jsonl"))?, lines(&dir.join("events.jsonl"))?, state))
+}
+
+/// 줄마다 JSON 하나인 파일. 쓰는 중이라 깨진 끝 줄 하나는 버리고, 가운데가 깨졌으면 오류.
+pub fn lines(p: &Path) -> Res<Vec<Value>> {
+    let t = match std::fs::read_to_string(p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(_) => return Err(format!("{} 을 못 읽음", name(p))) };      // 까닭은 파일 이름으로 줄인다(본문에 장부 내용이 섞이지 않게)
+    let l: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut out = Vec::with_capacity(l.len());
+    for (i, x) in l.iter().enumerate() {
+        match serde_json::from_str(x) { Ok(v) => out.push(v), Err(_) if i + 1 == l.len() && !t.ends_with('\n') => {} Err(_) => return Err(format!("{} {}째 줄이 깨짐", name(p), i + 1)) }      // 줄바꿈 없는 끝 줄 = 지금 쓰는 중
+    }
+    Ok(out)
+}

@@ -1,0 +1,167 @@
+//! 야후 답 → 엔진 파일·저장소. 답은 실제 모양(2026-12-26 에 받은 XLK)을 줄여 손으로 고친 것.
+use at_data::calendar as cal;
+use at_data::equity::*;
+use at_data::store::{Series, Store};
+use at_runtime::data::{read_dividends, read_open_close};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("at_data_eq_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+fn open(m: i64, d: i64) -> i64 { cal::session(cal::day(2026, m, d)).unwrap().0 }
+fn after(m: i64, d: i64) -> i64 { cal::session(cal::day(2026, m, d)).unwrap().1 + cal::CLOSE_DELAY_MS }
+fn xlk() -> Series { Series::new("us", "equity", "XLK", "1d").unwrap() }
+
+/// 12/18(금)~12/23(수). 12/21 배당락 0.5(조정 종가는 그 앞만 0.995배), 12/22 에 2:1 분할(가격은 이미 지금 주식 수 기준).
+fn answer() -> Value {
+    let ts: Vec<i64> = [18, 21, 22, 23].iter().map(|d| open(12, *d) / 1000).collect();
+    json!({"chart": {"error": null, "result": [{
+        "meta": {"symbol": "XLK", "dataGranularity": "1d", "exchangeTimezoneName": "America/New_York"}, "timestamp": ts,
+        "indicators": {"quote": [{"open": [100.0, 99.0, 101.0, 102.0], "high": [102.0, 101.0, 103.0, 104.0], "low": [98.0, 98.0, 100.0, 101.0], "close": [100.0, 100.0, 102.0, 103.0], "volume": [1000, 2000, 3000, 4000]}],
+                       "adjclose": [{"adjclose": [99.5, 100.0, 102.0, 103.0]}]},
+        "events": {"dividends": {"b": {"date": ts[1], "amount": 0.3}, "a": {"date": ts[1], "amount": 0.2}}, "splits": {"x": {"date": ts[2], "numerator": 2.0, "denominator": 1.0, "splitRatio": "2:1"}}}
+    }]}})
+}
+fn quote<'a>(v: &'a mut Value, k: &str) -> &'a mut Value { &mut v["chart"]["result"][0]["indicators"]["quote"][0][k] }
+fn put(v: &Value, d: &PathBuf, now: i64) -> Result<usize, String> { parse("XLK", v).and_then(|y| write_files(d, "XLK", &y, now)) }
+
+#[test]
+fn engine_file_is_adjusted_for_dividends_and_carries_the_unit() {
+    let d = dir("file");
+    assert_eq!(put(&answer(), &d, after(12, 23)), Ok(4));
+    let (rows, unit) = read_open_close(&d.join("XLK_1d.parquet")).unwrap();
+    assert_eq!(rows, [("2026-12-18".to_string(), (99.5, 99.5)), ("2026-12-21".into(), (99.0, 100.0)), ("2026-12-22".into(), (101.0, 102.0)), ("2026-12-23".into(), (102.0, 103.0))]);
+    assert_eq!(unit, Some(2.0));
+    assert_eq!(read_dividends(&d.join("XLK_div.parquet")).unwrap(), [("2026-12-21".to_string(), 0.5)]);      // 하루 두 건은 합친다 — 지갑은 날마다 한 번만 받는다
+    let all = at_runtime::data::read_candles(&d.join("XLK_1d.parquet")).unwrap();
+    assert_eq!((all[0].high, all[0].low, all[0].volume), (102.0 * 0.995, 98.0 * 0.995, 1000.0));
+    let mut no = answer();                                                                                     // 배당·분할이 없던 종목(SPY 는 분할이 없다)
+    no["chart"]["result"][0].as_object_mut().unwrap().remove("events");
+    let e = dir("noev");
+    put(&no, &e, after(12, 23)).unwrap();
+    assert_eq!(read_open_close(&e.join("XLK_1d.parquet")).unwrap().1, Some(1.0));
+}
+
+/// 가격 파일에 그날이 보이면 진행 신호가 나간다 → 배당은 그 전에 와 있어야 한다.
+#[test]
+fn dividends_are_on_disk_before_the_price_file() {
+    let d = dir("order");
+    std::fs::create_dir(d.join("XLK_1d.parquet")).unwrap();                  // 가격 파일을 쓸 수 없게
+    assert!(put(&answer(), &d, after(12, 23)).is_err() && read_dividends(&d.join("XLK_div.parquet")).unwrap().len() == 1);
+}
+
+#[test]
+fn unfinished_or_empty_days_are_not_bars() {
+    let d = dir("days");
+    let mut v = answer();
+    (quote(&mut v, "open")[1], quote(&mut v, "open")[0]) = (json!(0.0), json!(null));
+    v["chart"]["result"][0]["indicators"]["adjclose"][0]["adjclose"][2] = json!(null);
+    assert_eq!(put(&v, &d, after(12, 23) - 1), Ok(2));                       // 23일 = 마감 + 30분 전, 22일 = 종가 없음
+    let (rows, _) = read_open_close(&d.join("XLK_1d.parquet")).unwrap();
+    assert!(rows.len() == 2 && rows.iter().all(|r| r.1 .0.is_nan()), "{rows:?}");   // 시가 0·없음은 0 이 아니라 없음
+    // 장중에는 오늘이 두 줄로 온다 — 뒤의 줄이 지금 값
+    let mut v = answer();
+    v["chart"]["result"][0]["timestamp"][3] = json!(open(12, 22) / 1000 + 3600);
+    assert_eq!(parse("XLK", &v).unwrap().days.iter().map(|d| d.close).collect::<Vec<_>>(), [100.0, 100.0, 103.0]);
+}
+
+#[test]
+fn answers_that_do_not_fit_are_refused() {
+    let r = |f: &dyn Fn(&mut Value)| { let mut v = answer(); f(&mut v["chart"]["result"][0]); parse("XLK", &v).map(|_| ()).unwrap_err() };
+    assert!(parse("XLE", &answer()).unwrap_err().contains("다른 종목"));
+    assert!(r(&|v| v["meta"]["dataGranularity"] = json!("1mo")).contains("일봉이 아님"));
+    assert!(r(&|v| v["indicators"]["adjclose"] = json!([{}])).contains("가격 열"));      // 조정 종가가 없는 답
+    assert!(r(&|v| v["timestamp"].as_array_mut().unwrap().truncate(3)).contains("길이"));
+    assert!(r(&|v| v["timestamp"][0] = v["timestamp"][3].clone()).contains("순서"));
+    assert!(r(&|v| v["events"]["splits"]["x"]["denominator"] = json!(0.0)).contains("splits"));
+    assert!(parse("XLK", &json!({"chart": {"result": null, "error": {"code": "Not Found", "description": "No data found"}}})).unwrap_err().contains("No data found"));
+    assert!(url("X/../Y", 0).is_err() && url("XLK", 1_798_000_000_000).unwrap().contains("/XLK?period1=0&period2=1798000000&interval=1d"));
+}
+
+/// 이음새: 옛 날짜가 빠진 답, 분할 기록과 가격이 어긋난 답은 옛 파일을 바꾸지 않는다.
+#[test]
+fn an_answer_that_does_not_join_the_old_file_changes_nothing() {
+    let d = dir("seam");
+    let now = after(12, 23);
+    put(&answer(), &d, after(12, 22)).unwrap();
+    let old = || (std::fs::read(d.join("XLK_1d.parquet")).unwrap(), std::fs::read(d.join("XLK_div.parquet")).unwrap());
+    let before = old();
+    let mut lost = answer();
+    lost["chart"]["result"][0]["indicators"]["adjclose"][0]["adjclose"][1] = json!(null);
+    assert!(put(&lost, &d, now).unwrap_err().contains("1일이 없음(2026-12-21"));
+    let mut noev = answer();                                                 // 분할 기록만 빠짐 → 단위 1
+    noev["chart"]["result"][0]["events"].as_object_mut().unwrap().remove("splits");
+    assert!(put(&noev, &d, now).unwrap_err().contains("분할 기록"));
+    let mut half = answer();                                                 // 가격만 먼저 반이 됨
+    let half_of = |x: &mut Value| x.as_array_mut().unwrap().iter_mut().for_each(|p| *p = json!(p.as_f64().unwrap() / 2.0));
+    half_of(&mut half["chart"]["result"][0]["indicators"]["adjclose"][0]["adjclose"]);
+    assert!(put(&half, &d, now).unwrap_err().contains("분할 기록"));
+    assert!(old() == before);
+    half["chart"]["result"][0]["events"]["splits"]["y"] = json!({"date": open(12, 23) / 1000, "numerator": 2.0, "denominator": 1.0});      // 기록까지 오면 진짜 분할
+    put(&half, &d, now).unwrap();
+    assert_eq!(read_open_close(&d.join("XLK_1d.parquet")).unwrap().1, Some(4.0));
+    std::fs::write(d.join("XLK_1d.parquet"), b"broken").unwrap();            // 깨진 옛 파일은 새것으로 바꾼다
+    assert_eq!(put(&answer(), &d, now), Ok(4));
+}
+
+#[test]
+fn the_store_keeps_real_prices_and_split_days_are_not_jumps() {
+    let d = dir("store");
+    let mut w = Store { root: d.clone() }.writer().unwrap();
+    let y = parse("XLK", &answer()).unwrap();
+    let a = store(&mut w, &xlk(), &y, open(12, 18), after(12, 21)).unwrap();
+    assert_eq!((a.added, a.why.as_str()), (2, ""));
+    let r = w.read(&xlk()).unwrap();
+    assert_eq!((r[0].open_time, r[0].open, r[0].close, r[0].base_vol), (open(12, 18), 200.0, 200.0, 500.0));      // 분할 앞은 그때의 진짜 가격·주식 수
+    assert_eq!(store(&mut w, &xlk(), &y, open(12, 18), after(12, 23)).unwrap().added, 2);
+    let r = w.read(&xlk()).unwrap();
+    assert_eq!(r.iter().map(|r| (r.close, r.flag)).collect::<Vec<_>>(), [(200.0, 0), (200.0, 0), (102.0, 0), (103.0, 0)]);
+    assert_eq!(w.actions(&xlk()).unwrap().iter().map(|a| (a.open_time, a.dividend, a.split)).collect::<Vec<_>>(), [(open(12, 21), 0.5, 0.0), (open(12, 22), 0.0, 2.0)]);
+    assert_eq!(store(&mut w, &xlk(), &y, open(12, 18), after(12, 23)).unwrap(), Default::default());              // 다시 불러도 늘지 않는다
+    assert_eq!(w.actions(&xlk()).unwrap().len(), 2);
+    let mut v = answer();
+    quote(&mut v, "volume")[3] = json!(null);                                // 일부만 빈 줄은 0 으로 채우지 않고 막는다
+    let e = dir("store2");
+    let mut w = Store { root: e }.writer().unwrap();
+    let a = store(&mut w, &xlk(), &parse("XLK", &v).unwrap(), open(12, 18), after(12, 23)).unwrap();
+    assert!(a.rejected == 4 && a.why.contains("빈 값"), "{a:?}");
+    for k in ["open", "high", "low", "close"] { quote(&mut v, k)[3] = json!(null) }                                // 통째로 빈 줄 = 받지 못한 봉
+    assert_eq!(store(&mut w, &xlk(), &parse("XLK", &v).unwrap(), open(12, 18), after(12, 23)).unwrap().added, 3);
+    v["chart"]["result"][0]["events"]["splits"]["x"]["date"] = json!((cal::day(2026, 12, 20) * cal::DAY_MS + 15 * 3_600_000) / 1000);
+    assert!(parse("XLK", &v).unwrap().raw(0, after(12, 23)).unwrap_err().contains("봉 없는 날"));
+}
+
+#[test]
+fn one_answer_feeds_both_places_and_neither_blocks_the_other() {
+    let d = dir("keep");
+    let mut w = Store { root: d.join("market") }.writer().unwrap();
+    let go = |w: &mut at_data::store::Writer, v: &Value, now: i64| { let (f, s) = keep(w, &xlk(), Some(&d), "XLK", &parse("XLK", v).unwrap(), 0, now); (f, s.map(|a| (a.added, a.rejected))) };
+    assert_eq!(go(&mut w, &answer(), after(12, 22)), (Ok(3), Ok((3, 0))));
+    let mut v = answer();
+    quote(&mut v, "high")[3] = json!(90.0);                          // 고가가 저가보다 낮다 — 저장소의 관문은 막고, 엔진 파일은 쓴다
+    assert_eq!(go(&mut w, &v, after(12, 23)), (Ok(4), Ok((0, 1))));
+    let mut v = answer();
+    v["chart"]["result"][0]["events"]["splits"] = json!({});         // 분할 기록이 빠진 답 — 엔진 파일은 막고, 저장소는 받는다
+    let (f, s) = go(&mut w, &v, after(12, 23));
+    assert!(f.unwrap_err().contains("분할 기록") && s == Ok((1, 0)), "{s:?}");
+    let y = parse("XLK", &answer()).unwrap();
+    assert_eq!(keep(&mut w, &xlk(), None, "XLK", &y, 0, after(12, 23)), (Ok(0), Ok(Default::default())));      // 엔진 파일을 맡지 않는 종목
+}
+
+/// 한 번 대조용(평소엔 안 돈다): 야후에서 진짜로 받아 AT_OUT 에 엔진 파일과 저장소(market/)를 만든다.
+#[test]
+#[ignore = "네트워크"]
+fn make_real_files() {
+    let d = PathBuf::from(std::env::var("AT_OUT").unwrap());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let mut w = Store { root: d.join("market") }.writer().unwrap();
+    for s in ["SPY", "TLT", "XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY"] {
+        let y = at_runtime::direct::curl(&url(s, now).unwrap()).and_then(|v| parse(s, &v)).unwrap();
+        let ser = Series::new("us", "equity", s, "1d").unwrap();
+        println!("{s} {:?} {:?}", write_files(&d, s, &y, now), store(&mut w, &ser, &y, 1_483_228_800_000, now));
+    }
+}

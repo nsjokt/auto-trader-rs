@@ -1,0 +1,252 @@
+//! 상태를 바꾸는 주소 11개. 제어(토큰)는 스위치와 주문 요청 줄만 쓰고, 매매는 엔진이 한다. 하나라도 거절이면 표와 파일은 그대로다.
+use crate::ctx::{config, files, Ctx};
+use crate::ledger::{self as led, db_error, JUDGES};
+use crate::read_board::{manual, manual_engine, manual_file, manual_spec, min_usd, positions, ON_WATCH};
+use crate::read_ledger::{alerts, drawing, plain};
+use crate::route::{Grade::{self, Control, Screen}, Route, Weight::{self, Light, Solo}};
+use at_data::httpd::{Req, Resp};
+use at_jobs::{brief, replace};
+use at_runtime::{data::Res, ledger::MANUAL_SCHEMA, replay::iso_naive};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior::Immediate};
+use serde_json::{json, Map, Value};
+use std::fs::File;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+type Call = fn(&Ctx, &Req, &[&str]) -> Resp;
+const fn post(path: &'static str, grade: Grade, weight: Weight, call: Call) -> Route { Route { method: "POST", path, grade, weight, call } }
+pub const ROUTES: &[Route] = &[
+    post("/api/v2/board/manual/order", Control, Light, order),
+    post("/api/v2/board/entries/{act}", Control, Light, |cx, _, a| match a[0] { "stop" => set_state(cx, "REDUCING", "dashboard", "관제판 stop", false), "resume" => set_state(cx, "ACTIVE", "dashboard", "관제판 resume", false), _ => no(404, "bad_action") }),
+    post("/api/v2/engines/{engine}/{act}", Control, Light, |cx, _, a| match a[1] { "pause" => set_engine(cx, a[0], false, "dashboard"), "resume" => set_engine(cx, a[0], true, ""), _ => no(404, "bad_action") }),
+    post("/api/engines/{engine}/pause", Control, Light, |cx, q, a| set_engine(cx, a[0], false, q.arg("reason").unwrap_or("messenger"))),
+    post("/api/engines/{engine}/resume", Control, Light, |cx, _, a| set_engine(cx, a[0], true, "")),
+    post("/api/risk/state", Control, Light, risk_state),
+    post("/api/report/run_now", Screen, Solo(409), report),
+    post("/api/price_alert", Screen, Light, |cx, q, _| match alert(cx, q) { Ok(a) => Resp::json(200, &json!({"ok": true, "alert": a})), Err((code, e)) => no(code, &e) }),
+    Route { method: "DELETE", path: "/api/price_alert/{id}", grade: Screen, weight: Light, call: |cx, _, a| match forget_alert(cx, a[0]) { Ok(true) => Resp::json(200, &json!({"ok": true})), Ok(false) => no(200, "그런 알림 없음"), Err(e) => no(200, &e) } },
+    post("/api/tv/drawings", Screen, Light, draw),
+    post("/api/assist/ui", Screen, Solo(429), assist),
+];
+
+fn no(code: u16, why: &str) -> Resp { Resp::json(code, &json!({"ok": false, "error": why})) }
+fn body(q: &Req) -> Result<Map<String, Value>, Resp> { serde_json::from_slice(&q.body).map_err(|_| no(400, "본문이 JSON 표가 아님")) }
+/// 줄바꿈 같은 제어 문자를 빼고 200자까지.
+fn clean(s: &str) -> String { s.chars().filter(|c| !c.is_control()).take(200).collect::<String>().trim().into() }
+fn now_iso(cx: &Ctx) -> String { iso_naive((cx.now() * 1e6) as i64) }
+
+/// 있는 원장에 한 묶음으로 쓴다. 파일이 없으면 만들지 않는다.
+fn write<T>(p: &Path, job: impl FnOnce(&Transaction) -> rusqlite::Result<T>) -> Res<T> {
+    let go = || { let mut c = Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?; c.busy_timeout(Duration::from_secs(5))?; let t = c.transaction_with_behavior(Immediate)?; let v = job(&t)?; t.commit()?; Ok(v) };
+    go().map_err(|e| { db_error(e); "원장에 쓰지 못함".into() })
+}
+/// 스위치는 이미 적혔다. alive = 그것을 읽을 엔진이 살아 있나(상태를 못 읽었으면 모른다고 답한다).
+fn switch(cx: &Ctx, what: Value, alive: Res<bool>) -> Resp {
+    let note = match &alive { Ok(true) => "약 10초 안에 반영".to_string(), Ok(false) => "엔진이 멈춰 있음 — 스위치는 적혔고 엔진이 살아나면 적용".into(), Err(e) => format!("스위치는 적혔음. 엔진이 살아 있는지는 모름 — {e}") };
+    let mut v = json!({"ok": true, "engine_alive": alive.ok(), "note": note});
+    v.as_object_mut().unwrap().extend(what.as_object().cloned().unwrap_or_default());
+    for k in ["board top", "engines", "ops"] { cx.memo.forget(k) }
+    Resp::json(200, &v)
+}
+
+// ── 계좌 상태 · 엔진 스위치 ──
+/// 큰 낙폭으로 걸린 전체 정지(HALTED)를 벗어나는 길은 하나: free = 까닭을 적은 ACTIVE.
+fn set_state(cx: &Ctx, to: &str, who: &str, why: &str, free: bool) -> Resp {
+    let (why, at) = (clean(why), now_iso(cx));
+    let halted = write(&cx.root.join("data/trades.db"), |t| {
+        let now: Option<String> = t.query_row("SELECT trading_state FROM risk_state WHERE id = 1", [], |r| r.get(0)).optional()?;
+        if now.as_deref() == Some("HALTED") && to != "HALTED" && !(free && to == "ACTIVE" && !why.is_empty()) { return Ok(true) }
+        t.execute("INSERT INTO risk_state (id, trading_state, reason, updated_at, updated_by) VALUES (1, ?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET trading_state = ?1, reason = ?2, updated_at = ?3, updated_by = ?4", [to, &why, &at, who])?;
+        Ok(false)
+    });
+    match halted {
+        Err(e) => no(503, &e),
+        Ok(true) if free && to == "ACTIVE" => no(400, "전체 정지(HALTED)를 풀려면 까닭(reason)을 적어야 함"),
+        Ok(true) => no(409, "전체 정지(HALTED) 상태 — 운영 화면·메신저에서 원인을 확인하고 풀어야 한다"),
+        Ok(false) => switch(cx, json!({"state": to, "reason": why}), led::status(cx).map(|l| l.values().any(|d| d["stale"] == false))),
+    }
+}
+fn risk_state(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
+    let to = q.arg("state").unwrap_or("");
+    if !["ACTIVE", "REDUCING", "HALTED"].contains(&to) { return no(400, "상태는 ACTIVE·REDUCING·HALTED 중 하나") }
+    // 누가 했는지는 부르는 쪽이 정하지 못한다 — 봇·낙폭 감시인 척할 수 없게
+    let who: String = q.arg("updated_by").unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || ":_".contains(*c)).take(40).collect();
+    set_state(cx, to, &format!("messenger:{who}"), q.arg("reason").unwrap_or(""), true)
+}
+
+/// 사람의 정지·재개. 표에 없는 엔진의 줄을 만들지 않는다 — 없는 이름에 '정지됨'이라 답하면 진짜 전략은 계속 매매한다.
+fn set_engine(cx: &Ctx, e: &str, on: bool, why: &str) -> Resp {
+    let bot = |w: &str| ["drain:", "reconcile:", "circuit_breaker"].iter().any(|p| w.trim().to_lowercase().starts_with(p));      // 봇이 쓰는 표시 — 사람이 적으면 그 전략을 다시 켤 수 없다
+    let why = clean(why);
+    if bot(&why) { return no(400, &format!("쓸 수 없는 정지 사유: {}", why.chars().take(40).collect::<String>())) }
+    if JUDGES.iter().any(|j| j.0 == e) { return no(409, &format!("{e} 은 맥에서 따로 도는 판단 장부라 이 정지·재개 명령을 듣지 않음")) }
+    match led::main_db(cx).and_then(|c| led::roster(cx, &c)) { Err(x) => return no(503, &x), Ok(s) => if s.iter().any(|s| s.aux && s.engine == e) { return no(409, &format!("{e} 은 주식 전략이라 이 정지·재개 명령을 듣지 않음")) } }
+    let at = now_iso(cx);
+    let refused = write(&cx.root.join("data/trades.db"), |t| {
+        let row: Option<(i64, Option<String>)> = t.query_row("SELECT active, paused_reason FROM engine_control WHERE engine_name = ?", [e], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((active, was)) = row else { return Ok(Some(format!("그런 전략 없음: {e}"))) };
+        let was = was.filter(|_| active == 0).unwrap_or_default();
+        if was.starts_with("reconcile:") { return Ok(Some(format!("지금은 돌지 않는 옛 전략: {e}"))) }
+        if was.starts_with("drain:") { return Ok(Some(format!("설정에서 꺼져 청산만 하는 전략: {e} — 켜려면 config.yaml 을 고치고 봇을 다시 띄운다"))) }
+        if on { t.execute("UPDATE engine_control SET active = 1, paused_at = NULL, paused_reason = NULL, circuit_breaker_count = 0, updated_at = ? WHERE engine_name = ?", [&at[..], e])?; }
+        else { t.execute("UPDATE engine_control SET active = 0, paused_at = ?1, paused_reason = ?2, updated_at = ?1 WHERE engine_name = ?3", [&at, &format!("manual:{why}"), e])?; }
+        Ok(None)
+    });
+    match refused { Err(x) => no(503, &x), Ok(Some(x)) => no(409, &x), Ok(None) => switch(cx, json!({"engine": e, "action": if on { "resume" } else { "pause" }}), led::status(cx).map(|l| l.get(e).is_some_and(|d| d["stale"] == false))) }
+}
+
+// ── 수동 모의 주문 ──
+/// 요청 한 줄을 넣는다. 같은 id 를 다시 보내면 처음 것 그대로 = 두 번 눌러도 한 번. 잔고·한도 판정과 체결은 엔진이 한다.
+fn order(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
+    let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
+    let id = b["id"].as_str().unwrap_or("");
+    if id.len() < 8 || !plain(id, b"-", 40) { return no(400, "요청 번호가 없음") }
+    let (kind, eng) = (b["kind"].as_str().unwrap_or(""), manual_engine(cx));
+    // 쌓아 두면 엔진이 살아날 때 묵은 주문이 나간다. 대신 감시 중에는 닫기만
+    let on: &[&str] = if kind == "close" { &ON_WATCH } else { &["running"] };
+    if let Some(e) = eng["error"].as_str() { return no(503, &format!("수동 주문 엔진의 상태를 모름({e}) — 주문을 받지 않습니다")) }
+    if eng["stale"] != false || !on.iter().any(|s| eng["state"] == *s) { return no(503, "수동 주문 엔진이 돌고 있지 않음 — 주문을 받지 않습니다") }
+    let (coin, side, pid) = (b["coin"].as_str(), b["side"].as_str(), b["position_id"].as_str());
+    let (mut usd, mut stop) = (None, None);
+    match kind {
+        "open" => {
+            let (Some(u), Some(s)) = (b["usd"].as_f64(), b["stop_pct"].as_f64()) else { return no(400, "금액과 손절 폭은 숫자") };
+            let (spec, seed) = match manual_spec(cx).and_then(|s| { let seed = s["seed_usd"].as_f64().ok_or("수동 주문 명세에 시작 금액이 없음")?; Ok((s, seed)) }) { Ok(x) => x, Err(e) => return no(503, &format!("{e} — 주문을 받지 않습니다")) };      // 닫기는 명세가 없어도 받는다
+            let (Some(c), Some("long" | "short")) = (coin.filter(|c| spec["insts"].get(c).is_some()), side) else { return no(400, "종목·방향을 확인하세요") };
+            let low = min_usd(&spec, c);
+            if !(low <= u && u <= seed * 10.0 && (0.001..=0.5).contains(&s)) { return no(400, &format!("{c} 은 ${low} 이상, 손절 폭은 0.1%~50%")) }
+            (usd, stop) = (Some(u), Some(s));
+        }
+        "close" if pid.and_then(|p| p.strip_prefix("manual_")).is_some_and(|p| plain(p, b"-", 40)) => {}
+        _ => return no(400, "모르는 요청"),
+    }
+    let (coin, side, pid) = if kind == "open" { (coin, side, None) } else { (None, None, pid) };
+    let done = write(&manual_file(cx, "trades.db"), |t| {
+        t.execute_batch(MANUAL_SCHEMA)?;
+        let new = t.execute("INSERT OR IGNORE INTO manual_orders (id, kind, coin, side, usd, stop_pct, position_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", params![id, kind, coin, side, usd, stop, pid, cx.now()])? == 1;
+        t.query_row("SELECT state, reason FROM manual_orders WHERE id = ?", [id], |r| Ok((new, r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+    });
+    match done {
+        Ok((new, state, reason)) => { cx.memo.forget("board manual"); Resp::json(200, &json!({"ok": true, "new": new, "state": state, "reason": reason})) }
+        Err(e) => no(503, &format!("주문 요청을 적지 못함: {e}")),
+    }
+}
+
+// ── 화면 기억: 가격 알림 · 그림 ──
+const ALERTS_MAX: usize = 200;
+/// 알림 작업(at-jobs)도 같은 파일을 고친다 → 읽고 고쳐 쓰는 동안 잠근다.
+fn alert_file<T>(cx: &Ctx, edit: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
+    let p = cx.root.join("data/price_alerts.json");
+    let lost = |e: std::io::Error| { eprintln!("알림 파일: {e}"); "알림 파일을 쓸 수 없음".to_string() };
+    let lock = File::options().create(true).append(true).open(p.with_extension("lock")).map_err(lost)?;
+    lock.lock().map_err(lost)?;
+    let old = alerts(cx)?;
+    let mut all = old.clone();
+    let r = edit(&mut all)?;
+    if all != old { replace(&p, &serde_json::to_string_pretty(&all).unwrap()).map_err(|e| { eprintln!("알림 파일: {e}"); "알림 파일을 쓸 수 없음".to_string() })? }
+    Ok(r)
+}
+fn alert(cx: &Ctx, q: &Req) -> Result<Value, (u16, String)> {
+    let bad = |s: &str| Err((200, s.to_string()));
+    let (coin, ex, dir) = (q.arg("coin").unwrap_or("").to_uppercase(), q.arg("exchange").unwrap_or("").to_lowercase(), q.arg("dir").unwrap_or(""));
+    if !["upbit", "binance", "okx"].contains(&&ex[..]) { return bad(&format!("가격 알림은 upbit·binance·okx 종목만 걸 수 있음(받은 거래소: {})", if ex == "equity" { "주식".into() } else { clean(&ex) })) }
+    if !plain(&coin, b"", 15) { return bad("종목 이름이 이상함") }      // 알림 작업이 거래소 주소에 붙인다
+    let Some(px) = q.arg("price").and_then(|p| p.parse::<f64>().ok()).filter(|p| p.is_finite()) else { return bad("가격은 숫자") };
+    if px <= 0.0 { return bad("가격은 0 보다 커야 함") }
+    if !["above", "below"].contains(&dir) { return bad("방향은 above(위로 돌파)·below(아래로 돌파) 중 하나") }
+    let full = format!("알림은 {ALERTS_MAX}개까지 — 안 쓰는 것을 지우고 다시");
+    let now = cx.now();
+    alert_file(cx, |all| {
+        if let Some(a) = all.iter().find(|a| a["coin"] == coin && a["exchange"] == ex && a["dir"] == dir && a["price"].as_f64() == Some(px) && a["triggered"] != true) { return Ok(a.clone()) }
+        if all.len() >= ALERTS_MAX { return Err(full.clone()) }
+        let first = format!("{}", (now * 1000.0) as i64);
+        let id = (0..).map(|k| if k == 0 { first.clone() } else { format!("{first}-{k}") }).find(|i| all.iter().all(|a| a["id"] != *i)).unwrap();
+        all.push(json!({"id": id, "coin": coin, "exchange": ex, "price": px, "dir": dir, "note": clean(q.arg("note").unwrap_or("")), "created": now, "triggered": false}));
+        Ok(all[all.len() - 1].clone())
+    }).map_err(|e| (if e == full { 409 } else { 200 }, e))
+}
+fn forget_alert(cx: &Ctx, id: &str) -> Res<bool> { alert_file(cx, |all| { let n = all.len(); all.retain(|a| a["id"] != id); Ok(all.len() < n) }) }
+
+const DRAWINGS_MAX: usize = 500;
+fn draw(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
+    static ONE: Mutex<()> = Mutex::new(());      // 개수를 세고 쓰는 사이, 그리고 같은 이름의 임시 파일
+    let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
+    let Some(p) = b["ns"].as_str().zip(b["key"].as_str()).and_then(|(n, k)| drawing(cx, n, k)) else { return no(400, "bad ns/key") };
+    if !b["drawings"].is_object() { return no(400, "그림(drawings)이 표가 아님") }      // 빈 것으로 받으면 저장해 둔 그림을 지운다
+    let mut doc = json!({"drawings": b["drawings"]});
+    if b["layers"].is_object() { doc["layers"] = b["layers"].clone() }
+    let text = doc.to_string();
+    if text.len() > 256 * 1024 { return no(413, "drawings too large") }
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = p.parent().unwrap();
+    let saved = match files(dir, ".json") { Ok(l) => l.len(), Err(e) => return no(500, &e) };
+    if !p.exists() && saved >= DRAWINGS_MAX { return no(409, &format!("그림 저장은 {DRAWINGS_MAX}개까지")) }
+    match std::fs::create_dir_all(dir).map_err(|e| e.to_string()).and_then(|_| replace(&p, &text)) { Ok(()) => Resp::json(200, &json!({"ok": true})), Err(e) => { eprintln!("그림 저장: {e}"); no(500, "그림을 저장하지 못함") } }
+}
+
+// ── 자식 프로그램: 보고 · 어시스트 ──
+extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
+/// 끝까지 돌리고 (성공했나, 출력, 오류 글). 입력·출력은 임시 파일로 — 파이프는 차면 서로 기다린다. 시간이 지나면 딸린 프로그램까지 끈다.
+fn child(c: &mut Command, input: &str, limit: Duration) -> Res<(bool, String, String)> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("at-web-child-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
+    let (at, e) = (|f: &str| dir.join(f), |x: std::io::Error| { eprintln!("자식 프로그램: {x}"); "프로그램을 못 띄움".to_string() });
+    let go = |c: &mut Command| -> Res<(bool, String, String)> {
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(at("in"), input)).map_err(e)?;
+        c.stdin(File::open(at("in")).map_err(e)?).stdout(File::create(at("out")).map_err(e)?).stderr(File::create(at("err")).map_err(e)?).process_group(0);
+        let (mut p, end) = (c.spawn().map_err(e)?, Instant::now() + limit);
+        let done = loop {
+            if let Some(s) = p.try_wait().map_err(e)? { break s }
+            if Instant::now() > end { unsafe { kill(-(p.id() as i32), 9); } if let Err(x) = p.wait() { eprintln!("자식 프로그램을 거두지 못함: {x}") } return Err(format!("응답 없음 {}초", limit.as_secs())) }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let read = |f: &str| -> Res<String> { Ok(String::from_utf8_lossy(&std::fs::read(at(f)).map_err(|x| { eprintln!("자식 프로그램의 {f}: {x}"); "프로그램의 출력을 못 읽음" })?).trim().to_string()) };
+        Ok((done.success(), read("out")?, read("err")?))
+    };
+    let r = go(c);
+    let _ = std::fs::remove_dir_all(&dir);      // 임시 파일 청소 — 실패해도 답은 맞다
+    r
+}
+
+/// 일일 보고를 지금 만들어 메신저로 — 예약 작업과 같은 프로그램.
+fn report(cx: &Ctx, _: &Req, _: &[&str]) -> Resp {
+    let run = child(Command::new(&cx.jobs).args(["report", "daily", "--send"]).current_dir(&cx.root), "", cx.child_limit.min(Duration::from_secs(60)));
+    let (done, out, err) = match run { Ok(x) => x, Err(e) => return no(200, &format!("보고를 만들지 못함 — {e}")) };
+    let cut = |from: &str, to: &str| out.split_once(from).and_then(|x| x.1.split_once(to)).map(|x| x.0.replace(',', ""));
+    let mut v = json!({"ok": done && out.lines().any(|l| l == "보냄"), "report_date": cut("daily_", ".md"), "capital": cut("**자본 $", "**").and_then(|x| x.parse::<f64>().ok()), "trades_today": cut("\n거래 ", "건").and_then(|x| x.parse::<i64>().ok())});
+    if v["ok"] == false { v["error"] = json!(err.lines().chain(out.lines()).filter(|l| !l.trim().is_empty()).last().unwrap_or("보고 프로그램이 아무 말 없이 끝남")) }
+    Resp::json(200, &v)
+}
+
+const NOTE: &str = "\n\n## 이 화면의 규칙\n- 자동매매 시스템의 관측 어시스트다. 매수·매도 권유를 하지 않는다. 라벨·문장은 한국어.\n- 숫자는 아래 스냅샷에 있는 값을 **그대로** 옮긴다(반올림·합산·계산·추정 금지). 근거가 없으면 Callout 으로 '스냅샷에 근거 없음'.\n- 표(Table)·막대(BarChart)·선(LineChart)은 스냅샷 값으로만. 짧게: 카드 1~3개.";
+/// 구독 로그인만 쓴다 — 키가 보이면 프로그램이 쓴 만큼 내는 쪽을 먼저 잡는다.
+const KEYS: [&str; 4] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+/// 지금 상태에 관한 질문 하나 → 화면 언어로 된 답과, 답에 있는데 상태에는 없는 숫자.
+fn assist(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
+    let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
+    let ask: String = b["question"].as_str().unwrap_or("").trim().chars().take(500).collect();
+    let go = || -> Res<(String, Value)> {
+        if cx.model.is_empty() { return Err("LLM 미연결".into()) }
+        if ask.is_empty() { return Err("질문이 비어 있음".into()) }
+        let rule = std::fs::read_to_string(cx.root.join("dashboard/openui_prompt.txt")).map_err(|_| "화면 언어 설명(openui_prompt.txt)을 못 읽음")?;
+        config(cx)?;      // 아래 함수의 오류 글에는 경로가 섞인다
+        let s = brief::snapshot(&cx.root, cx.now(), &|p| if p == "manual" { manual(cx) } else { positions(cx) }).map_err(|e| { eprintln!("어시스트: {e}"); "지금 상태를 읽지 못함".to_string() })?;
+        let mut c = Command::new(&cx.claude);
+        c.args(["-p", "--model", &cx.model, "--output-format", "json", "--tools", "", "--no-session-persistence", "--setting-sources", ""]).current_dir(std::env::temp_dir());
+        for k in KEYS { c.env_remove(k); }
+        let (done, out, err) = child(&mut c, &format!("{rule}{NOTE}\n\n스냅샷:\n{}\n질문: {ask}", s.to_string().chars().take(12_000).collect::<String>()), cx.child_limit).map_err(|e| format!("LLM 호출 실패 ({e})"))?;
+        let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+        if !done || v["is_error"] != false || v["subtype"] != "success" { eprintln!("어시스트: {out} {err}"); return Err(format!("LLM 호출 실패 ({})", v["result"].as_str().unwrap_or("답을 읽지 못함").chars().take(160).collect::<String>())) }
+        let text = v["result"].as_str().unwrap_or("").lines().map(|l| l.trim_end().trim_end_matches("```")).filter(|l| !l.starts_with("```")).collect::<Vec<_>>().join("\n").trim().to_string();
+        if text.is_empty() { return Err("LLM 호출 실패 (빈 답)".into()) }
+        Ok((text, s))
+    };
+    Resp::json(200, &match go() {
+        Ok((text, s)) => { let odd = brief::made_up(&text, &s); json!({"lang": text, "ok": odd.is_empty(), "unverified": odd, "error": null, "snapshot_date": s["date"]}) }
+        Err(e) => json!({"lang": "", "ok": false, "unverified": [], "error": e, "snapshot_date": null}),
+    })
+}

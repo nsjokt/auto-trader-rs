@@ -1,0 +1,446 @@
+//! 봉 마감 에뮬레이터(at-ops clock): 시계를 다음 봉 마감 직전으로 옮긴 임시 컨테이너에서 운영 배선(시세·데스크·매매·둘째 프로그램)을 돌려 마감 판단을 잰다.
+//! 운영 볼륨은 읽기만, 원장·지갑은 방금 뜬 백업의 사본, 알림 키는 주지 않는다. 거래소에는 진짜로 묻고, 아직 없는 봉만 하루 전 값으로 채운다(컨테이너 안의 curl 자리에 이 파일의 `curl` 이 선다).
+//! 진짜와 다른 점: 거래소가 막 닫힌 봉을 내놓는 시간은 daily_late·daily_missing 으로만 흉내 낸다 · 봉 값이 가짜라 매매 결과는 뜻이 없다(시간·빠짐·오류·청산이 한 번인지만) · 미국 주식은 보지 않는다.
+use crate::{ls, now_s, run, stack, stopped, Res};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::{BufRead, Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const DAY_MS: i64 = 86_400_000;
+
+// ── 컨테이너 안: curl 자리에 서는 것 ──
+
+/// 주소 하나를 실제로 물을 것들: (주소, 답의 시각에 더할 ms). step = 봉이면 길이, 펀딩이면 0, 둘 다 아니면 None(시각 칸만 앞당긴다).
+#[derive(Debug, PartialEq)]
+pub struct Ask { pub urls: Vec<(String, i64)>, pub step: Option<i64> }
+
+fn param(url: &str, k: &str) -> Option<i64> { url.split(['?', '&']).find_map(|p| p.strip_prefix(k)?.strip_prefix('=')?.parse().ok()) }
+fn step_of(tf: &str) -> Option<i64> {
+    let i = tf.find(|c: char| !c.is_ascii_digit())?;
+    Some(tf[..i].parse::<i64>().ok()? * match &tf[i..] { "m" => 60_000, "h" | "H" | "Hutc" => 3_600_000, "d" | "Dutc" => DAY_MS, _ => return None })
+}
+/// 이미 있는 구간은 그대로 묻고, 앞당긴 시계에서만 지난 구간은 하루 전 것을 묻는다.
+pub fn ask(url: &str, now: i64, ahead: i64) -> Ask {
+    let (path, real) = (url.split('?').next().unwrap_or(""), now - ahead);
+    let word = |k: &str| url.split(['?', '&']).find_map(|p| p.strip_prefix(k)?.strip_prefix('='));
+    let span = || -> Option<(i64, i64, i64, [&str; 2])> {
+        if path.ends_with("/klines") { let (s, f) = (step_of(word("interval")?)?, param(url, "startTime")?); return Some((s, f, f + param(url, "limit")? * s, ["startTime", ""])) }
+        if path.ends_with("/market/candles") || path.ends_with("/market/history-candles") { return Some((step_of(word("bar")?)?, param(url, "before")? + 1, param(url, "after")?, ["before", "after"])) }
+        if path.ends_with("/fundingRate") { return Some((0, param(url, "startTime")?, param(url, "endTime")? + 1, ["startTime", "endTime"])) }
+        None
+    };
+    let Some((step, from, to, keys)) = span().filter(|_| ahead > 0) else { return Ask { urls: vec![(url.into(), 0)], step: None } };
+    let last = (to - 1).min(now);
+    let (head, query) = url.split_once('?').unwrap_or((url, ""));
+    let old = || format!("{head}?{}", query.split('&').map(|p| match p.split_once('=') { Some((k, v)) if keys.contains(&k) => format!("{k}={}", v.parse::<i64>().map_or(v.into(), |t| (t - DAY_MS).to_string())), _ => p.into() }).collect::<Vec<_>>().join("&"));
+    let mut urls = vec![];
+    if from + step <= real || last < from { urls.push((url.into(), 0)) }
+    if last >= from && last + step > real { urls.push((old(), DAY_MS)) }
+    Ask { urls, step: Some(step) }
+}
+
+fn int(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.parse().ok()) }
+/// 같은 모양(글자는 글자로)으로 d 만큼 늦춘다.
+fn later(v: &mut Value, d: i64) { if let Some(t) = int(v) { *v = if v.is_string() { json!((t + d).to_string()) } else { json!(t + d) } } }
+/// 거래소가 적은 '지금' — 앞당긴 시계와 맞지 않으면 낡은 값으로 읽힌다.
+fn clocked(v: &mut Value, ahead: i64) {
+    let one = |x: &mut Value| if let Some(o) = x.as_object_mut() { for k in ["serverTime", "ts", "time", "trade_timestamp", "timestamp"] { if let Some(t) = o.get_mut(k) { later(t, ahead) } } };
+    one(v);
+    for l in [v.as_array().is_some(), v["data"].as_array().is_some()].into_iter().enumerate().filter(|x| x.1).map(|x| x.0) { for x in (if l == 0 { v.as_array_mut() } else { v["data"].as_array_mut() }).into_iter().flatten() { one(x) } }
+}
+/// 받은 답들 → 앞당긴 시계에서 거래소가 줄 답. 오류 답이 섞이면 그 답 그대로(봉으로 꾸미지 않는다).
+pub fn answer(a: &Ask, mut bodies: Vec<Value>, now: i64, ahead: i64, hold: i64) -> Value {
+    let Some(step) = a.step else { let mut v = bodies.swap_remove(0); clocked(&mut v, ahead); return v };
+    let okx = bodies[0].is_object();
+    if let Some(i) = bodies.iter().position(|b| !(if b.is_object() { &b["data"] } else { b }).is_array()) { return bodies.swap_remove(i) }
+    let mut rows = BTreeMap::new();
+    for (b, (_, add)) in bodies.iter().zip(&a.urls) {
+        for r in (if okx { &b["data"] } else { b }).as_array().into_iter().flatten() {
+            let Some(t) = int(if step == 0 { &r["fundingTime"] } else { &r[0] }).map(|t| t + add) else { return b.clone() };
+            let real = t + step <= now - ahead;                                       // 진짜 세상에서도 이미 끝난 것
+            if real != (*add == 0) || t > now || (!real && step == DAY_MS && !okx && now < t + step + hold && now >= t + step) { continue }
+            let mut r = r.clone();
+            if step == 0 { later(&mut r["fundingTime"], *add) } else {
+                later(&mut r[0], *add);
+                if okx { r[8] = json!(if t + step <= now { "1" } else { "0" }) } else { later(&mut r[6], *add) }
+            }
+            rows.insert(t, r);
+        }
+    }
+    if !okx { return Value::Array(rows.into_values().collect()) }
+    let mut v = bodies.swap_remove(0);
+    v["data"] = Value::Array(rows.into_values().rev().collect());                     // OKX 는 새것부터
+    v
+}
+
+fn env_ms(k: &str) -> i64 { std::env::var(k).ok().and_then(|s| s.trim().parse::<f64>().ok()).map_or(0, |s| (s * 1000.0) as i64) }
+fn real_curl() -> Command { let mut c = Command::new("/usr/bin/curl"); c.env_remove("LD_PRELOAD"); c }
+/// 두 부름만 손본다: 시세 서비스의 묶음(-K 로 주소 여럿, 답은 파일로)과 직접 묻기(주소 하나, 답은 표준 출력). 나머지는 그대로 넘긴다. 반환 = 종료 코드.
+pub fn curl(args: &[String]) -> Res<i32> {
+    let (ahead, hold) = (env_ms("EMU_AHEAD_S"), env_ms("EMU_HOLD_S"));
+    let now = || (now_s() * 1000.0) as i64;
+    let e = |e: std::io::Error| format!("curl(에뮬레이터): {e}");
+    let batch = args.windows(2).any(|w| w[0] == "-K" && w[1] == "-") && args.iter().any(|a| a.contains("%{urlnum}"));
+    if !batch {
+        let one = args.last().filter(|u| u.starts_with("https://") && !args.iter().any(|a| a == "-w" || a == "-K"));
+        let Some(url) = one else { return real_curl().args(args).status().map_err(e).map(|s| s.code().unwrap_or(1)) };
+        let (at, mut bodies) = (ask(url, now(), ahead), vec![]);
+        for (u, _) in &at.urls {
+            let o = real_curl().args(&args[..args.len() - 1]).arg(u).stderr(Stdio::inherit()).output().map_err(e)?;
+            let v = serde_json::from_slice(&o.stdout);
+            let (true, Ok(v)) = (o.status.success(), v) else { std::io::stdout().write_all(&o.stdout).map_err(e)?; return Ok(o.status.code().unwrap_or(1)) };      // 실패·JSON 아닌 답은 온 그대로
+            bodies.push(v);
+        }
+        println!("{}", answer(&at, bodies, now(), ahead, hold));
+        return Ok(0);
+    }
+    let mut conf = String::new();
+    std::io::stdin().read_to_string(&mut conf).map_err(e)?;
+    let vals = |k: &str| -> Vec<String> { conf.lines().filter_map(|l| Some(l.strip_prefix(k)?.strip_prefix(" = \"")?.strip_suffix('"')?.to_string())).collect() };
+    let (urls, outs) = (vals("url"), vals("output"));
+    if urls.is_empty() || urls.len() != outs.len() { return Err("curl(에뮬레이터): 주소와 파일의 수가 다름".into()) }
+    let asks: Vec<Ask> = urls.iter().map(|u| ask(u, now(), ahead)).collect();
+    // 번호가 그대로이게 첫 물음을 앞에 두고, 둘로 나뉜 것의 나머지는 뒤에 붙인다
+    let mut parts: Vec<(usize, usize, String)> = asks.iter().enumerate().map(|(i, _)| (i, 0, outs[i].clone())).collect();
+    parts.extend(asks.iter().enumerate().filter(|(_, a)| a.urls.len() > 1).map(|(i, _)| (i, 1, format!("{}.b", outs[i]))));
+    let mut c = real_curl().args(args).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(e)?;
+    let text: String = parts.iter().map(|(i, k, f)| format!("url = \"{}\"\noutput = \"{f}\"\n", asks[*i].urls[*k].0)).collect();
+    c.stdin.take().ok_or("curl(에뮬레이터): 입력 없음")?.write_all(text.as_bytes()).map_err(e)?;
+    let mut got: Vec<Vec<(usize, String)>> = vec![vec![]; urls.len()];
+    // 묻고 받은 때를 남긴다(시계 = 앞당긴 것) — 늦게 저장된 봉이 거래소 탓인지 우리 탓인지는 이것으로 가른다
+    let t0 = now();
+    let mut told = std::fs::OpenOptions::new().create(true).append(true).open("/app/logs/emu_curl.tsv").map_err(e)?;
+    for l in std::io::BufReader::new(c.stderr.take().ok_or("curl(에뮬레이터): 출력 없음")?).lines() {
+        let l = l.map_err(e)?;
+        let Some((n, rest)) = l.split_once('\t').and_then(|(n, r)| Some((parts.get(n.parse::<usize>().ok()?)?, r))) else { eprintln!("{l}"); continue };
+        let i = n.0;
+        got[i].push((n.1, rest.into()));
+        if got[i].len() < asks[i].urls.len() { continue }
+        let bad = got[i].iter().find(|(_, r)| { let f: Vec<&str> = r.split('\t').collect(); f.first() != Some(&"200") || f.get(3).is_some_and(|x| !x.trim().is_empty()) });
+        let file = |k: usize| if k == 0 { outs[i].clone() } else { format!("{}.b", outs[i]) };
+        let line = match bad {
+            Some((k, r)) => { if *k > 0 { std::fs::rename(file(*k), file(0)).map_err(e)? } r }
+            None => {
+                let bodies: Result<Vec<Value>, _> = (0..asks[i].urls.len()).map(|k| std::fs::read(file(k)).map_err(e).and_then(|b| serde_json::from_slice(&b).map_err(|x| x.to_string()))).collect();
+                if let Ok(b) = bodies { std::fs::write(file(0), answer(&asks[i], b, now(), ahead, hold).to_string()).map_err(e)? }      // JSON 이 아니면 온 그대로 둔다 — 시세 서비스가 거절한다
+                &got[i][0].1
+            }
+        };
+        told.write_all(format!("{t0}\t{}\t{}\t{}\t{}\n", now(), line.split('\t').next().unwrap_or(""), std::fs::metadata(file(0)).map_or(0, |m| m.len()), urls[i]).as_bytes()).map_err(e)?;      // 0 = 본문 파일이 없음
+        eprintln!("{i}\t{line}");
+    }
+    c.wait().map_err(e).map(|s| s.code().unwrap_or(1))
+}
+
+// ── 맥: 띄우고 재고 판정한다 ──
+
+const P: &str = "at-emu";
+const SVCS: [&str; 4] = ["marketdata", "rustdesk", "rustbot", "rustguard"];
+/// rustbot log lines counted by name (at-runtime live.rs) — new English, old Korean.
+const GAP: [&str; 2] = ["bar did not arrive by the deadline", "봉이 기한까지 안 옴"];
+const CAUGHT: [&str; 2] = ["judged on a late bar", "늦게 온 봉으로 판단함"];
+#[cfg(private)]
+use crate::private::{SEED_ENGINE as SEED, SEED_POSITION};
+/// Without the private part there is no holding to seed — `seed` refuses.
+#[cfg(not(private))]
+const SEED: &str = "";
+#[cfg(not(private))]
+const SEED_POSITION: &str = "";
+/// 마감 전 여유(시세 서비스가 빈 봉을 채우고 매매가 뜨는 시간)
+const LEAD_S: f64 = 240.0;
+
+/// day = 자정(일봉과 2시간봉이 함께) · hold = 바이낸스 일봉이 이만큼 늦게 나옴 · lag·store = 넘으면 실패(초. 봉은 마감 8초 뒤에 묻는다) · gaps = 기한까지 안 온 봉이 있어야 하나(있으면 온 뒤에 다시 판단해야 한다) · seed = plants a holding that reaches its 20-day time stop at midnight · off = 매매 프로그램을 끄고 켜는 때(마감 기준 초)
+pub struct Case { pub name: &'static str, pub day: bool, pub hold: f64, pub lag: f64, pub store: Option<f64>, pub gaps: bool, pub seed: bool, pub off: Option<(f64, f64)>, pub after: f64 }
+pub const CASES: [Case; 5] = [
+    Case { name: "daily", day: true, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: None, after: 100.0 },
+    Case { name: "bar2h", day: false, hold: 0.0, lag: 12.0, store: None, gaps: false, seed: false, off: None, after: 60.0 },
+    Case { name: "daily_late", day: true, hold: 12.0, lag: 20.0, store: Some(16.0), gaps: false, seed: true, off: None, after: 100.0 },
+    Case { name: "daily_missing", day: true, hold: 90.0, lag: 26.0, store: None, gaps: true, seed: true, off: None, after: 140.0 },
+    Case { name: "daily_guard", day: true, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: Some((-20.0, 100.0)), after: 200.0 },
+];
+
+/// 앞으로 올 마감. 2시간봉 = 자정이 아닌 것.
+pub fn boundary(day: bool, now: f64) -> f64 {
+    let next = |s: f64| (now / s).floor() * s + s;
+    if day { return next(86400.0) }
+    let b = next(7200.0);
+    if b % 86400.0 == 0.0 { b + 7200.0 } else { b }
+}
+
+/// 잰 것. seats = 엔진 상태 파일(주식은 뺀다), store = 일봉이 저장된 때(마감 기준 초), slow = 마감 때 거래소의 가장 늦은 답이 1초를 넘긴 만큼(초), samples = 김프 엔진 → 코인마다 마감 뒤 표본 수, trades = (엔진, 종목, 까닭, 닫힌 때 — 마감 기준 초)
+#[derive(Default)]
+pub struct Facts { pub at: f64, pub seats: Vec<(String, i64, Value)>, pub store: Vec<f64>, pub samples: BTreeMap<String, BTreeMap<String, usize>>, pub trades: Vec<(String, String, String, f64)>, pub lag: BTreeMap<String, f64>, pub slow: f64, pub gaps: usize, pub caught: usize, pub errors: Vec<String> }
+
+/// 물은 기록(asked.tsv)에서 마감 뒤 20초 안에 물은 봉의 가장 늦은 답이 1초를 넘긴 만큼. 봉을 물은 기록이 없으면 오류.
+pub fn slow(asked: &str, at: f64) -> Res<f64> {
+    let mut all = vec![];
+    for l in asked.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        let [Ok(a), Ok(b)] = [f[0], f.get(1).unwrap_or(&"")].map(|x| x.parse::<f64>().map(|x| x / 1e3)) else { return Err(format!("물은 기록 줄 {l}")) };
+        if (at..at + DEADLINE).contains(&a) && f.last().is_some_and(|u| u.contains("/klines?") || u.contains("candles?")) { all.push(b - a - 1.0) }
+    }
+    all.into_iter().reduce(f64::max).map(|x| x.max(0.0)).ok_or("마감 뒤에 봉을 물은 기록이 없음".into())
+}
+/// 엔진이 봉을 기다리는 기한(초)
+const DEADLINE: f64 = at_runtime::store::LATE_WAIT_MS as f64 / 1e3;
+
+pub fn judge(c: &Case, f: &Facts) -> Vec<String> {
+    let mut bad = vec![];
+    // 우리가 쓰는 시간만 잰다: 거래소 답이 늦은 만큼은 봐주되 엔진의 기한까지만
+    let give = |lim: f64| lim.max((lim + f.slow).min(DEADLINE));
+    if f.seats.is_empty() { bad.push("엔진 상태가 하나도 없음".into()) }
+    for (name, bar, v) in &f.seats {
+        if v.is_null() { bad.push(format!("{name}: 상태 파일 없음")); continue }
+        if v["owner"] != "rust" || v["state"] != "running" || !v["fault"].is_null() { bad.push(format!("{name}: {} · {} · {}", v["owner"], v["state"], v["fault"])) }
+        if f.at % *bar as f64 != 0.0 { continue }                                     // 이 마감에 닫히는 봉이 아니다
+        if v["last_bar"].as_f64().map(|b| b * *bar as f64) != Some(f.at) { bad.push(format!("{name}: 이 마감을 판단하지 않음(마지막 봉 {})", v["last_bar"])); continue }
+        if c.off.is_some() { continue }                                               // 마감 뒤에 다시 떠서 본 봉에는 걸린 시간이 없다
+        match f.lag.get(name) { None => bad.push(format!("{name}: 판단에 걸린 시간이 없음")), Some(s) if *s > give(c.lag) => bad.push(format!("{name}: 판단 끝 {s:.1}초 > {:.1}초", give(c.lag))), _ => {} }
+    }
+    if let Some(lim) = c.store { match f.store.iter().copied().fold(f64::NAN, f64::max) { m if m.is_nan() => bad.push("저장된 일봉이 없음".into()), m if m > give(lim) => bad.push(format!("일봉 저장 {m:.1}초 > {:.1}초", give(lim))), _ => {} } }
+    if c.gaps != (f.gaps > 0) { bad.push(format!("기한까지 안 온 봉 {}건 — {}", f.gaps, if c.gaps { "있어야 하는 상황" } else { "없어야 함" })) }
+    if c.gaps && f.gaps > 0 && f.caught == 0 { bad.push("늦게 온 봉으로 다시 판단하지 않음".into()) }
+    if c.day {      // 자정은 4시간 경계이기도 하다
+        if f.samples.is_empty() { bad.push("김프 표본이 하나도 없음".into()) }
+        for (e, s) in &f.samples { if s.len() < 6 || s.values().any(|n| *n != 1) { bad.push(format!("{e}: 4시간 표본이 코인 여섯마다 하나여야 함 {s:?}")) } }
+    }
+    let ours: Vec<_> = f.trades.iter().filter(|t| t.0 == SEED && t.2 == "time_stop").collect();
+    match (c.seed, &ours[..]) {
+        (true, [t]) => if let Some((_, on)) = c.off.filter(|o| t.3 >= o.1) { bad.push(format!("둘째 프로그램이 닫았어야 함: 마감 {:.0}초 뒤에 닫힘(매매 프로그램은 {on}초에 돌아옴)", t.3)) },
+        (true, l) => bad.push(format!("심은 보유의 기간 청산이 한 번이어야 함: {}번 {:?}", l.len(), f.trades)),
+        (false, l) if !l.is_empty() => bad.push(format!("없던 청산 {l:?}")),
+        _ => {}
+    }
+    if let Some(e) = f.errors.first() { bad.push(format!("오류 {}줄: {}", f.errors.len(), e.chars().take(200).collect::<String>())) }
+    bad
+}
+
+/// 무엇이든 하기 전 확인: 네 서비스가 붙이는 것이 모두 임시 볼륨이고 에뮬레이터 이미지인가. 덮어쓰기가 안 먹으면 운영 원장에 쓰고, 치울 때(down -v) 운영 볼륨을 지운다 → 하나라도 다르면 멈춘다.
+pub fn safe(cfg: &Value) -> Res<()> {
+    let all = cfg["volumes"].as_object().filter(|v| !v.is_empty()).ok_or("볼륨 목록을 못 읽음")?;
+    if let Some((k, v)) = all.iter().find(|(_, v)| !v["name"].as_str().is_some_and(|n| n.starts_with("at_emu_"))) { return Err(format!("임시가 아닌 볼륨 {k}: {}", v["name"])) }
+    for s in SVCS {
+        let v = &cfg["services"][s];
+        if v["image"] != P || v["environment"]["LD_PRELOAD"].is_null() { return Err(format!("{s}: 에뮬레이터 설정이 안 먹음")) }
+        for m in v["volumes"].as_array().ok_or_else(|| format!("{s}: 볼륨을 못 읽음"))? {
+            let name = m["source"].as_str().and_then(|n| cfg["volumes"][n]["name"].as_str()).unwrap_or("");
+            if !name.starts_with("at_emu_") { return Err(format!("{s}: 임시가 아닌 볼륨 {m}")) }
+        }
+        for k in ["DISCORD_WEBHOOK_URL", "DISCORD_BOT_TOKEN"] { if v["environment"][k].as_str().is_some_and(|x| !x.is_empty()) { return Err(format!("{s}: 알림 키가 들어감")) } }
+    }
+    Ok(())
+}
+
+/// Plants in the copy a holding that reaches its 20-day time stop at the close (stop and target out of reach).
+pub fn seed(dir: &Path, at: f64) -> Res<()> {
+    let e = |e: rusqlite::Error| format!("보유 심기: {e}");
+    if SEED.is_empty() { return Err("보유 심기: 이 빌드에는 심을 전략이 없음(비공개 부분 없이 지음)".into()) }
+    let (usd, px, day) = (30.0, 45_000.0, at_runtime::replay::iso_naive(((at - 20.0 * 86400.0) * 1e6) as i64));
+    let c = rusqlite::Connection::open(dir.join("trades.db")).map_err(e)?;
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM open_positions WHERE engine = ?", [SEED], |r| r.get(0)).map_err(e)?;
+    if n > 0 { return Err(format!("사본에 이미 {SEED} 보유가 있음 — 심지 않고 그것으로 볼 수는 없다")) }
+    let st = json!({"coin": "BTC", "entry_fee_usd": usd * 0.001, "entry_price": px, "entry_time": day, "futures_position_id": "", "position_id": SEED_POSITION, "quantity": usd / px, "side": "long", "size_usd": usd, "stop": 1.0, "tp": 1e9});
+    c.execute("INSERT INTO open_positions (position_id, engine, symbol, trade_type, size_usd, opened_at, sector, engine_state) VALUES (?, ?, 'BTC', 'directional', ?, ?, 'breakout', ?)", rusqlite::params![SEED_POSITION, SEED, usd, day, st.to_string()]).map_err(e)?;
+    let (p, key) = (rusqlite::Connection::open(dir.join("paper_state.db")).map_err(e)?, format!("paper_spot_binance:{SEED}"));
+    let s: String = p.query_row("SELECT state_json FROM paper_state WHERE state_key = ?", [&key], |r| r.get(0)).map_err(e)?;
+    let mut w: Value = serde_json::from_str(&s).map_err(|x| format!("{key}: {x}"))?;
+    let have = |w: &Value, k: &str| w["balances"][k].as_f64();
+    let usdt = have(&w, "USDT").filter(|u| *u > usd * 1.001).ok_or_else(|| format!("{key}: 심을 돈이 없음"))?;
+    let btc = have(&w, "BTC").unwrap_or(0.0);      // 없던 코인 = 0
+    (w["balances"]["USDT"], w["balances"]["BTC"]) = (json!(usdt - usd * 1.001), json!(btc + usd / px));
+    // 지갑은 두 파일에 같이 적힌다 — 하나만 고치면 이어받기가 다른 쪽을 고른다
+    let now = at_runtime::replay::iso_naive((now_s() * 1e6) as i64);
+    for (c, t) in [(&p, "paper_state"), (&c, "wallet_copy")] {
+        let n = c.execute(&format!("UPDATE {t} SET state_json = ?, updated_at = ? WHERE state_key = ?"), rusqlite::params![w.to_string(), now, key]).map_err(e)?;
+        if n > 1 || (n == 0 && t == "paper_state") { return Err(format!("{t}: {key} 줄이 {n}개")) }
+    }
+    Ok(())
+}
+
+/// 부하 시험: 운영 명세(김프·상장·주식·수동은 뺀다)를 돌려 가며 n 벌 베낀다. 이름과 지갑만 다르다 — 원장·자리·한도는 진짜 엔진처럼 따로 쥔다.
+pub fn copies(specs: &[Value], n: usize) -> Res<Vec<(String, String)>> {
+    let from: Vec<(&str, String)> = specs.iter().filter(|v| v["strategy"].as_str().and_then(at_engines::registry::find).and_then(|s| s.feed).is_some_and(|f| f.stored()))
+        .filter_map(|v| Some((v["name"].as_str()?, v.to_string()))).collect();
+    if from.is_empty() { return Err("베낄 명세가 없음".into()) }
+    Ok((0..n).map(|i| { let (name, text) = &from[i % from.len()]; let new = format!("{name}_x{i}"); (new.clone(), text.replace(name, &new)) }).collect())
+}
+
+struct Emu<'a> { root: &'a Path, ops: stack::Ops<'static>, vars: Vec<(&'static str, String)>, load: usize, over: Option<String> }
+impl Emu<'_> {
+    fn dc(&self, a: &[&str]) -> Res<String> {
+        let over = self.over.iter().flat_map(|f| ["-f", f.as_str()]);
+        run(Command::new("docker").args(["compose", "-p", P, "--env-file", "/dev/null", "-f", "docker-compose.yml", "-f", "rust/at-ops/emu/compose.yml"]).args(over).args(a).current_dir(self.root)
+            .envs([("DATA_VOLUME", "at_emu_data"), ("LOGS_VOLUME", "at_emu_logs"), ("RESULTS_VOLUME", "at_emu_results"), ("JUDGEHOME_VOLUME", "at_emu_judgehome")]).envs(self.vars.iter().map(|(k, v)| (*k, v))))
+    }
+    fn inside(&self, svc: &str, cmd: &str) -> Res<String> { self.ops.dk(&["exec", &format!("{P}-{svc}-1"), "sh", "-c", cmd]) }
+    fn clean(&self) -> Res<()> { self.dc(&["down", "-v", "--remove-orphans", "-t", "5"]).map(|_| ()) }
+
+    fn one(&mut self, c: &Case, out: &Path) -> Res<Facts> {
+        self.ops.wait(LEAD_S / 60.0 + c.after / 60.0 + 3.0);
+        if stopped() { return Err("멈춤 신호".into()) }
+        safe(&serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}"))?)?;
+        self.clean()?;
+        let tmp = std::env::temp_dir().join(format!("at_emu_{}", std::process::id()));
+        let r = self.body(c, out, &tmp);
+        std::fs::remove_dir_all(&tmp).ok();      // 원장 사본 — 남아도 판정은 같다
+        let down = self.clean();
+        self.over = None;
+        let f = r?;
+        down.map(|_| f)
+    }
+    fn body(&mut self, c: &Case, out: &Path, tmp: &Path) -> Res<Facts> {
+        let io = |e: std::io::Error| format!("{}: {e}", out.display());
+        for d in [out, tmp] { std::fs::create_dir_all(d).map_err(io)? }
+        // 지금의 원장·지갑: 배포와 같은 백업 명령을 돌리고 그것을 푼다
+        let sched = stack::container("scheduler");
+        println!("{}", self.ops.dk(&["exec", &sched, "at-jobs", "backup"])?.trim());
+        let last = self.ops.dk(&["exec", &sched, "sh", "-c", "ls /app/reports/db_backup/*.tar.gz | sort | tail -1"])?;
+        self.ops.dk(&["cp", "-q", &format!("{sched}:{}", last.trim()), &tmp.join("b.tar.gz").to_string_lossy()])?;
+        run(Command::new("tar").args(["-xzf", "b.tar.gz", "trades.db", "paper_state.db"]).current_dir(tmp))?;
+        std::fs::remove_file(tmp.join("b.tar.gz")).map_err(io)?;
+        let at = boundary(c.day, now_s() + LEAD_S + 60.0);
+        if c.seed { seed(tmp, at)? }
+        let before: i64 = last_trade(tmp)?;
+        for v in ["data", "logs"] { self.ops.dk(&["volume", "create", "--label", &format!("com.docker.compose.project={P}"), "--label", &format!("com.docker.compose.volume={v}"), &format!("at_emu_{v}")])?; }
+        // 큰 기록과 원장은 빼고 복사(원장은 백업 사본으로). 명세는 지금 이미지의 설정으로 새로 쓴다
+        self.ops.dk(&["run", "--rm", "-u", "0", "-v", &format!("{}:/src:ro", "autotrader_data-prod"), "-v", "at_emu_data:/app/data", "-v", &format!("{}:/in:ro", tmp.display()), P, "sh", "-c",
+            "cd /src && tar -cf - --exclude='*.db' --exclude='*.db-*' --exclude='*.db.*' --exclude='*.status*.json' --exclude='*.told' --exclude=./reports --exclude=./lev1m --exclude=./spot1m --exclude=./orderbook --exclude=./liquidations --exclude=./cache --exclude=./alert_outbox --exclude=./kimp_samples . | tar -xf - -C /app/data \
+             && cp /in/*.db /app/data/ && at-bot spec --config /app/config.yaml --data /app/data --out /app/data/rust --specs-only true"])?;
+        if self.load > 0 { self.crowd(out, tmp)? }
+        let ahead = (at - LEAD_S - now_s()).floor();
+        self.vars = vec![("EMU_AHEAD_S", format!("{ahead}")), ("EMU_HOLD_S", c.hold.to_string())];
+        let left = |t: f64| t - (now_s() + ahead);                                    // 앞당긴 시계로 t 까지 남은 초
+        self.dc(&["up", "-d", "--no-build", "marketdata"])?;
+        let late = loop {      // 빈 봉이 다 찬 뒤에 매매를 띄운다(운영에선 늘 채워져 있다)
+            let late = self.inside("marketdata", "curl -fsS http://127.0.0.1:8090/status").and_then(|s| behind(&s));
+            if late.as_ref().is_ok_and(Vec::is_empty) || left(at) < 60.0 || stopped() { break late? }
+            crate::nap(2.0);
+        };
+        if !late.is_empty() { return Err(format!("마감 1분 전까지 봉이 안 채워짐(잰 것이 무효): {} {:?}", late.len(), &late[..late.len().min(5)])) }
+        println!("[{}] 봉 채움 끝 — 마감까지 {:.0}초", c.name, left(at));
+        self.dc(&["up", "-d", "--no-build", "rustdesk", "rustbot", "rustguard"])?;
+        if let Some((off, on)) = c.off {
+            let bot = format!("{P}-rustbot-1");
+            crate::nap(left(at + off).max(0.0));
+            self.ops.dk(&["kill", &bot])?;                                            // 저장할 틈도 없이
+            crate::nap(left(at + on).max(0.0));
+            self.ops.dk(&["start", &bot])?;
+        }
+        crate::nap(left(at + c.after).max(0.0));
+        if stopped() { return Err("멈춤 신호".into()) }
+        self.facts(at, ahead, before, out, tmp)
+    }
+    /// 베낀 명세를 사본 볼륨의 load/ 에 두고 매매 프로그램이 그것까지 돌게 한다. 운영과 한 기계라 코어 넷·3GB 로 묶는다.
+    fn crowd(&mut self, out: &Path, tmp: &Path) -> Res<()> {
+        let e = |e: std::io::Error| format!("부하 명세: {e}");
+        let all = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", "cat /app/data/rust/*.spec.json"])?)?;
+        let (dir, mut paths) = (tmp.join("load"), String::new());
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        for (n, text) in copies(&all, self.load)? { std::fs::write(dir.join(format!("{n}.spec.json")), text).map_err(e)?; paths += &format!(",/app/data/load/{n}.spec.json"); }
+        self.ops.dk(&["run", "--rm", "-u", "0", "-v", "at_emu_data:/app/data", "-v", &format!("{}:/in:ro", dir.display()), P, "cp", "-r", "/in", "/app/data/load"])?;
+        let cfg: Value = serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}"))?;
+        let mut cmd = cfg["services"]["rustbot"]["command"].clone();
+        let at = cmd.as_array().and_then(|c| c.iter().position(|x| x == "--specs")).ok_or("매매 프로그램의 --specs 를 못 찾음")? + 1;
+        cmd[at] = json!(format!("{}{paths}", cmd[at].as_str().ok_or("--specs 값이 없음")?));
+        let f = out.join("load.json");
+        std::fs::write(&f, json!({"services": {"rustbot": {"command": cmd, "cpus": 4, "mem_limit": "3g"}}}).to_string()).map_err(e)?;
+        self.over = Some(f.to_string_lossy().into_owned());
+        Ok(())
+    }
+    fn facts(&self, at: f64, ahead: f64, before: i64, out: &Path, tmp: &Path) -> Res<Facts> {
+        let mut f = Facts { at, ..Default::default() };
+        let since = at_runtime::replay::iso_naive(((at - ahead) * 1e6) as i64);
+        for s in SVCS {
+            let o = Command::new("docker").args(["logs", "-t", &format!("{P}-{s}-1")]).stdin(Stdio::null()).output().map_err(|e| format!("docker: {e}"))?;
+            if !o.status.success() { return Err(format!("{s}: 로그를 못 읽음")) }
+            let text = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            std::fs::write(out.join(format!("{s}.log")), &text).map_err(|e| format!("{s}.log: {e}"))?;
+            let after = text.lines().filter(|l| l.get(..19).is_some_and(|t| *t >= since[..19])).collect::<Vec<_>>().join("\n");
+            // 엔진마다 남기는 줄(5초마다 보는 엔진은 상태 파일에 걸린 시간을 안 적는다)
+            for l in after.lines().filter(|_| s == "rustbot") { if let Some((n, t)) = l.split_once("봉 판단 끝 ").and_then(|x| x.1.split_once(": 마감부터 ")) { f.lag.insert(n.into(), t.trim_end_matches('초').parse().map_err(|_| format!("걸린 시간을 못 읽음: {l}"))?); } }
+            let has = |l: &&str, w: [&str; 2]| w.iter().any(|w| l.contains(w));      // old Korean lines stay in the last day of logs
+            f.gaps += after.lines().filter(|l| has(l, GAP)).count();
+            f.caught += after.lines().filter(|l| has(l, CAUGHT)).count();
+            f.errors.extend(stack::errors(&after).into_iter().filter(|l| !has(l, GAP)).map(|l| format!("{s} {l}")));
+        }
+        let asked = self.inside("marketdata", "cat /app/logs/emu_curl.tsv")?;
+        std::fs::write(out.join("asked.tsv"), &asked).map_err(|e| format!("asked.tsv: {e}"))?;
+        f.slow = slow(&asked, at)?;
+        for v in stack::stream(&self.inside("rustdesk", "cd /app/data && cat $(find rust manual load -name '*.spec.json' 2>/dev/null) && cat $(find rust manual load -name '*.status.json' 2>/dev/null)")?)? {
+            if let (Some(n), Some(b)) = (v["name"].as_str(), v["bar_seconds"].as_i64()) { if v["runtime"].as_str().is_none_or(|r| r == "rust") { f.seats.push((n.into(), b, Value::Null)) } continue }
+            if let Some(x) = v["engine"].as_str().and_then(|n| f.seats.iter_mut().find(|x| x.0 == n)) { x.2 = v }
+        }
+        f.seats.retain(|x| x.2["equity"] != true);
+        for l in self.inside("rustbot", "cd /app/data; [ ! -d kimp_samples ] || grep -H . kimp_samples/*.jsonl")?.lines() {
+            let (p, j) = l.split_once(".jsonl:").ok_or_else(|| format!("표본 줄 {l}"))?;
+            let v: Value = serde_json::from_str(j).map_err(|e| format!("표본 {p}: {e}"))?;
+            let (t, coin) = (at_runtime::replay::parse_iso(v["t"].as_str().ok_or("표본에 시각이 없음")?)?, v["coin"].as_str().ok_or("표본에 코인이 없음")?);
+            if t as f64 / 1e6 >= at { *f.samples.entry(p.trim_start_matches("kimp_samples/").into()).or_default().entry(coin.into()).or_default() += 1 }
+        }
+        if self.load > 0 { println!("[부하 {}] 매매 프로그램 메모리 최대 {} · CPU {}", self.load, self.inside("rustbot", "cat /sys/fs/cgroup/memory.peak")?.trim(), self.inside("rustbot", "head -1 /sys/fs/cgroup/cpu.stat; grep throttled_usec /sys/fs/cgroup/cpu.stat")?.trim().replace('\n', " ")) }
+        let day = &at_runtime::replay::iso_naive(((at - 86400.0) * 1e6) as i64)[..10];
+        self.dc(&["stop", "-t", "20", "rustbot", "rustguard", "rustdesk"])?;
+        let bot = format!("{P}-rustbot-1");
+        for x in ["trades.db", "trades.db-wal", "trades.db-shm"] { std::fs::remove_file(tmp.join(x)).ok(); }      // 앞서 심은 사본 — 없으면 그만
+        self.ops.dk(&["cp", "-q", &format!("{bot}:/app/data/market"), &tmp.join("market").to_string_lossy()])?;
+        // 닫힌 뒤에도 -wal 이 남아 있으면 그것까지 있어야 다 읽힌다
+        for x in ["trades.db", "trades.db-wal", "trades.db-shm"] { if let Err(e) = self.ops.dk(&["cp", "-q", &format!("{bot}:/app/data/{x}"), &tmp.join(x).to_string_lossy()]) { if x == "trades.db" { return Err(e) } } }
+        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("원장: {e}"))?;
+        let mut q = c.prepare("SELECT engine, symbol, metadata, closed_at FROM trades WHERE id > ?").map_err(|e| format!("원장: {e}"))?;
+        let rows = q.query_map([before], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).and_then(|r| r.collect::<Result<Vec<(String, String, _, _)>, _>>()).map_err(|e| format!("원장: {e}"))?;
+        for (e, s, m, t) in rows {
+            let m = m.unwrap_or_default();
+            let why = ["time_stop", "stop_loss", "take_profit"].iter().find(|w| m.contains(*w)).map_or(m.chars().take(80).collect(), |w| w.to_string());
+            f.trades.push((e, s, why, at_runtime::replay::parse_iso(&t)? as f64 / 1e6 - at));
+        }
+        let mut each = String::new();
+        for m in ls(&tmp.join("market/binance"))? { for coin in ls(&m)? {
+            let p = coin.join(format!("1d/day/{day}.parquet"));
+            if !p.exists() { continue }
+            let mut c = at_runtime::data::read_cols(&p, &["open_time", "ingested_at"])?;
+            let (ing, open) = (c.remove(1).i()?, c.remove(0).i()?);
+            for s in open.iter().zip(&ing).filter(|x| *x.0 == (at as i64 - 86400) * 1000).map(|x| *x.1 as f64 / 1e3 - at) { each += &format!("{s:.2}\t{}\n", p.strip_prefix(tmp).unwrap_or(&p).display()); }
+            f.store.extend(open.iter().zip(&ing).filter(|x| *x.0 == (at as i64 - 86400) * 1000).map(|x| *x.1 as f64 / 1e3 - at));
+        } }
+        std::fs::write(out.join("stored.tsv"), each).map_err(|e| format!("stored.tsv: {e}"))?;
+        Ok(f)
+    }
+}
+fn last_trade(dir: &Path) -> Res<i64> { rusqlite::Connection::open(dir.join("trades.db")).and_then(|c| c.query_row("SELECT COALESCE(MAX(id), 0) FROM trades", [], |r| r.get(0))).map_err(|e| format!("원장 사본: {e}")) }
+/// 앞당긴 시계로 아직 안 채워진 코인 시리즈. 엔진이 안 쓰는 자동 등록(auto)은 봉이 하나도 없어도 그만이다.
+pub fn behind(status: &str) -> Res<Vec<String>> {
+    let v: Value = serde_json::from_str(status).map_err(|e| format!("시세 상태: {e}"))?;
+    let l = v.as_array().filter(|l| !l.is_empty()).ok_or("시세 상태: 시리즈가 없음")?;
+    l.iter().filter(|x| x["venue"] != "us").filter_map(|x| {
+        let step = x["tf"].as_str().and_then(step_of).unwrap_or(DAY_MS) as f64 / 1e3;
+        let ok = match x["lag_s"].as_f64() { Some(s) => s <= step + 30.0, None => x["auto"] == true };
+        (!ok).then(|| Ok(format!("{} {}", x["inst_id"].as_str().unwrap_or("?"), x["tf"].as_str().unwrap_or("?"))))
+    }).collect()
+}
+
+/// 반환 = 실패 목록.
+pub fn go(root: &Path, names: &[String]) -> Res<Vec<String>> {
+    let load = match names { [a] if a.starts_with("load=") => a[5..].parse::<usize>().ok().filter(|n| *n > 0).ok_or("load=<엔진 수>")?, _ => 0 };
+    let names = if load > 0 { &[] } else { names };
+    let pick: Vec<&Case> = match names { [] => vec![&CASES[0]], [a] if a == "all" => CASES.iter().collect(), l => l.iter().map(|n| CASES.iter().find(|c| c.name == n).ok_or_else(|| format!("상황 = {} · all", CASES.iter().map(|c| c.name).collect::<Vec<_>>().join(" · ")))).collect::<Res<_>>()? };
+    let ops = stack::Ops::new(root.into());
+    ops.dk(&["build", "-q", "--target", "emu", "-t", P, "."])?;
+    let (mut emu, mut bad) = (Emu { root, ops, vars: vec![], load, over: None }, vec![]);
+    for c in pick {
+        let out = root.join("results/clock_emu").join(if load > 0 { format!("load{load}") } else { c.name.into() });
+        let l = match emu.one(c, &out) {
+            Ok(f) => {
+                let lag = f.lag.values().copied().fold(f64::NAN, f64::max);
+                println!("[{}] 엔진 {} · 판단 끝 최대 {lag:.1}초 · 일봉 저장 최대 {:.1}초({}개) · 거래소가 늦은 만큼 {:.1}초 · 안 온 봉 {} · 청산 {:?} · 오류 {}", c.name, f.seats.len(), f.store.iter().copied().fold(f64::NAN, f64::max), f.store.len(), f.slow, f.gaps, f.trades, f.errors.len());
+                judge(c, &f)
+            }
+            Err(e) => vec![format!("못 잼 — {e}")],
+        };
+        println!("[{}] {}", c.name, if l.is_empty() { "통과".into() } else { l.join(" / ") });
+        bad.extend(l.into_iter().map(|b| format!("{}: {b}", c.name)));
+        if stopped() { break }
+    }
+    Ok(bad)
+}

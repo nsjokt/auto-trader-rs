@@ -1,0 +1,12 @@
+# Documentation index
+
+
+## Start here
+
+| Document | Read it for |
+|---|---|
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Structure: services, crates, the path of one bar, order states, where data lives |
+| [`PRINCIPLES.md`](PRINCIPLES.md) | Invariants, what we aim for, what we avoid — each with its reason and its enforcement |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | Commands, where to change what, the change procedure, documentation rules, traps |
+
+

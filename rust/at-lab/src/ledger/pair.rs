@@ -1,0 +1,309 @@
+//! M65(보유를 보여 줌)·M66(SNS)를 M61 과 짝지어 견준다 — docs/2026-12-11-m65-live-judge-pos-prereg.md §3·§5. 두 장부의 값을 회차 시각마다 다시 매겨 그 차 D 를 7일 블록으로 되풀이 뽑는다.
+//! 여기에 판정 전 검사(사슬·앵커·재생 대조)도 있다.
+use super::replay::{self, Market};
+use super::{at, cycle_ms, iso_ms, judged, kind, np, since, start, stopped, until, Ask, Ledger, STEP};
+use crate::Res;
+use at_data::sha::sha256;
+use at_jobs::ledger::book::{broken, lines, settle, tail_hash, Pos, FEE, GENESIS, M, NOTIONAL, SLIP};
+use at_jobs::ledger::collect::COINS;
+use at_jobs::ledger::js::J;
+use at_jobs::ledger::judge;
+use at_jobs::obj;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const FILES: [&str; 4] = ["snapshots.jsonl", "judgments.jsonl", "events.jsonl", "attempts.jsonl"];
+const N90: usize = 540;
+const N_LAST: usize = 1_044;      // 쌍 비율이 모자라면 7일씩 늘려 174일까지(§5 12-14 추가 ⑤)
+const WEEK: usize = 42;
+const LAG: usize = 2;      // 절단 직전의 청산은 다음 회차에 적힌다 — 두 회차가 더 적힌 뒤에 판정(§5 추가 4 ⑪)
+/// 12-27 기록기 고침의 첫 회차. 그 앞(1분봉·펀딩이 덜 온 것을 못 알아보던 때)은 민감도에서 빼서 따로 적는다(§3 중단·무효).
+const FIXED: &str = "2026-12-27T04:02:00+00:00";
+
+// ── 판정 전 검사 ──
+/// 사슬이 이어지나 · 앵커 해시가 사슬에 차례로 있나 · 같은 회차가 두 번 적혔나. 빈 목록 = 통과.
+pub fn integrity(dir: &Path) -> Res<Vec<String>> {
+    let (mut bad, mut chain, mut cycles) = (vec![], BTreeMap::new(), vec![]);
+    for n in FILES {
+        let r = match lines(&dir.join(n)) { Ok(r) => r, Err(e) => { bad.push(e); continue } };
+        if let Some(i) = broken(&r) { bad.push(format!("{n}: 사슬 깨짐({}번째 줄)", i + 1)) }
+        if n == "judgments.jsonl" { for j in &r { cycles.push(j.str("cycle")?.to_string()) } }
+        if !r.is_empty() { chain.insert(n, r.iter().map(|x| x.get("hash").and_then(J::s).unwrap_or("").to_string()).collect::<Vec<_>>()); }      // 해시 없는 줄은 위에서 깨진 사슬로 잡힌다
+    }
+    let p = dir.join("anchors.txt");
+    let mut last: BTreeMap<&str, usize> = BTreeMap::new();
+    for l in read(&p)?.unwrap_or_default().lines() {
+        let w: Vec<&str> = l.split_whitespace().collect();      // 날짜 파일 [줄 수] 해시 (12-18 전에는 줄 수가 없다)
+        let (3 | 4, Some(name), Some(h)) = (w.len(), w.get(1), w.last()) else { bad.push(format!("anchors.txt: 형식 이상 {l:?}")); continue };
+        let Some(name) = FILES.iter().find(|f| *f == name) else { bad.push(format!("anchors.txt: 모르는 파일 {name}")); continue };
+        if *h == GENESIS { continue }
+        let Some(k) = chain.get(name).and_then(|c| c.iter().position(|x| x == h)) else { bad.push(format!("{name}: {} 앵커 해시가 사슬에 없음", w[0])); continue };
+        if w.len() == 4 && w[2].parse() != Ok(k + 1) { bad.push(format!("{name}: {} 앵커 줄 수 {} ≠ 해시 위치 {}", w[0], w[2], k + 1)) }
+        let was = last.insert(name, k).unwrap_or(0);
+        if k < was { bad.push(format!("{name}: {} 앵커의 순서가 뒤로 감", w[0])) }
+    }
+    if cycles.iter().collect::<BTreeSet<_>>().len() != cycles.len() { bad.push("judgments.jsonl: 같은 회차 중복".into()) }
+    Ok(bad)
+}
+fn read(p: &Path) -> Res<Option<String>> { match std::fs::read_to_string(p) { Ok(t) => Ok(Some(t)), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None), Err(e) => Err(format!("{}: {e}", p.display())) } }
+
+/// anchors.txt 가 깃 이력에서 덧붙기만 했나 · 지금 파일이 그 연장인가 · anchors 가지 끝이 원격과 같은가. 원격을 못 보면 통과가 아니다.
+pub fn anchor_history(root: &Path, dirs: &[&Path]) -> Res<Vec<String>> {
+    let git = |a: &[&str]| at_ops::run(std::process::Command::new("git").arg("-C").arg(root).args(a));
+    let (mut bad, mut any) = (vec![], false);
+    for d in dirs {
+        let Some(now) = read(&d.join("anchors.txt"))? else { continue };
+        any = true;
+        let name = d.file_name().unwrap_or_default().to_string_lossy();
+        let rel = format!("data/{name}/anchors.txt");
+        for r in ["main", "anchors"] {
+            let mut was = String::new();
+            for c in git(&["rev-list", "--reverse", r, "--", &rel])?.split_whitespace() {
+                let t = git(&["show", &format!("{c}:{rel}")])?;
+                if !t.starts_with(&was) { bad.push(format!("{name}/anchors.txt: {r} 이력 {} 에서 앞 줄이 지워지거나 바뀜", &c[..7])) }
+                was = t;
+            }
+            if !now.starts_with(&was) { bad.push(format!("{name}/anchors.txt: 지금 파일이 {r} 이력의 연장이 아님")) }
+        }
+    }
+    if any {
+        let tip = git(&["rev-parse", "--verify", "refs/heads/anchors"])?;
+        if git(&["ls-remote", "origin", "refs/heads/anchors"])?.split_whitespace().next() != Some(tip.trim()) { bad.push("anchors 가지 끝이 origin 과 다름".into()) }
+    }
+    Ok(bad)
+}
+
+fn positions(ev: &[J]) -> Res<BTreeMap<String, Pos>> { ev.iter().filter(|e| kind(e) == "entry").map(|e| { let p = Pos::read(e.get("position").ok_or("진입 줄에 position 없음")?)?; Ok((p.trade_id.clone(), p)) }).collect() }
+fn near(x: Option<f64>, y: f64) -> bool { x.is_some_and(|x| (x - y).abs() <= 1e-9 * y.abs().max(1.0)) }
+/// 적힌 청산을 1분봉으로 다시 계산해 대조한다(§5 추가 2 ⑦) — 보유(state.json)는 사슬 밖이라 사슬만으로는 못 잡는다. 빈 목록 = 통과.
+pub fn replay_check(ev: &[J], m: &Market) -> Res<Vec<String>> {
+    let (mut bad, mut open) = (vec![], positions(ev)?);
+    for e in ev.iter().filter(|e| kind(e) == "exit") {
+        let id = e.str("trade_id")?;
+        let Some(p) = open.remove(id) else { bad.push(format!("{id}: 진입 기록이 없거나 두 번 닫힘")); continue };
+        let (t, px, why) = (e.int("exit_ms")?, e.num("exit_px")?, e.str("reason")?);
+        if !near(m.open(&p.coin, p.entry_ms), p.entry_px) { bad.push(format!("{id}: 진입가가 그 분 시가와 다름")) }
+        let path = |until: i64| settle(&p, m.cut(&p.coin, p.entry_ms, until), until);
+        let ok = if why == "signal" { path(t)?.is_ok() && near(m.open(&p.coin, t), px) }      // 판단 청산 = 그 분 시가, 그 전에 다른 청산이 안 걸렸을 것
+            else { path(t + M)?.is_err_and(|x| x.ms == t && x.why == why && near(Some(x.px), px)) };
+        if !ok { bad.push(format!("{id}: 청산({why} @ {})이 1분봉 재생과 다름", iso_ms(t))) }
+        if (p.gross(px) - NOTIONAL * (FEE + SLIP) * 2.0 - e.num("funding_usd")? - e.num("pnl_usd")?).abs() > 1e-6 { bad.push(format!("{id}: 손익이 재계산과 다름")) }
+    }
+    for c in open.values().map(|p| &p.coin).collect::<BTreeSet<_>>() { let n = open.values().filter(|p| p.coin == *c).count(); if n > 1 { bad.push(format!("{c}: 청산 없는 보유가 {n}개")) } }
+    Ok(bad)
+}
+/// 청산에 적힌 펀딩과 다시 받은 펀딩의 차(보고만 — 판정은 적힌 값 그대로).
+pub fn funding_check(ev: &[J], m: &Market) -> Res<J> {
+    let (pos, mut diff, mut missing) = (positions(ev)?, vec![], 0);
+    for e in ev.iter().filter(|e| kind(e) == "exit") {
+        let Some(p) = pos.get(e.str("trade_id")?) else { continue };      // replay_check 가 따로 말한다
+        missing += (e.get("funding_missing") == Some(&true.into())) as i64;
+        diff.push(e.num("funding_usd")? - NOTIONAL * p.dir as f64 * m.rate(&p.coin, p.entry_ms, e.int("exit_ms")?)?);
+    }
+    Ok(obj! {"n" => diff.len() as i64, "missing" => missing, "sum_diff_usd" => diff.iter().sum::<f64>(), "max_abs_diff_usd" => diff.iter().fold(0.0f64, |a, x| a.max(x.abs()))})
+}
+/// 판정에 쓴 입력의 지문: 장부 꼬리 해시와 시세 파일의 sha256.
+pub fn fingerprint(ledgers: &[&Ledger], cache: &Path) -> Res<J> {
+    let (mut tails, mut files) = (obj! {}, obj! {});
+    for l in ledgers { for n in FILES { tails.set(&format!("{}/{n}", l.dir.file_name().unwrap_or_default().to_string_lossy()), tail_hash(&lines(&l.dir.join(n))?)?) } }
+    let mut v = at_ops::ls(cache)?;
+    v.sort();
+    for p in v { files.set(&p.file_name().unwrap_or_default().to_string_lossy(), sha256(&std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?)) }
+    Ok(obj! {"ledger_tail" => tails, "cache_sha256" => files})
+}
+
+// ── 값과 판정 ──
+/// 들어간 거래 하나(닫혔으면 청산 시각·장부 손익까지).
+#[derive(Clone, Debug)]
+pub struct Trip { pub pos: Pos, pub out: Option<Exit> }
+#[derive(Clone, Debug)]
+pub struct Exit { pub ms: i64, pub pnl: f64, pub cost: f64, pub why: String }
+pub fn trips(ev: &[J]) -> Res<Vec<Trip>> {
+    let mut l: Vec<Trip> = ev.iter().filter(|e| kind(e) == "entry").map(|e| Ok(Trip { pos: Pos::read(e.get("position").ok_or("진입 줄에 position 없음")?)?, out: None })).collect::<Res<_>>()?;
+    for e in ev.iter().filter(|e| kind(e) == "exit") {
+        let id = e.str("trade_id")?;
+        l.iter_mut().find(|t| t.pos.trade_id == id).ok_or_else(|| format!("{id}: 진입 기록 없는 청산"))?.out = Some(Exit { ms: e.int("exit_ms")?, pnl: e.num("pnl_usd")?, cost: e.num("cost_usd")?, why: e.str("reason")?.into() });
+    }
+    Ok(l)
+}
+/// 그 시각의 장부 값 = 닫힌 거래의 손익 + 열린 보유 [미실현 − 왕복 비용 − 누적 펀딩].
+pub fn value(l: &[Trip], t: i64, m: &Market) -> Res<f64> {
+    l.iter().filter(|x| x.pos.entry_ms < t).try_fold(0.0, |v, x| Ok(v + match &x.out {
+        Some(o) if o.ms <= t => o.pnl,
+        _ => x.pos.gross(m.open(&x.pos.coin, t).ok_or_else(|| format!("{} {} 1분봉 없음", x.pos.coin, iso_ms(t)))?) - NOTIONAL * (FEE + SLIP) * 2.0 - NOTIONAL * x.pos.dir as f64 * m.rate(&x.pos.coin, x.pos.entry_ms, t)?,
+    }))
+}
+/// 회차마다의 장부 값.
+fn values(l: &[Trip], cycles: &[i64], m: &Market) -> Res<Vec<f64>> { cycles.iter().map(|t| value(l, *t, m)).collect() }
+pub fn gaps(a: &[f64], b: &[f64]) -> Vec<f64> { a.windows(2).zip(b.windows(2)).map(|(a, b)| (a[1] - a[0]) - (b[1] - b[0])).collect() }
+
+/// 겹치지 않는 days 일 블록을 되풀이 뽑은 합(원래 회차 수로 환산) 10,000개.
+pub fn boot(d: &[f64], days: usize, seed: u32) -> Vec<f64> {
+    let blocks: Vec<(f64, usize)> = d.chunks(days * 6).map(|b| (np::sum(b), b.len())).collect();
+    let mut r = np::Rng::new(seed);
+    (0..10_000).map(|_| { let k: Vec<(f64, usize)> = blocks.iter().map(|_| blocks[r.below(blocks.len() as u32)]).collect(); np::sum(&k.iter().map(|x| x.0).collect::<Vec<_>>()) * d.len() as f64 / k.iter().map(|x| x.1).sum::<usize>() as f64 }).collect()
+}
+/// 절단 회차 수: 90일에 두 장부가 함께 판단한 비율이 70% 이상이면 540, 아니면 7일씩 늘려 처음 넘는 곳. 적힌 회차만 본다.
+pub fn cutoff_n(both: &[bool]) -> Option<usize> { (N90..=N_LAST).step_by(WEEK).take_while(|n| both.len() >= *n).find(|n| both[..*n].iter().filter(|x| **x).count() as f64 / *n as f64 >= 0.70) }
+/// §3 의 세 조건과 이름표. own = 이 장부 자신의 손익.
+pub fn decide(d: &[f64], own: f64, seed: u32) -> J {
+    let b = boot(d, 7, seed);
+    let (lb, h) = (np::percentile(&b, 5.0), d.len() / 2);
+    let (first, second) = (np::sum(&d[..h]), np::sum(&d[h..]));
+    let (c1, c2, c3) = (lb > 0.0, first > 0.0 && second > 0.0, own > 0.0);
+    obj! {"verdict" => match (c1 && c2, c3) { (true, true) => "pass", (true, false) => "상대 통과·절대 불통과", _ => "불통과" }, "sum_d" => np::sum(d), "lb95_7d" => lb, "first_half" => first, "second_half" => second, "own_pnl" => own,
+        "p_boot" => b.iter().filter(|x| **x <= 0.0).count() as f64 / b.len() as f64,      // M69 장부에 넣는 p(§5 12-14 ①) — 판정 조건이 아니다
+        "c1_lb" => c1, "c2_halves" => c2, "c3_own" => c3}
+}
+
+fn meta(s: &J) -> Option<&J> { s.get("snapshot")?.some("bluesky_meta") }
+fn delivered(s: &J) -> bool { meta(s).and_then(|m| m.get("delivered")) == Some(&true.into()) }
+/// M66 '처치 미전달 — 무효'(§5 12-14 ④): 판단이 나온 회차 가운데 전달이 80% 아래거나 24회차 이어서 못 받음.
+pub fn undelivered(js: &[J], snaps: &[J]) -> Res<J> {
+    let got: BTreeSet<&str> = snaps.iter().filter(|s| delivered(s)).filter_map(|s| s.get("cycle").and_then(J::s)).collect();
+    let (mut n, mut yes, mut run, mut most) = (0i64, 0i64, 0i64, 0i64);
+    for j in js.iter().filter(|j| judged(j)) { n += 1; if got.contains(j.str("cycle")?) { yes += 1; run = 0 } else { run += 1; most = most.max(run) } }
+    if n == 0 { return Err("판단이 나온 회차가 없음".into()) }
+    let ratio = yes as f64 / n as f64;
+    Ok(obj! {"judged" => n, "delivered_ratio" => ratio, "max_undelivered_run" => most, "void" => ratio < 0.8 || most >= 24})
+}
+
+/// 판정. Ok(Err(글)) = 아직 때가 아니거나 판정 없음.
+pub fn judge(a: &Ask, l: &Ledger, (js, ev): (Vec<J>, Vec<J>), t0: i64, out: &Path) -> Res<Result<J, String>> {
+    let base = Ledger::read(a.data.join("live_judge"))?;
+    if start(&base.js, false)? != Some(t0) { return Err("기준 장부(M61)의 새 시계가 이 장부와 다르다".into()) }
+    let (bjs, bev) = since(&base.js, &base.ev, t0)?;
+    let Some(first) = js.iter().find(|j| judged(j)).map(at).transpose()? else { return Ok(Err("아직: 쓸 수 있는 판단이 하나도 없다".into())) };
+    let end = |l: &[J]| l.last().map(at).transpose().map(|t| t.unwrap_or(first));
+    let have = ((end(&js)?.min(end(&bjs)?) - first).div_euclid(STEP) + 1).max(0) as usize;
+    let ok = |l: &[J]| -> Res<BTreeSet<i64>> { l.iter().filter(|j| judged(j)).map(at).collect() };
+    let (x, y) = (ok(&js)?, ok(&bjs)?);
+    let both: Vec<bool> = (0..have.saturating_sub(1 + LAG)).map(|k| { let t = first + k as i64 * STEP; x.contains(&t) && y.contains(&t) }).collect();
+    let Some(n) = cutoff_n(&both) else {
+        return Ok(Err(if both.len() >= N_LAST { "판정 없음: 174일까지 두 장부가 함께 판단한 회차가 70%에 못 미쳤다".into() } else { format!("아직: {}부터 회차 {have}개 적힘 — {}개가 차고 두 장부가 함께 판단한 것이 70% 이상이어야 판정", iso_ms(first), N90 + 1 + LAG) }));
+    };
+    if stopped(&bjs, &bev, a.now, false)? { return Ok(Err("판정 없음: 기준 장부(M61)가 운영 점검에서 중단됨".into())) }
+    let bad = anchor_history(&a.root, &[&l.dir, &base.dir])?;
+    if !bad.is_empty() { return Err(format!("앵커 이력 실패 — 판정 거부: {}", bad.join(" · "))) }
+    let cycles: Vec<i64> = (0..=n as i64).map(|k| first + k * STEP).collect();
+    let (from, to) = (cycles[0], cycles[n]);
+    let cache = out.join("eval_cache");
+    let m = replay::load_coins(a.get, &cache, from, to + M)?;
+    let (ev, bev) = (until(ev, to)?, until(bev, to)?);
+    let mut bad = replay_check(&ev, &m)?;
+    bad.extend(replay_check(&bev, &m)?);
+    if !bad.is_empty() { return Err(format!("적힌 거래가 1분봉 재생과 다름 {}건 — 판정 거부: {}", bad.len(), bad[..bad.len().min(20)].join(" · "))) }
+    let (mv, r) = measure(&a.which, l, &base, ev, bev, &cycles, &m)?;
+    let mut r = r.with("inputs", fingerprint(&[l, &base], &cache)?);
+    if a.which == "sns" {      // M65 와 M66 은 같은 기준선을 쓴다 — 두 차이가 얼마나 같이 움직였나(§5 추가 4 의 11)
+        let pos = Ledger::read(a.data.join("live_judge_pos"))?;
+        let v = values(&trips(&until(since(&pos.js, &pos.ev, t0)?.1, to)?)?, &cycles, &m)?;
+        let rep = r.get("report_only").cloned().ok_or("보고 칸 없음")?;
+        r.set("report_only", rep.with("corr_with_m65_d", corr(&mv.0, &gaps(&v, &mv.1))));
+    }
+    Ok(Ok(r))
+}
+/// 절단이 정해진 뒤의 계산. → ((회차별 차 D, 기준 장부의 값), 판정과 보고)
+pub fn measure(which: &str, l: &Ledger, base: &Ledger, ev: Vec<J>, bev: Vec<J>, cycles: &[i64], m: &Market) -> Res<((Vec<f64>, Vec<f64>), J)> {
+    let (from, to, n) = (cycles[0], cycles[cycles.len() - 1], cycles.len() - 1);
+    let rows = |l: &Ledger, n: &str| -> Res<Vec<J>> { let mut v = vec![]; for r in lines(&l.dir.join(n))? { if (from..=to).contains(&at(&r)?) { v.push(r) } } Ok(v) };
+    let one = |l: &Ledger, ev: Vec<J>| -> Res<Side> { let trips = trips(&ev)?; Ok(Side { v: values(&trips, cycles, m)?, trips, ev, js: rows(l, "judgments.jsonl")?, snaps: rows(l, "snapshots.jsonl")?, tries: rows(l, "attempts.jsonl")? }) };
+    let (x, y) = (one(l, ev)?, one(base, bev)?);
+    let sns = which == "sns";
+    let (d, seed) = (gaps(&x.v, &y.v), if sns { 66 } else { 65 });
+    let mut r = obj! {"verdict" => "", "first" => iso_ms(from), "cutoff" => iso_ms(to), "n_cycles" => n as i64, "seed" => seed as i64}.merge(decide(&d, x.v[n] - x.v[0], seed));
+    let mut rep = reports(&d, cycles, &x, &y, m, seed)?;
+    rep.set("m61_open_at_start", trips_open(&base.ev, from)?);
+    if sns {
+        // 성과로 멈추는 규칙이 아니라, 처치가 안 간 판정을 읽지 않게 한다
+        let u = undelivered(&x.js, &x.snaps)?;
+        if u.get("void") == Some(&true.into()) { r.set("verdict", "처치 미전달 — 무효") }
+        r.set("sns_void", u);
+        rep.set("sns", posts(&d, cycles, &x.snaps)?);
+        rep.set("note", "M65·M66 은 같은 기준선을 두고 각각 단측 5%로 판정한다 — 둘 중 하나가 우연히 통과할 확률은 약 10%");
+    }
+    Ok(((d, y.v), r.with("report_only", rep)))
+}
+
+// ── 보고만(판정과 무관, 불통과를 구하는 데 쓰지 않는다) ──
+struct Side { v: Vec<f64>, trips: Vec<Trip>, ev: Vec<J>, js: Vec<J>, snaps: Vec<J>, tries: Vec<J> }
+fn trips_open(ev: &[J], t: i64) -> Res<i64> { Ok(trips(ev)?.iter().filter(|x| x.pos.entry_ms < t && x.out.as_ref().is_none_or(|o| o.ms > t)).count() as i64) }
+fn corr(a: &[f64], b: &[f64]) -> Option<f64> {
+    let (x, y) = (np::mean(a)?, np::mean(b)?);
+    let s = |f: &dyn Fn(usize) -> f64| (0..a.len()).map(f).sum::<f64>();
+    let (xy, xx, yy) = (s(&|i| (a[i] - x) * (b[i] - y)), s(&|i| (a[i] - x).powi(2)), s(&|i| (b[i] - y).powi(2)));
+    (xx > 0.0 && yy > 0.0).then(|| xy / (xx * yy).sqrt())
+}
+fn sign(d: &J) -> Res<f64> { match d.str("direction")? { "long" => Ok(1.0), "short" => Ok(-1.0), "flat" => Ok(0.0), x => Err(format!("모르는 방향 {x}")) } }
+/// 회차 → 그 줄.
+fn by_cycle(l: &[J]) -> Res<BTreeMap<i64, &J>> { l.iter().map(|j| Ok((at(j)?, j))).collect() }
+fn some(d: Option<&J>, c: &str) -> Option<J> { d.and_then(|j| j.get("decisions")).and_then(|d| d.some(c)).cloned() }
+fn sum_at(d: &[f64], pick: &dyn Fn(usize) -> bool) -> J { let v: Vec<f64> = (0..d.len()).filter(|i| pick(*i)).map(|i| d[i]).collect(); obj! {"n" => v.len() as i64, "sum_d" => np::sum(&v)} }
+fn engine(x: &Side) -> Res<J> {
+    let out: Vec<(&Trip, &Exit)> = x.trips.iter().filter_map(|t| Some((t, t.out.as_ref()?))).collect();
+    let share = |n: usize, of: usize| (of > 0).then(|| n as f64 / of as f64);
+    let flips = x.trips.iter().filter(|t| out.iter().any(|(u, o)| u.pos.coin == t.pos.coin && o.why == "signal" && o.ms == t.pos.entry_ms && u.pos.dir != t.pos.dir)).count();
+    let mut llm = obj! {};
+    for j in &x.js { if let Some(m) = j.some("llm").and_then(J::s) { let n = llm.int(m).unwrap_or(0); llm.set(m, n + 1) } }
+    let fail = COINS.iter().map(|c| (c.to_string(), J::from(share(x.js.iter().filter(|j| j.get("decisions").and_then(|d| d.get(c)) == Some(&J::Null)).count(), x.js.len())))).collect();
+    let mut tries: BTreeMap<&str, i64> = BTreeMap::new();
+    for t in &x.tries { *tries.entry(t.str("cycle")?).or_default() += 1 }
+    Ok(obj! {"trades" => x.trips.len() as i64, "closed" => out.len() as i64, "signal_exit_ratio" => share(out.iter().filter(|o| o.1.why == "signal").count(), out.len()), "mean_hold_h" => np::mean(&out.iter().map(|(t, o)| (o.ms - t.pos.entry_ms) as f64 / 3_600_000.0).collect::<Vec<_>>()),
+        "cost_usd" => out.iter().map(|o| o.1.cost).sum::<f64>(), "flips" => flips as i64, "models" => llm, "timeouts" => x.js.iter().flat_map(|j| j.get("failures").map(J::obj).unwrap_or_default()).filter(|f| f.1 == J::from("timeout")).count() as i64,
+        "coin_fail_rate" => J::Obj(fail), "retried_cycles" => J::Obj(tries.into_iter().filter(|t| t.1 > 1).map(|(c, n)| (c.to_string(), J::from(n))).collect())})
+}
+/// 저장된 스냅샷으로 다시 만든 프롬프트의 해시가 적힌 것과 다른 회차.
+pub fn prompt_mismatch(js: &[J], snaps: &[J]) -> Res<Vec<String>> {
+    let sn = by_cycle(snaps)?;
+    let mut bad = vec![];
+    for j in js {
+        let (Some(h), Some(s)) = (j.some("prompt_sha256"), sn.get(&at(j)?)) else { continue };
+        if *h != J::from(sha256(judge::prompt(s.get("snapshot").ok_or("스냅샷 모양")?, j.some("positions_shown"))?.as_bytes())) { bad.push(j.str("cycle")?.into()) }
+    }
+    Ok(bad)
+}
+fn reports(d: &[f64], cycles: &[i64], x: &Side, y: &Side, m: &Market, seed: u32) -> Res<J> {
+    let (jx, jy) = (by_cycle(&x.js)?, by_cycle(&y.js)?);
+    let row = |j: &BTreeMap<i64, &J>, t: i64| j.get(&t).copied().filter(|j| judged(j)).cloned();
+    let same: Vec<bool> = cycles[..d.len()].iter().map(|t| matches!((row(&jx, *t), row(&jy, *t)), (Some(a), Some(b)) if a.get("llm") == b.get("llm"))).collect();
+    let mut models = obj! {};      // 모델별 층화
+    for m in cycles[..d.len()].iter().zip(&same).filter(|x| *x.1).filter_map(|(t, _)| row(&jx, *t)?.some("llm")?.s().map(String::from)).collect::<BTreeSet<_>>() { models.set(&m, sum_at(d, &|i| same[i] && row(&jx, cycles[i]).is_some_and(|j| j.get("llm") == Some(&J::from(m.as_str()))))) }
+    let held = |s: &Side, t: i64| -> BTreeSet<(String, i64)> { s.trips.iter().filter(|x| x.pos.entry_ms < t && x.out.as_ref().is_none_or(|o| o.ms > t)).map(|x| (x.pos.coin.clone(), x.pos.dir)).collect() };
+    let same_hold = cycles.iter().filter(|t| held(x, **t) == held(y, **t)).count() as f64 / cycles.len() as f64;
+    // 이 장부는 들고 있는데 M61 은 뒤집은 회차
+    let kept_flipped = |i: usize| y.trips.iter().any(|t| (cycles[i]..cycles[i + 1]).contains(&t.pos.entry_ms) && y.trips.iter().any(|u| u.pos.coin == t.pos.coin && u.pos.dir != t.pos.dir && u.out.as_ref().is_some_and(|o| o.why == "signal" && o.ms == t.pos.entry_ms))
+        && x.trips.iter().any(|v| v.pos.coin == t.pos.coin && v.pos.entry_ms < cycles[i] && v.out.as_ref().is_none_or(|o| o.ms > t.pos.entry_ms)));
+    let reentry = x.trips.iter().map(|t| x.trips.iter().filter(|u| u.pos.coin == t.pos.coin && u.pos.dir == t.pos.dir && u.out.as_ref().is_some_and(|o| o.why != "signal" && (1..=15 * M).contains(&(t.pos.entry_ms - o.ms)))).count() as i64).sum::<i64>();
+    let lag = |s: &Side| np::median(&cycles.iter().flat_map(|c| s.trips.iter().map(move |t| t.pos.entry_ms - c)).filter(|x| (0..STEP).contains(x)).map(|x| x as f64).collect::<Vec<_>>()).map(|x| x / M as f64);
+    let titles = |s: &J| -> BTreeSet<String> { s.get("snapshot").and_then(|s| s.get("news")).map(J::arr).unwrap_or_default().iter().map(|n| n.get("title").and_then(J::s).unwrap_or("").into()).collect() };
+    let sy = by_cycle(&y.snaps)?;
+    let mut overlap = vec![];
+    for s in &x.snaps { if let Some(o) = sy.get(&at(s)?) { let (a, b) = (titles(s), titles(o)); overlap.push(a.intersection(&b).count() as f64 / a.union(&b).count().max(1) as f64) } }
+    let (mut level, mut agree) = (vec![], BTreeMap::<&str, Vec<f64>>::new());
+    for (i, t) in cycles.iter().enumerate() {
+        for c in COINS {
+            if let (Some(a), Some(b)) = (some(jx.get(t).copied(), c), some(jy.get(t).copied(), c)) { agree.entry(c).or_default().push((a.str("direction")? == b.str("direction")?) as i64 as f64) }
+            let (Some(a), Some(b), true) = (some(row(&jx, *t).as_ref(), c), some(row(&jy, *t).as_ref(), c), i < d.len()) else { continue };
+            let px = |t: i64| m.open(c, t).ok_or_else(|| format!("{c} {} 1분봉 없음", iso_ms(t)));
+            level.push((sign(&a)? - sign(&b)?) * (px(t + STEP)? / px(*t)? - 1.0));
+        }
+    }
+    let seq = replay::seq(&x.js)?;
+    let fixed = cycle_ms(FIXED)?;
+    Ok(obj! {"lb95_3d" => np::percentile(&boot(d, 3, seed), 5.0), "lb95_14d" => np::percentile(&boot(d, 14, seed), 5.0), "same_model" => sum_at(d, &|i| same[i]), "by_model" => models,
+        "without_faulty_recorder" => sum_at(d, &|i| cycles[i] >= fixed), "kept_while_m61_flipped" => sum_at(d, &kept_flipped), "variant" => engine(x)?, "m61" => engine(y)?, "same_holding_ratio" => same_hold, "reentry_after_exit" => reentry,
+        "entry_lag_min_median" => vec![lag(x), lag(y)], "news_overlap_median" => np::median(&overlap), "pre_settle_failed" => x.js.iter().map(|j| j.get("pre_settle_failed").map_or(0, |v| v.arr().len() as i64)).sum::<i64>(),
+        "prompt_mismatch" => obj! {"variant" => prompt_mismatch(&x.js, &x.snaps)?, "m61" => prompt_mismatch(&y.js, &y.snaps)?}, "funding_recheck" => obj! {"variant" => funding_check(&x.ev, m)?, "m61" => funding_check(&y.ev, m)?},
+        "decision_level" => obj! {"n" => level.len() as i64, "mean_diff" => np::mean(&level)}, "direction_agreement" => J::Obj(agree.iter().map(|(c, v)| (c.to_string(), np::mean(v).into())).collect()),
+        "shift_p" => super::shift(seq.len(), 6, &|k| replay::coins(&seq, k, m, None))?.p})
+}
+/// SNS 입력의 모습(M66 §3 보고).
+fn posts(d: &[f64], cycles: &[i64], snaps: &[J]) -> Res<J> {
+    let sn = by_cycle(snaps)?;
+    let share = |f: &dyn Fn(&J) -> bool| (!snaps.is_empty()).then(|| snaps.iter().filter(|s| f(s)).count() as f64 / snaps.len() as f64);
+    let count = |k: &str| snaps.iter().filter_map(|s| meta(s)?.int(k).ok()).sum::<i64>();
+    let per = COINS.iter().map(|c| (c.to_string(), J::from(np::median(&snaps.iter().filter_map(|s| s.get("snapshot")?.get("bluesky")?.some(c)?.num("posts_in_page").ok()).collect::<Vec<_>>())))).collect();      // 검색이 다 실패한 코인(null)은 0 이 아니라 모름이다
+    Ok(obj! {"delivered_only" => sum_at(d, &|i| sn.get(&cycles[i]).is_some_and(|s| delivered(s))), "delivered_ratio" => share(&delivered), "posts_per_coin_median" => J::Obj(per),
+        "saturated_ratio" => share(&|s| meta(s).and_then(|m| m.get("queries")).is_some_and(|q| q.obj().iter().any(|q| q.1.get("saturated") == Some(&true.into())))),
+        "dropped_dup" => count("dropped_dup"), "dropped_author_cap" => count("dropped_author_cap"), "skipped_bad_post" => count("skipped_bad_post")})
+}

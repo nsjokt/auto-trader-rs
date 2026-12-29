@@ -1,0 +1,59 @@
+# LLM 매매 연구(M105)의 변형 — docs/2026-12-28-m105-llm-rnd-design.md 4절(고정: 결과를 보고 늘리거나 바꾸지 않는다). 읽는 곳 = at-lab llm
+# 줄 하나 = calc 계산 이름 · tf 봉 · period 기간 · show 보여 줄 개수. note = 모델에게 보이는 칸 설명.
+calls_total: 10      # 지금까지 모두 합친 모델 부름(맞히기·실패도 셈)의 상한. 올리는 것은 사용자
+bundles:
+  - name: base
+    note: ""
+    lines:
+      - {calc: bars, tf: 4h, period: [30], show: 30}
+      - {calc: bars, tf: 1d, period: [30], show: 30}
+      - {calc: funding, tf: 8h, period: [1], show: 1}
+      - {calc: oi_level, tf: 5m, period: [30], show: 1}
+      - {calc: long_short, tf: 5m, period: [1], show: 1}
+      - {calc: fear_greed, tf: 1d, period: [1], show: 1}
+  - name: trend
+    note: "trend (_4h and _1d = bar size): ema20_gap_pct and ema50_gap_pct = last close vs that EMA in percent, supertrend = up or down (ATR 10, factor 3), supertrend_gap_pct = last close vs the Supertrend line in percent, adx14 = trend strength"
+    lines:
+      - {calc: ema_gap, tf: 4h, period: [20, 50], show: 1}
+      - {calc: supertrend, tf: 4h, period: [10, 3], show: 1}
+      - {calc: adx, tf: 4h, period: [14], show: 1}
+      - {calc: ema_gap, tf: 1d, period: [20, 50], show: 1}
+      - {calc: supertrend, tf: 1d, period: [10, 3], show: 1}
+      - {calc: adx, tf: 1d, period: [14], show: 1}
+  - name: momentum
+    note: "momentum (_4h and _1d = bar size, 8 latest values, oldest first): rsi14, macd_hist_pct = MACD (12, 26, 9) histogram in percent of price"
+    lines:
+      - {calc: rsi, tf: 4h, period: [14], show: 8}
+      - {calc: macd, tf: 4h, period: [12, 26, 9], show: 8}
+      - {calc: rsi, tf: 1d, period: [14], show: 8}
+      - {calc: macd, tf: 1d, period: [12, 26, 9], show: 8}
+  - name: range
+    note: "range (_4h and _1d = bar size): atr14_pct = ATR in percent of price, bb_width_pct = Bollinger (20, 2) width in percent, bb_pos = last close inside the bands (0 = lower, 1 = upper), volume_vs_avg20 = last volume vs its 20-bar average"
+    lines:
+      - {calc: atr, tf: 4h, period: [14], show: 1}
+      - {calc: bollinger, tf: 4h, period: [20, 2], show: 1}
+      - {calc: volume, tf: 4h, period: [20], show: 1}
+      - {calc: atr, tf: 1d, period: [14], show: 1}
+      - {calc: bollinger, tf: 1d, period: [20, 2], show: 1}
+      - {calc: volume, tf: 1d, period: [20], show: 1}
+  - name: flow
+    note: "flow: funding_pct = 21 latest settled 8h funding rates in percent, oldest first, oi_change_pct = open interest change over 4, 24 and 72 hours in percent, long_short_change_24h and taker_change_24h = change over 24 hours of the long/short account ratio and of the taker buy/sell volume ratio (4h averages)"
+    lines:
+      - {calc: funding, tf: 8h, period: [1], show: 21}
+      - {calc: oi_change, tf: 5m, period: [4, 24, 72], show: 1}
+      - {calc: long_short_change, tf: 5m, period: [24, 4], show: 1}
+      - {calc: taker_change, tf: 5m, period: [24, 4], show: 1}
+  - name: relative
+    note: "relative: vs_avg_pct = return over 1, 7 and 30 days minus the average return of the three assets in percentage points, kimp_pct = price premium on a Korean exchange in percent, kimp_vs_avg7d = that premium minus its 7-day average"
+    lines:
+      - {calc: vs_avg, tf: 1h, period: [1, 7, 30], show: 1}
+      - {calc: kimp, tf: 1h, period: [7], show: 1}
+variants:
+  - {name: base, show: [base], shuffled: false}
+  - {name: base2, show: [base], shuffled: false}      # 글자까지 같은 물음을 한 번 더 — 모델이 스스로 흔들리는 크기
+  - {name: trend, show: [base, trend], shuffled: false}
+  - {name: momentum, show: [base, momentum], shuffled: false}
+  - {name: range, show: [base, range], shuffled: false}
+  - {name: flow, show: [base, flow], shuffled: false}
+  - {name: relative, show: [base, relative], shuffled: false}
+  - {name: noise, show: [base, trend, momentum, range, flow, relative], shuffled: true}      # base 뺀 묶음을 다른 회차의 값으로

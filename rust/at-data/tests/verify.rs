@@ -1,0 +1,246 @@
+//! 결과값 검증 — 실패·빈 답·짧은 답·이상한 값을 넣어, 조용히 지나가지 않고 오류·알림으로 보이는지.
+mod common;
+use at_data::{calendar as cal, collect::Cfg, day::Days, door::Raw, equity::{self, Daily, Day}, httpd, price::No, snapshot, store::{Series, Store}, venue::{read_listed, Place}};
+use common::*;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+
+const BTC: &str = "BINANCE:BTCUSDT.PERP";
+const ETH: &str = "BINANCE:ETHUSDT.PERP";
+fn told(c: Cfg) -> Cfg { Cfg { state: Some(c.root.parent().unwrap().into()), ..c } }
+fn outbox(w: &World) -> String {
+    let d = std::fs::read_dir(w.d.join("alert_outbox")).into_iter().flatten();
+    d.map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect()
+}
+fn down() -> Raw { Raw { status: 500, ..Default::default() } }
+
+#[test]
+fn one_broken_series_does_not_stop_the_others() {
+    let d = dir("broken");
+    let two = [(BTC, "1h"), (ETH, "1h")];
+    fill(&d.join("market"), &two, T0, 30);
+    let m = d.join("market/binance/perp/BTC/1h/manifest.json");
+    std::fs::write(&m, r#"{"generation": 3}"#).unwrap();             // 읽히지만 목록이 없다 — 빈 저장소로 보고 새로 쓰면 있던 봉을 모두 잃는다
+    let s = Series::new("binance", "perp", "BTC", "1h").unwrap();
+    assert!(Store { root: d.join("market") }.read(&s).is_err());
+    let w = open(d.clone(), registry(&d, &two), told, good);
+    assert_eq!(w.s.count(), 1);
+    assert!(outbox(&w).contains(BTC), "{}", outbox(&w));
+    w.step();
+    at(T0 + H + 8_000);
+    w.step();
+    assert_eq!(w.stat(&key(ETH, "1h"))["last_closed"].as_i64(), Some(T0));
+    drop(w);
+    let reg = registry(&d, &two[..1]);
+    assert!(at_data::collect::Svc::open(Cfg { root: d.join("market"), registry: reg, ..Default::default() }, std::sync::Arc::new(at_data::door::Door::new(0.4, Box::new(|_, _| ()), now))).is_err(), "하나도 못 열면 뜨지 않는다");
+}
+
+#[test]
+fn a_hole_inside_an_answer_is_told() {
+    let w = world("gap", &[(BTC, "1m")], Some(T0), told, |u| if u.contains("klines") { ok(klines(u, &|t, c| (t != T0 + M).then_some(c))) } else { good(u) });
+    w.step();
+    at(T0 + 3 * M + 8_000);
+    w.step();
+    assert_eq!(w.stat(&key(BTC, "1m"))["last_closed"].as_i64(), Some(T0 + 2 * M));
+    let a = w.s.alerts(now());
+    assert!(a.iter().any(|x| x.contains("중간에 빠진 봉 누적 1개")), "{a:?}");
+}
+
+/// 못 남긴 알림은 알린 것이 아니다 — 보관함을 다시 쓸 수 있게 되면 나간다.
+#[test]
+fn an_alert_that_could_not_be_left_is_tried_again() {
+    let w = world("lostalert", &[(BTC, "1m")], Some(T0), told, |u| if u.contains("klines") { ok(klines(u, &|t, c| (t != T0 + M).then_some(c))) } else { good(u) });
+    w.step();
+    at(T0 + 3 * M + 8_000);
+    w.step();
+    std::fs::write(w.d.join("alert_outbox"), b"").unwrap();                 // 보관함 자리에 파일 — 남길 수 없다
+    w.s.send(&w.s.alerts(now()));
+    std::fs::remove_file(w.d.join("alert_outbox")).unwrap();
+    at(now() + M);
+    w.s.send(&w.s.alerts(now()));
+    assert!(outbox(&w).contains("중간에 빠진 봉"), "{:?}", outbox(&w));
+    assert!(w.s.alerts(now()).is_empty(), "남긴 뒤에는 되풀이하지 않는다");
+}
+/// 200 + 빈 목록만 오는 새 시리즈를 '받는 중'으로만 두지 않는다. 첫 봉이 닫힐 만큼(한 봉 + 5분)은 기다린다.
+#[test]
+fn a_series_that_never_gets_a_bar_is_told() {
+    let w = world("neverbar", &[(BTC, "1h")], None, told, |u| if u.contains("klines") { ok(json!([])) } else { good(u) });
+    let run = |mins: i64| for _ in 0..mins * 6 { at(now() + 10_000); w.step(); };
+    run(50);
+    assert!(w.stat(&key(BTC, "1h"))["stale"] == false && w.s.alerts(now()).is_empty());
+    run(20);
+    assert_eq!(w.stat(&key(BTC, "1h"))["stale"], true);
+    let a = w.s.alerts(now());
+    assert!(a.iter().any(|x| x.contains("하나도 안 옴")), "{a:?}");
+}
+
+#[test]
+fn a_clock_that_cannot_be_read_is_told_and_untold() {
+    static DEAD: AtomicBool = AtomicBool::new(false);
+    let w = world("noclock", &[(BTC, "1h")], Some(T0), told, |u| if u.contains("/time") && DEAD.load(Relaxed) { down() } else { good(u) });
+    let run = |mins: i64| for _ in 0..mins * 6 { at(now() + 10_000); w.step(); };
+    run(5);
+    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("시계")));
+    DEAD.store(true, Relaxed);
+    run(5);
+    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("시계")), "잠깐 못 잰 것은 알리지 않는다");
+    run(7);
+    let a = w.s.alerts(now());
+    assert!(a.iter().any(|x| x.contains("거래소 시계를 못 잼")), "{a:?}");
+    DEAD.store(false, Relaxed);
+    run(2);
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("해제: noclock")));
+}
+
+#[test]
+fn a_second_look_that_comes_back_short_is_not_a_clean_bill() {
+    let w = world("short", &[(BTC, "1h")], Some(T0), told, |u| if u.contains("klines") { ok(klines(u, &|t, c| (t < T0 - 20 * H || t >= T0).then_some(c))) } else { good(u) });
+    w.step();
+    at(T0 + 61_000);
+    w.step();
+    let s = w.stat(&key(BTC, "1h"));
+    assert!(s["last_error"].as_str().unwrap().contains("재확인") && s["last_error"].as_str().unwrap().contains("짧"), "{s}");
+}
+
+#[test]
+fn a_stock_that_keeps_failing_is_told() {
+    let id = "US:XLE.EQ";
+    let day = |d: i64| Day { day: cal::day(2026, 12, d), open: 9.0, high: 9.0, low: 9.0, close: 9.0, adj: 9.0, volume: Some(1) };
+    let w = world("stockbad", &[(id, "1d")], None, |c| Cfg { files: Some(c.root.parent().unwrap().join("ohlcv")), ..told(c) }, |_| {
+        let t: Vec<i64> = [22, 23].map(|d| cal::session(cal::day(2026, 12, d)).unwrap().0 / 1000).to_vec();
+        ok(json!({"chart": {"error": null, "result": [{"meta": {"symbol": "XLE", "dataGranularity": "1d", "exchangeTimezoneName": "America/New_York"}, "timestamp": t,
+            "indicators": {"quote": [{"open": [9, 9], "high": [9, 9], "low": [9, 9], "close": [9, 9], "volume": [1, 1]}], "adjclose": [{"adjclose": [9, 9]}]}}]}}))
+    });
+    std::fs::create_dir_all(w.d.join("ohlcv")).unwrap();
+    equity::write_files(&w.d.join("ohlcv"), "XLE", &Daily { days: vec![day(21), day(22)], ..Default::default() }, T0).unwrap();      // 옛 파일에 21일이 있는데 답에는 없다 → 쓰지 않고 오류
+    for _ in 0..60 { at(now() + 1_000); w.step(); }
+    let s = w.stat(&key(id, "1d"));
+    assert!(s["errors_run"].as_u64() >= Some(3), "{s}");
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("연속 실패") && x.contains("옛 날짜")));
+}
+
+#[test]
+fn a_sudden_half_empty_price_list_is_not_the_whole_market() {
+    static N: AtomicUsize = AtomicUsize::new(4);
+    let w = world("half", &[(BTC, "1h")], Some(T0), same, |u| {
+        if u.contains("fapi/v1/ticker/price?") { return ok(json!({"symbol": "DUSDT", "price": "7"})) }
+        if u.contains("fapi/v1/ticker/price") { return ok(["AUSDT", "BUSDT", "CUSDT", "DUSDT"][..N.load(Relaxed)].iter().map(|s| json!({"symbol": s, "price": "4"})).collect()) }
+        good(u)
+    });
+    let d = "BINANCE:DUSDT.PERP";
+    w.s.poll_prices();
+    assert_eq!(w.s.price(d), Ok((4.0, "all")));
+    N.store(1, Relaxed);
+    at(T0 + 5_000);
+    w.s.poll_prices();
+    assert_eq!(w.s.price(d), Ok((4.0, "all")), "짧은 답이 앞의 전체를 덮지 않는다");
+    at(T0 + 20_000);
+    w.s.poll_prices();
+    assert_eq!(w.s.price(d), Ok((7.0, "rest")), "낡으면 그 종목만 묻는다 — '없는 종목'이 아니다");
+    assert!(w.s.prices()["watch"]["binance_perp"]["last_error"].as_str().unwrap().contains("짧"));
+    N.store(3, Relaxed);
+    at(T0 + 100_000);
+    w.s.poll_prices();
+    assert!(matches!(w.s.price(d), Err(No::Rejected(_))), "정말 빠진 종목");
+    N.store(1, Relaxed);
+    at(T0 + 100_000 + H + 1_000);
+    w.s.poll_prices();
+    assert!(matches!(w.s.price("BINANCE:BUSDT.PERP"), Err(No::Rejected(_))), "한 시간 넘게 짧으면 정말 줄어든 것이다");
+}
+fn same<T>(x: T) -> T { x }
+
+#[test]
+fn an_exchange_rate_that_is_old_or_in_another_unit_is_not_used() {
+    use arrow_array::{ArrayRef, Float64Array, TimestampNanosecondArray};
+    let p = dir("fxold").join("KRW.parquet");
+    let day = (T0 / D - 11) * D * 1_000_000;
+    let b = arrow_array::RecordBatch::try_from_iter([("timestamp", std::sync::Arc::new(TimestampNanosecondArray::from(vec![day])) as ArrayRef), ("close", std::sync::Arc::new(Float64Array::from(vec![1465.0])))]).unwrap();
+    let mut f = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(&p).unwrap(), b.schema(), None).unwrap();
+    f.write(&b).unwrap();
+    f.close().unwrap();
+    let w = world("fxold", &[(BTC, "1h")], Some(T0), |c| Cfg { fx: Some(p), ..told(c) }, |u| if u.contains("exchangerate-api") { ok(json!({"rates": {"KRW": 1.47}})) } else { down() });
+    assert_eq!(w.s.fx()["source"], "constant", "열흘 넘은 일봉·단위가 다른 답");
+}
+
+#[test]
+fn an_empty_list_of_symbols_is_not_a_delisting() {
+    for (p, v) in [(Place::BnPerp, json!({"symbols": []})), (Place::BnSpot, json!({})), (Place::OkxPerp, json!({"code": "0", "data": []}))] { assert!(read_listed(p, &v).is_err(), "{p:?} {v}") }
+    let w = world("nolist", &[(BTC, "1h")], Some(T0), same, |u| if u.contains("exchangeInfo") { ok(json!({"symbols": [], "timezone": "UTC"})) } else { good(u) });
+    assert!(w.s.ensure(ETH, "1h").is_err_and(|e| e.contains("확인 실패")));
+}
+
+#[test]
+fn a_backup_of_nothing_is_a_failure_and_is_told() {
+    let d = dir("nobackup");
+    std::fs::create_dir_all(d.join("empty")).unwrap();
+    assert!(snapshot::export(&d.join("empty"), &d.join("to"), T0, false).is_err());
+    let w = world("badcopy", &[(BTC, "1h")], Some(T0), |c| Cfg { snapshot: Some(c.root.parent().unwrap().join("instruments.yaml/x")), ..told(c) }, good);      // 파일 아래에는 폴더를 못 만든다
+    w.s.keep_house(T0 / D * D + 16 * M);
+    assert!(outbox(&w).contains("정리 실패"), "{}", outbox(&w));
+}
+
+#[test]
+fn a_registry_value_of_the_wrong_kind_does_not_start() {
+    let d = dir("tick");
+    let p = d.join("r.yaml");
+    std::fs::write(&p, "instruments:\n- inst_id: BINANCE:BTCUSDT.PERP\n  tfs:\n  - 1h\n  tick_size: abc\n").unwrap();
+    assert!(at_data::collect::Svc::open(Cfg { root: d.join("market"), registry: p, ..Default::default() }, std::sync::Arc::new(at_data::door::Door::new(0.4, Box::new(|_, _| ()), now))).is_err());
+}
+
+#[test]
+fn a_stock_day_without_a_price_is_not_adjusted_into_infinity() {
+    let day = |d: i64, close: f64| Day { day: cal::day(2026, 12, d), open: 9.0, high: 9.0, low: 9.0, close, adj: 9.0, volume: Some(1) };
+    let d = dir("zero");
+    assert_eq!(equity::write_files(&d, "XLE", &Daily { days: vec![day(21, 9.0), day(22, 0.0), day(23, f64::NAN)], ..Default::default() }, T0), Ok(1));
+}
+
+#[test]
+fn the_stock_day_says_when_it_cannot_look() {
+    let d = dir("nodays");
+    let mut w = Days::new(d.clone(), None);
+    let m = w.step(T0);
+    assert!(m.len() == 1 && m[0].contains("rust"), "명세 폴더가 없으면 할 일이 없는 것이 아니라 못 보는 것이다: {m:?}");
+    assert!(w.step(T0 + M).is_empty());
+    std::fs::create_dir_all(d.join("rust")).unwrap();
+    std::fs::write(d.join("rust/n.spec.json"), json!({"name": "n", "market": "US", "runtime": "rust", "account": "a", "state_path": "data/n.json", "data_dir": "data/x", "symbols": ["SPY"]}).to_string()).unwrap();
+    let trade = |cost: Value| json!({"equity_curve": [["2099-01-01", 1.0]], "trades": [{"date": "2026-12-01", "ticker": "SPY", "side": "buy", "delta_usd": 10.0, "price": 5.0, "cost_usd": cost}]}).to_string();
+    rusqlite::Connection::open(d.join("trades.db")).unwrap().execute_batch("CREATE TABLE x (a)").unwrap();
+    std::fs::write(d.join("n.json"), trade(Value::Null)).unwrap();
+    assert!(w.step(T0 + 2 * M).iter().any(|x| x.contains("체결 0")), "비용을 모르는 체결을 0 으로 적지 않는다");
+    std::fs::write(d.join("n.json"), trade(json!(0.1))).unwrap();
+    assert!(w.step(T0 + 3 * M).is_empty());
+}
+
+#[test]
+fn a_file_we_cannot_open_is_not_a_missing_page() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("http");
+    std::fs::write(d.join("shut"), "x").unwrap();
+    std::fs::set_permissions(d.join("shut"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap();
+    std::thread::spawn(move || httpd::serve(l, Default::default(), |_, _| 0, move |q| httpd::Resp { status: 200, headers: vec![], body: httpd::Body::File(d.join(&q.path[1..]), 1) }));
+    let get = |p: &str| { let mut s = std::net::TcpStream::connect(at).unwrap(); s.write_all(format!("GET /{p} HTTP/1.1\r\nHost: t\r\n\r\n").as_bytes()).unwrap(); let mut b = String::new(); s.read_to_string(&mut b).unwrap(); b[9..12].to_string() };
+    assert_eq!([get("none"), get("shut")], ["404", "500"]);
+}
+
+/// 첫 등록은 10년 치다 — 나눠 쓰되 하나도 빠지지 않고, 배당은 그 봉과 함께.
+#[test]
+fn a_long_first_fill_is_taken_in_parts() {
+    let days: Vec<i64> = (cal::day(2026, 6, 1)..=cal::day(2026, 12, 23)).filter(|d| cal::is_trading_day(*d)).collect();
+    let y = Daily { days: days.iter().map(|d| Day { day: *d, open: 9.0, high: 9.0, low: 9.0, close: 9.0, adj: 9.0, volume: Some(1) }).collect(), dividends: vec![(days[70], 0.5)], ..Default::default() };
+    let s = Series::new("us", "equity", "XLE", "1d").unwrap();
+    let mut w = Store { root: dir("parts") }.writer().unwrap();
+    let mut got = vec![];
+    for _ in 0..4 { got.push((equity::store(&mut w, &s, &y, 0, T0).unwrap().added, w.actions(&s).unwrap().len())) }
+    assert_eq!(got, [(60, 0), (60, 1), (days.len() - 120, 1), (0, 1)]);
+    let at: Vec<i64> = days.iter().map(|d| cal::session(*d).unwrap().0).collect();
+    assert_eq!(w.read(&s).unwrap().iter().map(|r| r.open_time).collect::<Vec<_>>(), at);
+    let (k, nine) = (key("US:XLE.EQ", "1d"), vec![9; at.len()]);
+    let v = json!({"chart": {"error": null, "result": [{"meta": {"symbol": "XLE", "dataGranularity": "1d", "exchangeTimezoneName": "America/New_York"}, "timestamp": at.iter().map(|t| t / 1000).collect::<Vec<_>>(),
+        "indicators": {"quote": [{"open": nine, "high": nine, "low": nine, "close": nine, "volume": nine}], "adjclose": [{"adjclose": nine}]}}]}});
+    let w = world("parts2", &[(&k.0, "1d")], None, same, move |_| ok(v.clone()));
+    w.step();
+    assert_eq!(w.stat(&k)["appended"], at.len(), "{}", w.stat(&k));
+}

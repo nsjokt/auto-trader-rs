@@ -1,0 +1,21 @@
+//@version=6
+// 시험용 원문(직접 씀) — 상위 주기. 닫힌 봉만 보인다. 손 계산은 tests/convert.rs.
+indicator("higher")
+rise(src) =>
+    src > src[1] ? 1 : 0
+htf(tf, src) => request.security(syminfo.tickerid, tf, src, lookahead = barmerge.lookahead_off)
+c2 = request.security(syminfo.tickerid, "120", close)
+[h2, r2] = request.security(syminfo.tickerid, "120", [high, rise(close)])
+gap = request.security(syminfo.tickerid, "120", close, barmerge.gaps_on)
+sum2 = htf("120", math.sum(close, 2))
+sum1 = htf("60", math.sum(close, 2))
+float base = close * 2
+b2 = request.security(syminfo.tickerid, "120", base)
+plot(c2, "c2")
+plot(h2, "h2")
+plot(r2, "r2")
+plot(gap, "gap")
+plot(sum2, "sum2")
+plot(sum1, "sum1")
+plot(b2, "b2")
+plot(close, "now")

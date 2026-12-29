@@ -1,0 +1,4 @@
+# M89 Rust 작업 공간 — 설계 docs/superpowers/specs/2026-12-21-m89-rust-port-design.md
+[workspace]
+resolver = "2"
+members = ["at-core", "at-runtime", "at-engines", "at-bot", "at-pine", "at-data", "at-web", "at-jobs", "at-ops", "at-lab"]

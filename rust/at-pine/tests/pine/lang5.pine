@@ -1,0 +1,25 @@
+//@version=5
+// 시험용 원문(직접 씀) — v5 에서만 다른 것. 손 계산은 tests/convert.rs.
+indicator("lang5")
+count() =>
+    var int n = 0
+    n := n + 1
+    n
+up = close > open
+eager = up and count() >= 3
+half = 7 / 2
+real = 7 / input.int(2)
+odd = bar_index % 2
+flag = odd ? 1 : 0
+var hits = 0
+hits := hits + (close > close[1] ? 1 : 0)
+strategyLike = bar_index == 0 or close > close[1]
+tf = timeframe.period
+plot(eager ? 1 : 0, "eager")
+plot(half, "half")
+plot(real, "real")
+plot(flag, "flag")
+plot(hits, "hits")
+plot(strategyLike ? 1 : 0, "or")
+plot(-7 % 3, "mod")
+plot(tf == "60" ? 1 : 0, "tf")

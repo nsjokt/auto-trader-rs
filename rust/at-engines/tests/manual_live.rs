@@ -1,0 +1,226 @@
+//! 수동 모의 주문(M91 3단계): 한 요청 = 한 번 · 손절 · 거절 사유 · 재시작 · 결과를 모르는 주문.
+mod common;
+use at_core::guard::evaluate_tick;
+use at_engines::manual::Manual;
+use at_engines::wallet;
+use at_runtime::data::Candle;
+use at_runtime::ledger::Ledger;
+use at_runtime::orders::Answer;
+use at_runtime::replay::{Ctx, Engine};
+use at_runtime::risk::{Risk, RiskLimits};
+use at_runtime::wallet::SpotWallet;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+const T: f64 = 1_797_897_600.0;
+struct Env { e: Manual, cx: Ctx, dir: PathBuf, t: f64 }
+
+fn spec(min_cost: f64) -> Value {
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(common::root().join("tests/golden/m89/manual_spec.json")).unwrap()).unwrap();
+    for (k, x) in [("strategy", json!("manual")), ("name", json!("manual")), ("wallet", json!({"USDT": 500.0})), ("wallet_key", json!("paper_futures_binance:manual"))] { v[k] = x }
+    v["perp"]["min_cost"] = min_cost.into();
+    for (_, r) in v["perps"].as_object_mut().unwrap() { r["min_cost"] = min_cost.into() }
+    v
+}
+fn fresh(tag: &str) -> Env {
+    let dir = std::env::temp_dir().join(format!("manual_{tag}_{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    boot(&dir, T)
+}
+/// 그 폴더의 원장에서 (다시) 뜬다. 값 = 100.
+fn boot(dir: &Path, t: f64) -> Env { boot_min(dir, t, 0.0) }
+/// min_cost = 거래소의 최소 주문 금액.
+fn boot_min(dir: &Path, t: f64, min_cost: f64) -> Env {
+    let v = spec(min_cost);
+    let mut e = Manual::from_spec(&v).unwrap();
+    let mut risk = Risk::new(500.0, RiskLimits { max_orders_per_minute: 30, max_notional_per_coin_usd: 2000.0, max_positions_per_strategy: 5 });
+    risk.set_engine_ledger("manual", 500.0);
+    let mut cx = Ctx::bare(SpotWallet::new([].into(), 0.0, 0.0, 0.0), risk);
+    cx.depth_usd = 1e9;
+    let (w, key) = wallet(&v).unwrap();
+    cx.perps.insert("manual".into(), (w, key.clone()));
+    cx.ledger = Some((Ledger::open(&dir.join("t.db"), &dir.join("p.db")).unwrap(), key));
+    cx.funding.insert("AAVEUSDT".into(), vec![]);
+    cx.clock.set(t);
+    let rows = cx.restore("manual", "2020-01-01").unwrap();
+    e.resume(cx.ledger().unwrap()).unwrap();
+    e.restore(&rows).unwrap();
+    let mut v = Env { e, cx, dir: dir.into(), t };
+    v.px(100.0);
+    v
+}
+impl Env {
+    fn db(&self) -> rusqlite::Connection { rusqlite::Connection::open(self.dir.join("t.db")).unwrap() }
+    fn px(&mut self, px: f64) {
+        self.cx.market = at_runtime::market::HistMarket::new();
+        self.cx.market.add_bars_path("AAVEUSDT", 3600, &[Candle { t: self.t - 1.0, open: px, high: px, low: px, close: px, volume: 1.0 }], 1);
+    }
+    fn ask(&self, id: &str, coin: &str, side: &str, usd: f64, stop: f64) { self.ask_at(id, coin, side, usd, stop, self.t) }
+    fn ask_at(&self, id: &str, coin: &str, side: &str, usd: f64, stop: f64, at: f64) {
+        self.db().execute("INSERT INTO manual_orders (id, kind, coin, side, usd, stop_pct, created_at) VALUES (?, 'open', ?, ?, ?, ?, ?)", rusqlite::params![id, coin, side, usd, stop, at]).unwrap();
+    }
+    fn ask_close(&self, id: &str, pid: &str) { self.db().execute("INSERT INTO manual_orders (id, kind, position_id, created_at) VALUES (?, 'close', ?, ?)", rusqlite::params![id, pid, self.t]).unwrap(); }
+    /// 실시간 루프의 한 틱: 주문 확인 → 손절 감시 → 요청.
+    fn tick(&mut self) {
+        self.t += 5.0;
+        self.cx.clock.set(self.t);
+        if self.cx.waiting("manual") { self.e.redo(&mut self.cx).unwrap() }
+        for mut g in self.e.guard_targets() {
+            let px = self.cx.price(&g.inst_id, &g.symbol).unwrap();
+            if let Some(x) = evaluate_tick(&mut g.pos, px) { self.e.guard_close(&mut self.cx, &g.pid, x.reason).unwrap() }
+        }
+        self.e.on_tick(&mut self.cx).unwrap();
+    }
+    fn req(&self, id: &str) -> (String, String) { self.db().query_row("SELECT state, COALESCE(reason, '') FROM manual_orders WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() }
+    fn orders(&self) -> Vec<String> {
+        let c = self.db();
+        let mut q = c.prepare("SELECT purpose || ' ' || side || ' ' || state FROM orders ORDER BY rowid").unwrap();
+        let v = q.query_map([], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        v
+    }
+    fn cash(&self) -> f64 { self.cx.perps["manual"].0.usdt() }
+    fn why(&self) -> Vec<String> { self.cx.trades.iter().map(|t| t["metadata"]["reason"].as_str().unwrap().to_string()).collect() }
+}
+
+#[test]
+fn one_request_is_one_position_even_when_its_row_was_never_closed() {
+    let mut v = fresh("once");
+    v.ask("a1", "AAVE", "long", 100.0, 0.05);
+    v.tick();
+    assert_eq!((v.e.open_ids(), v.req("a1").0, v.orders()), (vec!["manual_a1".to_string()], "done".into(), vec!["open buy filled".to_string()]));
+    assert!((v.cash() - 399.96).abs() < 0.05, "{}", v.cash());
+    v.db().execute("UPDATE manual_orders SET state = 'new', done_at = NULL", []).unwrap();       // 체결을 저장한 직후, 요청 줄을 맺기 전에 끊김
+    let mut w = boot(&v.dir, v.t);
+    assert_eq!(w.e.open_ids(), ["manual_a1"]);
+    w.tick();
+    assert_eq!((w.e.open_ids().len(), w.req("a1").0, w.orders().len()), (1, "done".into(), 1));
+    w.px(94.0);                                                                                 // 손절(95) 아래
+    w.tick();
+    assert!(w.e.open_ids().is_empty() && w.why() == ["stop_loss"]);
+    let pnl = w.cx.trades[0]["pnl_usd"].as_f64().unwrap();
+    assert!(pnl < -6.0 && pnl > -6.3 && (w.cash() - (500.0 + pnl)).abs() < 1e-6, "{pnl} {}", w.cash());
+    w.db().execute("UPDATE manual_orders SET state = 'new'", []).unwrap();                       // 닫힌 뒤에 같은 요청이 다시 보여도
+    w.tick();
+    assert!(w.e.open_ids().is_empty() && w.orders() == ["open buy filled", "close sell filled"] && w.req("a1").0 == "done");
+}
+
+#[test]
+fn a_short_is_stopped_above_and_closed_by_hand() {
+    let mut v = fresh("short");
+    v.ask("s1", "AAVE", "short", 50.0, 0.02);
+    v.ask("s2", "AAVE", "short", 50.0, 0.02);
+    v.tick();
+    assert_eq!(v.e.open_ids().len(), 2);
+    v.ask_close("c1", "manual_s1");
+    v.ask_close("c2", "manual_nope");
+    v.tick();
+    assert_eq!((v.e.open_ids(), v.why(), v.req("c1").0, v.req("c2")), (vec!["manual_s2".to_string()], vec!["manual_close".to_string()], "done".into(), ("done".into(), "이미 닫혔거나 없는 보유".into())));
+    v.px(101.9);
+    v.tick();
+    assert_eq!(v.e.open_ids().len(), 1, "손절선(102) 전");
+    v.px(102.1);
+    v.tick();
+    assert!(v.e.open_ids().is_empty() && v.why() == ["manual_close", "stop_loss"] && v.cx.trades[1]["pnl_usd"].as_f64().unwrap() < -1.0);
+}
+
+#[test]
+fn bad_requests_are_refused_with_a_reason_and_touch_nothing() {
+    let mut v = fresh("bad");
+    for (id, coin, side, usd, stop, at, why) in [("b1", "AAVE", "long", 100.0, 0.0, T, "손절"), ("b2", "AAVE", "long", 498.0, 0.05, T, "잔고 부족"), ("b3", "NOPE", "long", 100.0, 0.05, T, "종목"),
+                                                  ("b4", "AAVE", "up", 100.0, 0.05, T, "방향"), ("b5", "AAVE", "long", 1.0, 0.05, T, "작음"), ("b6", "AAVE", "long", 100.0, 0.05, T - 100.0, "오래된"),
+                                                  ("b7", "AAVE", "long", f64::NAN, 0.05, T, "작음"), ("b8", "AAVE", "long", 100.0, 0.9, T, "손절")] {
+        v.ask_at(id, coin, side, usd, stop, at);
+        v.tick();
+        let (st, r) = v.req(id);
+        assert!(st == "rejected" && r.contains(why), "{id}: {st} {r}");
+    }
+    assert!(v.e.open_ids().is_empty() && v.orders().is_empty() && v.cash() == 500.0);
+    for k in 0..6 { v.ask(&format!("n{k}"), "AAVE", "long", 20.0, 0.05); }                       // 보유는 다섯까지
+    v.tick();
+    assert!(v.e.open_ids().len() == 5 && v.req("n5").1.contains("한도"), "{:?}", v.req("n5"));
+}
+
+#[test]
+fn an_unknown_order_is_asked_not_resent_and_a_restart_cancels_it() {
+    let mut v = fresh("unknown");
+    v.cx.venue = Some(Box::new(|_, n| if n < 2 { Answer::Unknown } else { Answer::Filled }));
+    v.ask("u1", "AAVE", "long", 100.0, 0.05);
+    v.ask("u2", "AAVE", "long", 100.0, 0.05);
+    v.tick();
+    assert_eq!((v.e.open_ids().len(), v.req("u1").0, v.orders(), v.cash()), (0, "new".into(), vec!["open buy unknown".to_string()], 500.0));
+    v.tick();
+    assert_eq!((v.req("u1").0, v.req("u2").0, v.orders().len()), ("new".into(), "new".into(), 1), "모르는 동안 둘째 요청은 기다린다(거절도 아님)");
+    v.tick();
+    assert_eq!((v.e.open_ids(), v.req("u1").0, &v.orders()[..1]), (vec!["manual_u1".to_string()], "done".into(), &["open buy filled".to_string()][..]), "같은 주문을 조회해 한 번만 체결");
+    let mut v = fresh("lost");
+    v.cx.venue = Some(Box::new(|_, _| Answer::Unknown));
+    v.ask("x1", "AAVE", "long", 100.0, 0.05);
+    v.tick();
+    let mut w = boot(&v.dir, v.t);                                                              // 결과를 모른 채 재시작 = 지갑에 없던 일
+    w.tick();
+    let (st, r) = w.req("x1");
+    assert!(st == "rejected" && r.contains("not_sent") && w.e.open_ids().is_empty() && w.orders() == ["open buy not_sent"] && w.cash() == 500.0, "{st} {r} {:?}", w.orders());
+}
+
+/// 거래소 최소 주문 금액보다 작으면 지갑이 거절한다 → 사람이 읽을 이유로 맺고, 지갑은 그대로.
+#[test]
+fn a_fill_the_wallet_refuses_is_explained() {
+    let dir = std::env::temp_dir().join(format!("manual_min_{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut v = boot_min(&dir, T, 50.0);
+    v.ask("m1", "AAVE", "long", 20.0, 0.05);
+    v.tick();
+    let (st, r) = v.req("m1");
+    assert!(st == "rejected" && r.contains("최소 주문") && v.orders() == ["open buy rejected"] && v.e.open_ids().is_empty() && v.cash() == 500.0, "{st} {r} {:?}", v.orders());
+    v.ask("m2", "AAVE", "long", 60.0, 0.05);
+    v.tick();
+    assert_eq!((v.req("m2").0, v.e.open_ids().len()), ("done".into(), 1));
+}
+
+/// 묶음 2차 4번.
+#[test]
+fn manual_open_must_record_actual_rounded_notional_as_size_usd() {
+    use at_engines::manual::Manual;
+    use at_engines::wallet;
+    use at_runtime::ledger::Ledger;
+    use at_runtime::replay::{Ctx, Engine};
+    use at_runtime::risk::{Risk, RiskLimits};
+    use at_runtime::wallet::SpotWallet;
+    use serde_json::json;
+
+    let dir = std::env::temp_dir().join(format!("man_notional_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = json!({
+        "strategy": "manual", "name": "manual",
+        "insts": {"AAVE": {"id": "BINANCE:AAVEUSDT.PERP", "symbol": "AAVEUSDT", "venue": "binance",
+                           "market": "perp", "asset_class": "crypto", "currency": "USDT", "base": "AAVE"}},
+        "wallet": {"USDT": 500.0}, "wallet_key": "paper_futures:manual",
+        "latency_mean_bps": 0.0, "latency_jitter_bps": 0.0,
+        "perp": {"qty_step": 0.0, "qty_digits": 1, "min_cost": 5.0, "min_base": 0.0,
+                 "fee": 0.0004, "tiers": [], "tier_by_qty": false, "liq_fee": 0.0125}
+    });
+    let mut e = Manual::from_spec(&spec).unwrap();
+    let l = Ledger::open(&dir.join("t.db"), &dir.join("p.db")).unwrap();
+    e.resume(&l).unwrap();
+    let c = rusqlite::Connection::open(dir.join("t.db")).unwrap();
+    c.execute("INSERT INTO manual_orders (id, kind, coin, side, usd, stop_pct, created_at) VALUES ('req12345', 'open', 'AAVE', 'long', 74.0, 0.05, 1000.0)", []).unwrap();
+    drop(c);
+
+    let mut risk = Risk::new(500.0, RiskLimits { max_orders_per_minute: 30, max_notional_per_coin_usd: 2000.0, max_positions_per_strategy: 5 });
+    risk.set_engine_ledger("manual", 500.0);
+    let mut cx = Ctx::bare(SpotWallet::new([].into(), 0.0, 0.0, 0.0), risk);
+    cx.depth_usd = 1e9;
+    cx.perps.insert("manual".into(), wallet(&spec).unwrap());
+    cx.ledger = Some((l, "paper_futures:manual".into()));
+    cx.market.overrides.insert("AAVEUSDT".into(), 250.0);
+    cx.clock.set(1001.0);
+
+    e.on_tick(&mut cx).unwrap();
+    let want = 0.2 * 250.0 * 1.0005; // $50.025
+    let got = e.open_rows()[0]["size_usd"].as_f64().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!((got - want).abs() < 1e-6, "원장 size_usd 과대 기록: got={got} != filled={want}");
+}

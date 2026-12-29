@@ -1,0 +1,16 @@
+[package]
+name = "at-engines"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+at-core = { path = "../at-core" }
+at-pine = { path = "../at-pine" }
+at-runtime = { path = "../at-runtime" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+arrow-array = "53"
+parquet = { version = "53", default-features = false, features = ["arrow", "snap"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

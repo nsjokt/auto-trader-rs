@@ -1,0 +1,68 @@
+//! 함수 골든: Python core/exec/guard.py 가 낸 사례(tests/golden/m89/fn/guard.json)와 사례마다 같은 판정.
+//! 같음 = 사유·bankrupt 정확히, 가격·트레일 기준점 |차| ≤ 1e-10(설계 §8).
+use at_core::guard::{evaluate_minute, evaluate_tick, Bar, GuardError, Pos, Side};
+use serde_json::Value;
+
+const TOL: f64 = 1e-10;
+
+fn opt(v: &Value) -> Option<f64> {
+    v.as_f64()
+}
+
+fn pos(v: &Value) -> Pos {
+    Pos {
+        side: if v["side"] == "long" { Side::Long } else { Side::Short },
+        entry: v["entry"].as_f64().unwrap(),
+        stop: opt(&v["stop"]),
+        take_profit: opt(&v["take_profit"]),
+        liq_price: opt(&v["liq_price"]),
+        trail_pct: opt(&v["trail_pct"]),
+        trail_peak: opt(&v["trail_peak"]),
+        entered_at: opt(&v["entered_at"]),
+        leverage: v["leverage"].as_f64().unwrap(),
+    }
+}
+
+fn bar(v: &Value) -> Bar {
+    Bar { t: v["t"].as_f64().unwrap(), o: v["o"].as_f64().unwrap(), h: v["h"].as_f64().unwrap(),
+          l: v["l"].as_f64().unwrap(), c: v["c"].as_f64().unwrap() }
+}
+
+fn close(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => (x - y).abs() <= TOL,
+        _ => false,
+    }
+}
+
+#[test]
+fn guard_matches_python_golden() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/m89/fn/guard.json");
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("골든 파일")).unwrap();
+    let cases = doc["cases"].as_array().unwrap();
+    assert!(cases.len() >= 5000, "사례 수 {}", cases.len());
+    let mut bad = Vec::new();
+    for (i, c) in cases.iter().enumerate() {
+        let mut p = pos(&c["pos"]);
+        let got: Result<Option<(String, f64, bool)>, GuardError> = if c["kind"] == "tick" {
+            Ok(evaluate_tick(&mut p, c["price"].as_f64().unwrap()).map(|e| (e.reason.as_str().to_string(), e.price, e.bankrupt)))
+        } else {
+            let m = if c["mark"].is_null() { None } else { Some(bar(&c["mark"])) };
+            evaluate_minute(&mut p, &bar(&c["bar"]), m.as_ref()).map(|o| o.map(|e| (e.reason.as_str().to_string(), e.price, e.bankrupt)))
+        };
+        let want = &c["out"];
+        let ok = match (&got, want) {
+            (Err(GuardError::MarkRequired), w) => w == "error",
+            (Ok(None), w) => w.is_null(),
+            (Ok(Some((r, px, bk))), w) if w.is_object() => {
+                w["reason"] == r.as_str() && (w["price"].as_f64().unwrap() - px).abs() <= TOL && w["bankrupt"].as_bool() == Some(*bk)
+            }
+            _ => false,
+        } && (c["out"].is_object() || c["out"] == "error" || close(p.trail_peak, opt(&c["peak_after"])));
+        if !ok {
+            bad.push(format!("사례 {i}: 기대 {want} · 결과 {got:?} · 기준점 {:?} vs {}", p.trail_peak, c["peak_after"]));
+        }
+    }
+    assert!(bad.is_empty(), "불일치 {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+}

@@ -1,0 +1,86 @@
+[
+ {
+  "bar_seconds": 86400,
+  "catastrophic_sl_pct": 0.2,
+  "close_delay": 3.0,
+  "coin": "BTC",
+  "deploy_frac": 0.98,
+  "depth_usd": 1000000000.0,
+  "half_spread": 0.0,
+  "initial_capital": 4748.28,
+  "insts": {
+   "BTC": {
+    "asset_class": "crypto",
+    "base": "BTC",
+    "currency": "USDT",
+    "id": "BINANCE:BTCUSDT.SPOT",
+    "market": "spot",
+    "symbol": "BTCUSDT",
+    "venue": "binance"
+   }
+  },
+  "interval": "1d",
+  "latency_jitter_bps": 1.5,
+  "latency_mean_bps": 2.0,
+  "limits": {
+   "max_notional_per_coin_usd": 2000,
+   "max_orders_per_minute": 30,
+   "max_positions_per_strategy": 5
+  },
+  "max_position_pct": 1.0,
+  "multiplier": 1.0,
+  "name": "directional_binance_btc_1d",
+  "sector": "satellite",
+  "seed_usd": 251.717,
+  "since": "2026-11-21T14:20:00",
+  "sma_period": 100,
+  "spot_fee": 0.001,
+  "strategy": "directional",
+  "wallet": {
+   "USDT": 251.717
+  },
+  "wallet_key": "paper_spot_binance:directional_binance_btc_1d"
+ },
+ {
+  "bar_seconds": 86400,
+  "catastrophic_sl_pct": 0.2,
+  "close_delay": 3.0,
+  "coin": "ETH",
+  "deploy_frac": 0.98,
+  "depth_usd": 1000000000.0,
+  "half_spread": 0.0,
+  "initial_capital": 4748.28,
+  "insts": {
+   "ETH": {
+    "asset_class": "crypto",
+    "base": "ETH",
+    "currency": "USDT",
+    "id": "BINANCE:ETHUSDT.SPOT",
+    "market": "spot",
+    "symbol": "ETHUSDT",
+    "venue": "binance"
+   }
+  },
+  "interval": "1d",
+  "latency_jitter_bps": 1.5,
+  "latency_mean_bps": 2.0,
+  "limits": {
+   "max_notional_per_coin_usd": 2000,
+   "max_orders_per_minute": 30,
+   "max_positions_per_strategy": 5
+  },
+  "max_position_pct": 1.0,
+  "multiplier": 1.0,
+  "name": "directional_binance_eth_1d",
+  "sector": "satellite",
+  "seed_usd": 251.717,
+  "since": "2026-11-21T14:20:00",
+  "sma_period": 100,
+  "spot_fee": 0.001,
+  "strategy": "directional",
+  "wallet": {
+   "USDT": 251.717
+  },
+  "wallet_key": "paper_spot_binance:directional_binance_eth_1d"
+ }
+]

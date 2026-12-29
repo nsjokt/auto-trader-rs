@@ -1,0 +1,13 @@
+[package]
+name = "at-data"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+at-core = { path = "../at-core" }
+at-runtime = { path = "../at-runtime" }
+parquet = { version = "53", default-features = false, features = ["arrow", "snap"] }
+arrow-array = "53"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

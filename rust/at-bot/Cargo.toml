@@ -1,0 +1,10 @@
+[package]
+name = "at-bot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+at-engines = { path = "../at-engines" }
+at-runtime = { path = "../at-runtime" }
+serde_json = { version = "1", features = ["float_roundtrip"] }

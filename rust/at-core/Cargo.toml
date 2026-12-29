@@ -1,0 +1,8 @@
+[package]
+name = "at-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }   # 기본 파서는 마지막 자리 1단위 틀릴 수 있다(12-21 동률 28건)

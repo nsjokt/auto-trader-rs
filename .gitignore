@@ -1,0 +1,207 @@
+# ════════════════════════════════════════════
+# Secrets (절대 commit 금지)
+# ════════════════════════════════════════════
+.env
+.env.local
+.env.*.local
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+credentials*
+
+# ════════════════════════════════════════════
+# Python
+# ════════════════════════════════════════════
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.venv/
+ENV/
+*.egg-info/
+.installed.cfg
+*.egg
+build/
+dist/
+
+# ════════════════════════════════════════════
+# 데이터 + 로그 (대용량)
+# ════════════════════════════════════════════
+data/ohlcv/
+data/market_snapshot/
+data/ohlcv_kimp_tf/
+data/ohlcv_kimp_1m/
+data/kimp_1m/
+data/us_intraday/
+data/m73/
+data/fx/
+data/reports/
+data/cache/
+data/funding/
+data/ml_models/
+data/equity_paper/
+data/onchain/
+data/dvol/
+data/dvol_shadow/
+data/*_shadow/
+!data/candidates_shadow/
+!data/quality_shadow/
+data/bithumb/
+data/tv_editors_picks/
+data/tv_community/
+data/oi/
+data/*.db
+data/*.db.*
+data/*.db-wal
+data/*.db-shm
+data/*.parquet
+data/*.csv
+data/*.json
+data/alert_outbox/
+logs/
+*.log
+
+# 사용자별 Python 버전 (pyenv)
+.python-version
+
+# 참고 자료 (commit 비대상)
+ref/
+
+# ════════════════════════════════════════════
+# 참고 자료 (대용량 영상)
+# ════════════════════════════════════════════
+ref/videos/
+ref/pine_scripts/
+
+# ════════════════════════════════════════════
+# IDE
+# ════════════════════════════════════════════
+.idea/
+.vscode/
+*.swp
+*.swo
+.cursor/
+*.sublime-*
+
+# ════════════════════════════════════════════
+# OS
+# ════════════════════════════════════════════
+.DS_Store
+Thumbs.db
+*.bak
+*.tmp
+
+# ════════════════════════════════════════════
+# Testing
+# ════════════════════════════════════════════
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.hypothesis/
+.mypy_cache/
+
+# ════════════════════════════════════════════
+# Jupyter
+# ════════════════════════════════════════════
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ════════════════════════════════════════════
+# Build artifacts
+# ════════════════════════════════════════════
+*.pid
+*.sock
+
+# Backups (created by scripts/backup_storage.py)
+backups/
+
+# Task #282: Dashboard에서 동적 추가된 pending instance (각 환경별)
+config/pending_changes.yaml
+reports/
+.claude/checkpoints/
+.claude/*.lock
+
+# 런타임 출력 (스크리너 후보 JSON, ablation 결과 등)
+results/
+data/universe/
+data/dvol/
+data/e1_shadow/
+data/liquidations/
+data/events_upbit/
+data/binance_vision_cm/
+data/futures/
+data/price_alerts.json
+results/strategy_backtest/
+data/price_alerts.lock
+
+# Docker dev 런타임 (비-코드·재생성, 추적 금지)
+data-dev/
+
+# 로컬 아카이브·손상 venv (push 금지)
+venv.broken-*/
+*.archive-*/
+.superpowers/
+data/funding_bybit/
+data/x2/
+data/m22_b_1h/
+data/m23/
+data/announcements/
+data/liquidations_m25/
+# 12-05 연구 데이터(관례대로 폴더별 명시 — parquet를 커밋하지 않는다)
+data/m38/
+data/equity_divs/
+data/us_auctions/
+data/m22_b_1h_bak_open_only_20261205/
+# 12-04: 자동 따라잡기(data_doctor)가 매일 갱신 → 추적 해제
+data/futures/*_fut.parquet
+data/tradingagents_shadow/
+
+# Gemini 협업 본문(일시적)
+handoff.md
+.claude/settings.local.json.backup-*
+webapp/node_modules
+webapp/dist
+webapp/.vitest/
+data/m57/
+data/m58/
+data/m59/
+data/live_judge/
+data/live_judge_us/
+data/live_judge_pos/
+data/live_judge_sns/
+# M67·M68 연구 수집 자료(재수집 가능, 판정 입력은 results/*/inputs에 보존)
+data/defillama_revenue/
+data/defillama_tvl/
+data/m68_5/
+data/m68_6/
+data/m68_7/
+data/m68_8/
+data/m68_10/
+data/m68_11/
+data/m68_12/
+data/m68_13/
+data/m68_23/
+data/m68_27/
+data/m68_17/
+data/m68_21/
+data/m68_1/
+data/snapshots/
+data/app_rank/
+data/deribit_dvol/
+data/wiki_pageviews/
+data/m74/
+data/m74h/
+data/lev1m/
+data/lev1m_mark/
+data/spot1m/
+
+# ops.py wt add 가 만드는 링크(폴더용 규칙은 링크를 못 거른다)
+/venv
+/data/snapshots

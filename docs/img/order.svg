@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" role="img" aria-label="Order states: Sending, Accepted, Partial, Filled, with Unknown, Rejected, Not sent and Canceled">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;fill:#8b949e}
+.l{font-size:11.5px;fill:#8b949e}.n{font-size:13px;fill:#8b949e}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.host{fill:#0d1117;stroke:#30363d}.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="580" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">States of one order</text>
+<text class="hs" x="40" y="66">&#x27;Sending&#x27; is written to the ledger before anything is sent. A state may skip ahead (Sending → Filled).</text>
+<rect class="warn" x="40" y="100" width="880" height="56" rx="8"/>
+<text class="t" x="54" y="124">Unknown</text>
+<text class="s" x="54" y="142">no answer came back · resolved only by querying the exchange · the order is never resent</text>
+<rect class="card" x="40" y="250" width="190" height="60" rx="8"/>
+<text class="t" x="54" y="276">Sending</text>
+<text class="s" x="54" y="294">recorded, on its way</text>
+<rect class="card" x="270" y="250" width="190" height="60" rx="8"/>
+<text class="t" x="284" y="276">Accepted</text>
+<text class="s" x="284" y="294">resting at the exchange</text>
+<path d="M230 280 L270 280" stroke="#58a6ff"/>
+<polygon points="261.9 276.1 270 280 261.9 283.9" fill="#58a6ff"/>
+<rect class="card" x="500" y="250" width="190" height="60" rx="8"/>
+<text class="t" x="514" y="276">Partial</text>
+<text class="s" x="514" y="294">some of it filled</text>
+<path d="M460 280 L500 280" stroke="#58a6ff"/>
+<polygon points="491.9 276.1 500 280 491.9 283.9" fill="#58a6ff"/>
+<rect class="good" x="730" y="250" width="190" height="60" rx="8"/>
+<text class="t" x="744" y="276">Filled</text>
+<text class="s" x="744" y="294">done</text>
+<path d="M690 280 L730 280" stroke="#58a6ff"/>
+<polygon points="721.9 276.1 730 280 721.9 283.9" fill="#58a6ff"/>
+<path d="M95 250 L95 156" stroke="#d29922"/>
+<polygon points="91.1 164.1 95 156 98.9 164.1" fill="#d29922"/>
+<text class="l" x="104" y="207" text-anchor="start">no answer</text>
+<path d="M325 250 L325 156" stroke="#d29922"/>
+<polygon points="321.1 164.1 325 156 328.9 164.1" fill="#d29922"/>
+<text class="l" x="316" y="207" text-anchor="end">no answer</text>
+<path d="M405 156 L405 250" stroke="#d29922" stroke-dasharray="5 4"/>
+<polygon points="408.9 241.9 405 250 401.1 241.9" fill="#d29922"/>
+<text class="l" x="414" y="207" text-anchor="start">query</text>
+<path d="M635 156 L635 250" stroke="#d29922" stroke-dasharray="5 4"/>
+<polygon points="638.9 241.9 635 250 631.1 241.9" fill="#d29922"/>
+<text class="l" x="644" y="207" text-anchor="start">query</text>
+<path d="M865 156 L865 250" stroke="#d29922" stroke-dasharray="5 4"/>
+<polygon points="868.9 241.9 865 250 861.1 241.9" fill="#d29922"/>
+<text class="l" x="874" y="207" text-anchor="start">query</text>
+<rect class="bad" x="40" y="400" width="90" height="60" rx="8"/>
+<text class="t" x="54" y="435">Rejected</text>
+<rect class="bad" x="140" y="400" width="90" height="60" rx="8"/>
+<text class="t" x="154" y="435">Not sent</text>
+<path d="M85 310 L85 400" stroke="#6e7681"/>
+<polygon points="88.9 391.9 85 400 81.1 391.9" fill="#6e7681"/>
+<text class="l" x="94" y="349" text-anchor="start">rejected</text>
+<path d="M185 310 L185 400" stroke="#6e7681"/>
+<polygon points="188.9 391.9 185 400 181.1 391.9" fill="#6e7681"/>
+<text class="l" x="194" y="369" text-anchor="start">absent</text>
+<rect class="card" x="270" y="400" width="420" height="60" rx="8"/>
+<text class="t" x="284" y="426">Canceled</text>
+<text class="s" x="284" y="444">a late fill is still accepted</text>
+<path d="M365 310 L365 400" stroke="#6e7681"/>
+<polygon points="368.9 391.9 365 400 361.1 391.9" fill="#6e7681"/>
+<text class="l" x="374" y="359" text-anchor="start">canceled</text>
+<path d="M555 310 L555 400" stroke="#6e7681"/>
+<polygon points="558.9 391.9 555 400 551.1 391.9" fill="#6e7681"/>
+<text class="l" x="546" y="359" text-anchor="end">canceled</text>
+<path d="M635 400 L635 310" stroke="#6e7681" stroke-dasharray="5 4"/>
+<polygon points="631.1 318.1 635 310 638.9 318.1" fill="#6e7681"/>
+<text class="l" x="644" y="359" text-anchor="start">late fill</text>
+<text class="n" x="40" y="506" text-anchor="start">A query on Unknown may also end in Rejected, Canceled or Not sent.</text>
+<text class="n" x="40" y="528" text-anchor="start">If repeated queries stay unknown, new entries stop and an alert goes out.</text>
+<text class="n" x="40" y="550" text-anchor="start">The allowed moves are the MOVES table in rust/at-runtime/src/orders.rs.</text>
+</svg>

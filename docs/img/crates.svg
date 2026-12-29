@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 690" role="img" aria-label="Crates in six layers; each uses only the layers below">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;fill:#8b949e}
+.l{font-size:11.5px;fill:#8b949e}.n{font-size:13px;fill:#8b949e}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.host{fill:#0d1117;stroke:#30363d}.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="690" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">Crates</text>
+<text class="hs" x="40" y="66">A crate uses only crates in the layers below it. Nothing points upward.</text>
+<text class="l" x="40" y="130" text-anchor="start">RESEARCH</text>
+<rect class="card" x="190" y="96" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="120" text-anchor="start">at-lab</text>
+<text class="s" x="204" y="139" text-anchor="start">candidate tests · LLM research</text>
+<text class="l" x="204" y="157" text-anchor="start">↓ every layer below</text>
+<text class="l" x="40" y="222" text-anchor="start">TOOLS · WEB</text>
+<rect class="card" x="190" y="188" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="212" text-anchor="start">at-ops</text>
+<text class="s" x="204" y="231" text-anchor="start">host tool · test, settle, deploy</text>
+<text class="l" x="204" y="249" text-anchor="start">↓ at-jobs · at-engines · at-runtime</text>
+<rect class="card" x="440" y="188" width="236" height="74" rx="8"/>
+<text class="t" x="454" y="212" text-anchor="start">at-web</text>
+<text class="s" x="454" y="231" text-anchor="start">web server · routes and guard</text>
+<text class="l" x="454" y="249" text-anchor="start">↓ at-jobs · at-data · at-runtime</text>
+<rect class="ext" x="690" y="188" width="236" height="74" rx="8"/>
+<text class="t" x="704" y="212" text-anchor="start">webapp</text>
+<text class="s" x="704" y="231" text-anchor="start">React · six pages</text>
+<text class="l" x="704" y="249" text-anchor="start">talks to at-web over HTTP</text>
+<text class="l" x="40" y="314" text-anchor="start">PROGRAMS</text>
+<rect class="card" x="190" y="280" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="304" text-anchor="start">at-bot</text>
+<text class="s" x="204" y="323" text-anchor="start">binary · run, replay, spec, desk</text>
+<text class="l" x="204" y="341" text-anchor="start">↓ at-engines · at-runtime</text>
+<rect class="card" x="440" y="280" width="236" height="74" rx="8"/>
+<text class="t" x="454" y="304" text-anchor="start">at-jobs</text>
+<text class="s" x="454" y="323" text-anchor="start">scheduled jobs · messenger</text>
+<text class="l" x="454" y="341" text-anchor="start">↓ at-engines · at-data · at-runtime</text>
+<text class="l" x="40" y="406" text-anchor="start">TRADING · DATA</text>
+<rect class="card" x="190" y="372" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="396" text-anchor="start">at-engines</text>
+<text class="s" x="204" y="415" text-anchor="start">strategies and assembly</text>
+<text class="l" x="204" y="433" text-anchor="start">↓ at-runtime · at-pine · at-core</text>
+<rect class="card" x="440" y="372" width="236" height="74" rx="8"/>
+<text class="t" x="454" y="396" text-anchor="start">at-data</text>
+<text class="s" x="454" y="415" text-anchor="start">fetch · gate · store</text>
+<text class="l" x="454" y="433" text-anchor="start">↓ at-runtime · at-core</text>
+<text class="l" x="40" y="498" text-anchor="start">FOUNDATION</text>
+<rect class="card" x="190" y="464" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="488" text-anchor="start">at-runtime</text>
+<text class="s" x="204" y="507" text-anchor="start">clock, replay, ledger, wallets</text>
+<text class="l" x="204" y="525" text-anchor="start">↓ at-core</text>
+<rect class="card" x="440" y="464" width="236" height="74" rx="8"/>
+<text class="t" x="454" y="488" text-anchor="start">at-pine</text>
+<text class="s" x="454" y="507" text-anchor="start">Pine-to-Rust converter</text>
+<text class="l" x="454" y="525" text-anchor="start">nothing of ours</text>
+<text class="l" x="40" y="590" text-anchor="start">CORE</text>
+<rect class="store" x="190" y="556" width="236" height="74" rx="8"/>
+<text class="t" x="204" y="580" text-anchor="start">at-core</text>
+<text class="s" x="204" y="599" text-anchor="start">pure math · fills, guard, stats</text>
+<text class="l" x="204" y="617" text-anchor="start">nothing of ours</text>
+<path d="M160 100 L160 626" stroke="#58a6ff"/>
+<polygon points="163.9 617.9 160 626 156.1 617.9" fill="#58a6ff"/>
+<text class="l" transform="translate(150 363) rotate(-90)" text-anchor="middle">depends on</text>
+<text class="n" x="40" y="664" text-anchor="start">External crates: serde_json, rusqlite, parquet, arrow. HTTP goes out by calling the system curl, through one door in at-data.</text>
+</svg>

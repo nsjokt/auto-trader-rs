@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 800" role="img" aria-label="System: nine services around two shared stores, the market store and the ledger">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;fill:#8b949e}
+.l{font-size:11.5px;fill:#8b949e}.n{font-size:13px;fill:#8b949e}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.host{fill:#0d1117;stroke:#30363d}.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="800" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">System</text>
+<text class="hs" x="40" y="66">Nine services, two shared stores. Orders reach paper wallets only.</text>
+<rect class="ext" x="40" y="96" width="190" height="60" rx="8"/>
+<text class="t" x="54" y="122">Exchanges · Yahoo</text>
+<text class="s" x="54" y="140">public market data</text>
+<rect class="card" x="500" y="100" width="22" height="13" rx="3"/>
+<text class="l" x="530" y="111" text-anchor="start">service</text>
+<rect class="store" x="500" y="122" width="22" height="13" rx="3"/>
+<text class="l" x="530" y="133" text-anchor="start">shared store</text>
+<rect class="ext" x="500" y="144" width="22" height="13" rx="3"/>
+<text class="l" x="530" y="155" text-anchor="start">outside the stack</text>
+<rect class="host" x="750" y="100" width="22" height="13" rx="3"/>
+<text class="l" x="780" y="111" text-anchor="start">host file or tool</text>
+<rect class="warn" x="750" y="122" width="22" height="13" rx="3"/>
+<text class="l" x="780" y="133" text-anchor="start">standby</text>
+<path d="M750 150 L772 150" stroke="#58a6ff"/>
+<polygon points="763.9 146.1 772 150 763.9 153.9" fill="#58a6ff"/>
+<text class="l" x="780" y="154" text-anchor="start">order path</text>
+<rect class="card" x="40" y="206" width="190" height="60" rx="8"/>
+<text class="t" x="54" y="232">marketdata</text>
+<text class="s" x="54" y="250">fetch · gate · serve</text>
+<rect class="card" x="270" y="206" width="190" height="60" rx="8"/>
+<text class="t" x="284" y="232">liq · ob collectors</text>
+<text class="s" x="284" y="250">research data only</text>
+<rect class="host" x="500" y="206" width="190" height="60" rx="8"/>
+<text class="t" x="514" y="232">config.yaml</text>
+<text class="s" x="514" y="250">strategies · symbols</text>
+<rect class="host" x="730" y="206" width="190" height="60" rx="8"/>
+<text class="t" x="744" y="232">at-ops</text>
+<text class="s" x="744" y="250">test · settle · deploy</text>
+<rect class="store" x="40" y="316" width="880" height="50" rx="8"/>
+<text class="t" x="54" y="337">Market store</text>
+<text class="s" x="54" y="355">Parquet files · only bars that passed the gate · confirmed bars are never rewritten</text>
+<rect class="card" x="40" y="416" width="190" height="60" rx="8"/>
+<text class="t" x="54" y="442">rustbot</text>
+<text class="s" x="54" y="460">all engines · decide and fill</text>
+<rect class="warn" x="270" y="416" width="190" height="60" rx="8"/>
+<text class="t" x="284" y="442">rustguard</text>
+<text class="s" x="284" y="460">standby · watches exits</text>
+<rect class="card" x="500" y="416" width="190" height="60" rx="8"/>
+<text class="t" x="514" y="442">rustdesk</text>
+<text class="s" x="514" y="460">alerts · accounts · interest</text>
+<rect class="card" x="730" y="416" width="190" height="60" rx="8"/>
+<text class="t" x="744" y="442">scheduler</text>
+<text class="s" x="744" y="460">reports · backup · parity</text>
+<rect class="store" x="40" y="526" width="880" height="50" rx="8"/>
+<text class="t" x="54" y="547">Ledger · wallets</text>
+<text class="s" x="54" y="565">SQLite · one writer thread · trades, positions, paper wallets, leases, stop switches</text>
+<rect class="card" x="500" y="626" width="190" height="60" rx="8"/>
+<text class="t" x="514" y="652">dashboard</text>
+<text class="s" x="514" y="670">web server · guarded</text>
+<rect class="card" x="730" y="626" width="190" height="60" rx="8"/>
+<text class="t" x="744" y="652">messenger</text>
+<text class="s" x="744" y="670">answers !commands</text>
+<rect class="ext" x="500" y="736" width="190" height="60" rx="8"/>
+<text class="t" x="514" y="762">Web app</text>
+<text class="s" x="514" y="780">board · chart · ops</text>
+<rect class="ext" x="730" y="736" width="190" height="60" rx="8"/>
+<text class="t" x="744" y="762">Discord</text>
+<text class="s" x="744" y="780">alerts and commands</text>
+<text class="n" x="40" y="652" text-anchor="start">Engines never talk to each other —</text>
+<text class="n" x="40" y="672" text-anchor="start">they meet only in the two stores.</text>
+<path d="M135 156 L135 206" stroke="#6e7681"/>
+<polygon points="138.9 197.9 135 206 131.1 197.9" fill="#6e7681"/>
+<text class="l" x="144" y="185" text-anchor="start">bars · prices · books</text>
+<path d="M135 266 L135 316" stroke="#6e7681"/>
+<polygon points="138.9 307.9 135 316 131.1 307.9" fill="#6e7681"/>
+<text class="l" x="144" y="295" text-anchor="start">gated bars only</text>
+<path d="M365 266 L365 316" stroke="#6e7681"/>
+<polygon points="368.9 307.9 365 316 361.1 307.9" fill="#6e7681"/>
+<text class="l" x="374" y="295" text-anchor="start">liquidations · books</text>
+<path d="M135 366 L135 416" stroke="#58a6ff"/>
+<polygon points="138.9 407.9 135 416 131.1 407.9" fill="#58a6ff"/>
+<text class="l" x="144" y="395" text-anchor="start">closed bars</text>
+<path d="M825 366 L825 416" stroke="#6e7681"/>
+<polygon points="828.9 407.9 825 416 821.1 407.9" fill="#6e7681"/>
+<text class="l" x="816" y="395" text-anchor="end">replay for parity</text>
+<path d="M135 476 L135 526" stroke="#58a6ff"/>
+<polygon points="138.9 517.9 135 526 131.1 517.9" fill="#58a6ff"/>
+<text class="l" x="144" y="505" text-anchor="start">record, then fill</text>
+<path d="M365 476 L365 526" stroke="#d29922" stroke-dasharray="5 4"/>
+<polygon points="368.9 517.9 365 526 361.1 517.9" fill="#d29922"/>
+<text class="l" x="374" y="505" text-anchor="start">takes over an expired lease</text>
+<path d="M595 476 L595 526" stroke="#6e7681"/>
+<polygon points="598.9 517.9 595 526 591.1 517.9" fill="#6e7681"/>
+<text class="l" x="604" y="505" text-anchor="start">equity log</text>
+<path d="M825 476 L825 526" stroke="#6e7681"/>
+<polygon points="828.9 517.9 825 526 821.1 517.9" fill="#6e7681"/>
+<text class="l" x="816" y="505" text-anchor="end">backup · reports</text>
+<path d="M595 576 L595 626" stroke="#6e7681"/>
+<polygon points="598.9 617.9 595 626 591.1 617.9" fill="#6e7681"/>
+<polygon points="591.1 584.1 595 576 598.9 584.1" fill="#6e7681"/>
+<text class="l" x="586" y="605" text-anchor="end">reads · switches · manual orders</text>
+<path d="M730 656 L690 656" stroke="#6e7681"/>
+<polygon points="698.1 659.9 690 656 698.1 652.1" fill="#6e7681"/>
+<text class="l" x="710" y="649" text-anchor="middle">API</text>
+<path d="M595 736 L595 686" stroke="#6e7681"/>
+<polygon points="591.1 694.1 595 686 598.9 694.1" fill="#6e7681"/>
+<text class="l" x="586" y="715" text-anchor="end">token to write</text>
+<path d="M825 736 L825 686" stroke="#6e7681"/>
+<polygon points="821.1 694.1 825 686 828.9 694.1" fill="#6e7681"/>
+<polygon points="828.9 727.9 825 736 821.1 727.9" fill="#6e7681"/>
+<text class="l" x="834" y="715" text-anchor="start">!commands</text>
+</svg>

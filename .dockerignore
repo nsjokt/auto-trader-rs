@@ -1,0 +1,36 @@
+# 빌드컨텍스트 제외 — 거대 디렉터리/상태/시크릿은 이미지에 넣지 않음(볼륨 마운트).
+venv/
+data/
+data-dev/
+logs/
+logs-dev/
+results/
+backups/
+*.db
+*.db-wal
+*.db-shm
+.git/
+.env
+.env.*
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.claude/
+node_modules/
+*.parquet
+# 비-코드 대용량(이미지에 불필요) — ref/는 35GB 참조영상, reports/backups 산출물
+ref/
+reports/
+backups/
+*.mov
+*.mp4
+*.zip
+*.csv
+.venv/
+.DS_Store
+webapp/node_modules/
+webapp/dist/
+webapp/.vitest/
+# M89 Rust 빌드 산출물(호스트 cargo 캐시)
+rust/target/

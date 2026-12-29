@@ -1,0 +1,134 @@
+//@version=6
+// 시험용 원문(직접 씀) — 문법 하나마다 plot 하나. 손 계산은 tests/convert.rs.
+indicator("lang6", overlay = true)
+enum Side
+    up = "오름"
+    down
+type Leg
+    float price
+    int n = 1
+    label mark
+method worth(Leg this, float k) =>
+    this.price * this.n * k
+
+add = input.int(2, "더하기")
+word = input.string("on", "말", options = ["on", "off"])
+
+// 부르는 자리마다 상태가 따로다
+count(step) =>
+    var float sum = 0
+    sum += step
+    sum
+pair(a, b) => [a + b, a - b]
+last3(src) =>
+    float s = 0
+    for i = 0 to 2
+        s += nz(src[i])
+    s
+
+up = close > open
+// 조건 안에서 부른 함수는 불린 봉만 과거에 쌓인다
+float inside = na
+float jump = na
+if up
+    inside := count(1)
+    jump := ta.change(close)
+always = count(10)
+
+kind = switch
+    close > 12 => 3
+    close > 10 => 2
+    => 1
+name = switch kind
+    1 => "low"
+    2 => "mid"
+    => "high"
+
+// 오른쪽은 왼쪽이 참일 때만 불린다(v6)
+lazy = up and count(1) == 2
+
+var arr = array.new<float>()
+arr.push(close)
+if arr.size() > 3
+    arr.shift()
+float total = 0
+for [i, x] in arr
+    if i == 1
+        continue
+    total += x
+int n = 0
+while true
+    n += 1
+    if n * n > close
+        break
+
+var leg = Leg.new(0.0)
+if up
+    leg := Leg.new(close, bar_index + 1, label.new(bar_index, high))
+leg.n += add
+
+[s, d] = pair(high, low)
+side = up ? Side.up : Side.down
+var m = map.new<string, float>()
+m.put(name, nz(m.get(name)) + 1)
+best = if side == Side.up
+    math.max(open, close, 11)
+else
+    -1
+down2 = 0.0
+for i = 6 to 1 by 2
+    down2 := down2 * 10 + i
+
+// 값을 안 쓰는 부름이라도 함수 안에서 바깥 배열을 바꾼다
+var recent = array.new<float>()
+keep(x) =>
+    recent.push(x)
+    while recent.size() > 2
+        recent.shift()
+if up
+    keep(close)
+// 삼항의 갈래 안에 적은 식의 과거는 봉마다 쌓인다
+gate = up ? ta.highest(close, 2)[1] : na
+// 함수 안에서 보는 바깥 var 의 [1] 은 이 자리가 앞서 불린 봉의 값이고, close[1] 과 var 가 아닌 값의 [1] 은 차트의 앞 봉이다. 삼항에 적은 부름은 늘 계산된다
+var float kept = na
+kept := close
+before() => kept[1]
+bar() => close[1]
+twice = close * 2
+flat() => twice[1]
+float outer = na
+float called = na
+float charted = na
+if up
+    called := before()
+    charted := bar()
+    outer := flat()
+always2 = up ? before() : na
+
+plot(inside, "inside")
+plot(jump, "jump")
+plot(always, "always")
+plot(kind, "kind")
+plot(name == "mid" ? 1 : 0, "mid")
+plotshape(lazy, "lazy")
+plot(total, "total")
+plot(n, "n")
+plot(leg.worth(0.5), "worth")
+plot(s * d, "tuple")
+plot(m.get("high"), "map")
+plot(best, "best")
+plot(down2, "down2")
+plot(last3(close), "last3")
+plot((close + open)[1], "past")
+plot(word == "on" ? str.length(name + "!") : na, "len", color = up ? color.green : color.red)
+plot(7 / 2, "div")
+plot(recent.sum(), "kept")
+plot(gate, "gate")
+plot(called, "called")
+plot(charted, "charted")
+plot(always2, "always2")
+plot(outer, "outer")
+plotchar(up, "따옴표\"와 역\\슬래시")
+bgcolor(up ? color.new(color.green, 80) : na)
+if barstate.islast
+    label.new(bar_index, close, str.format("{0}", close))

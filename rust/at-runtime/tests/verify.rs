@@ -1,0 +1,294 @@
+//! 결과값 검증 — 실패·빈 답·짧은 답·이상한 값을 넣어, 숨지 않고 오류로 보이는지. 성공했다는 답도 믿지 않는다.
+#[path = "../../at-engines/tests/common/stop.rs"]
+mod stop;
+use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, TimestampNanosecondArray};
+use at_runtime::clock::SimClock;
+use at_runtime::data::{read_cols, read_funding};
+use at_runtime::direct::{self, Res};
+use at_runtime::ledger::Ledger;
+use at_runtime::limits::Limits;
+use at_runtime::live::{run, Cfg, Time};
+use at_runtime::perp::{PerpRules, PerpWallet};
+use at_runtime::quotes::Quotes;
+use at_runtime::replay::{Ctx, Engine, GuardTarget, Series};
+use at_runtime::risk::{check_l0, RestoredOpen, Risk, RiskLimits, L0};
+use at_runtime::store::BarStore;
+use at_runtime::wallet::SpotWallet;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn dir(n: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("at_verify_{n}_{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+// ── 원장·지갑·한도 ──
+
+#[test]
+fn a_wallet_with_a_missing_number_is_never_saved() {
+    let d = dir("nan");
+    let l = Ledger::open(&d.join("t.db"), &d.join("p.db")).unwrap();
+    l.save_state("w", &json!({"balances": {"USDT": 5.0}})).unwrap();
+    let broken = || json!({"balances": {"USDT": f64::NAN}});      // JSON 에서는 null 이 된다 — 저장되면 다음 기동이 지갑을 못 읽어 보유를 못 닫는다
+    assert!(l.save_state("w", &broken()).is_err());
+    assert!(l.register_open("p", "e", "BTC", "directional", 10.0, "2024-01-01T00:00:03", "x", &json!({}), vec![("w", broken())], &[]).is_err());
+    assert!(l.save_all(vec![("w", broken())], &[], None).is_err());
+    assert_eq!((l.state("w").unwrap(), l.used("e", "").unwrap()), (Some(json!({"balances": {"USDT": 5.0}})), false), "보유도 같이 안 적힌다");
+    l.save_all(vec![], &[("slot", json!({"last": null}))], None).unwrap();      // 전략 칸의 null 은 뜻이 있는 값이다
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// 강제 청산(12-27 사용자 결정 7): 원장에 적는 손익의 합 = 지갑이 달라진 돈. 펀딩은 들고 있던 동안의 것만, 손실은 지갑에 있던 돈까지.
+#[test]
+fn a_liquidated_position_leaves_the_same_money_in_the_wallet_and_the_ledger() {
+    use at_core::{fill::Level, guard::Side};
+    let rules = || PerpRules { fee: 0.0004, liq_fee: Some(0.0125), ..Default::default() };
+    let at = |px: f64| [Level { price: px, size: 1e9 }];
+    const H: i64 = 3_600_000_000;
+    // (청산 때 가격, 정산 요율 — 보유 전·중·뒤) : 보통 청산 · 갑자기 뛰어 자기자본이 마이너스 · 펀딩을 낸 경우 · 받은 펀딩이 모자란 돈보다 큰 경우
+    for (px, rate) in [(152.0, 0.0), (152.0, 0.01), (152.0, -0.002), (170.0, 0.0), (170.0, 0.01), (170.0, -0.05), (152.0, 0.05)] {
+        let mut w = PerpWallet::new(100.0, rules(), 0.0, 0.0).hedge();
+        let mut led = 0.0;
+        for (pid, q) in [("a", 120.0), ("b", 70.0)] {
+            let f = w.open_lev(pid, "XUSDT", Side::Short, q, 2, (&at(100.0), &at(100.0)), 100.0, 10 * H).unwrap();
+            led -= f.fee;
+        }
+        let q = [w.pos("a").unwrap().clone(), w.pos("b").unwrap().clone()];
+        let mut gone = w.check_liquidation(&[("XUSDT".to_string(), px)].into(), 15 * H);
+        gone.sort();
+        assert_eq!(gone, ["a", "b"], "{px}");
+        let ev = [(9 * H / 1000, 0.5), (12 * H / 1000, rate), (17 * H / 1000, 0.5), (99 * H / 1000, 0.5)];      // 17시 = 강제 청산(15시) 뒤, 정리(20시) 전 — 없는 포지션의 정산이다
+        for (pid, p) in ["a", "b"].iter().zip(&q) {
+            let mut again = PerpWallet::new(0.0, rules(), 0.0, 0.0).hedge();      // 저장했다 다시 떠도 같다
+            again.load(&w.to_json()).unwrap();
+            w = again;
+            assert_eq!((w.opened(pid), w.opened("c")), (Some(10 * H), None));
+            let f = w.close(pid, (&at(px), &at(px)), px, &ev, 20 * H).unwrap();
+            assert_eq!(f.until_us, 15 * H);
+            led += (p.entry - f.price) * f.qty - f.fee + p.entry * p.qty * rate + f.waived;
+            assert!(f.waived == 0.0 || px > 160.0 || rate < 0.0, "떠안지 않은 손실이 없는데 {f:?}");
+        }
+        assert!(w.usdt() >= 0.0 && (w.usdt() - 100.0 - led).abs() < 1e-9, "가격 {px} 요율 {rate}: 지갑 {} · 원장 {led}", w.usdt() - 100.0);
+        if (px, rate) == (170.0, 0.01) { assert!(w.usdt().abs() < 1e-9, "받은 펀딩은 못 떠안은 손실부터 메운다: {}", w.usdt()) }
+        if (px, rate) == (152.0, 0.01) { assert!(w.usdt() > 1.0, "받은 펀딩이 지갑에 들어온다: {}", w.usdt()) }
+    }
+}
+
+/// 연 때를 안 적던 옛 강제 청산 기록(12-27 전) = 모른다 — 1970년으로 치면 그때부터의 펀딩을 묻는다.
+#[test]
+fn an_old_liquidation_without_its_open_time_says_so() {
+    let mut w = PerpWallet::new(0.0, PerpRules { fee: 0.0004, ..Default::default() }, 0.0, 0.0);
+    w.load(&serde_json::json!({"balances": {"USDT": 5.0}, "short_positions": {}, "liquidated": {"a": {"symbol": "XUSDT", "price": 2.0, "fee": 0.1, "quantity": 1.0, "side": "short"}}})).unwrap();
+    assert_eq!((w.opened("a"), w.liquidated_ids()), (None, vec!["a".to_string()]));
+}
+
+#[test]
+fn a_file_that_cannot_use_wal_is_an_error() {
+    assert!(Ledger::open(Path::new(":memory:"), Path::new(":memory:")).is_err_and(|e| e.contains("WAL")));
+}
+
+#[test]
+fn a_wallet_field_of_the_wrong_kind_is_not_read_as_empty() {
+    let mut w = PerpWallet::new(1.0, PerpRules::default(), 0.0, 0.0);
+    let pos = |k: &str, v: Value| { let mut p = json!({"symbol": "BTCUSDT", "entry_price": 1.0, "quantity": 1.0, "margin_used": 1.0, "leverage": 1, "entry_fee": 0.1, "opened_at": "2026-12-26 00:00:00"}); p[k] = v; json!({"balances": {"USDT": 1.0}, "short_positions": {"p": p}}) };
+    assert_eq!(w.load(&pos("entry_fee", json!(0.1))), Ok(()));
+    for bad in [pos("leverage", json!("2")), pos("entry_fee", json!("0.1")), json!({"balances": {}, "short_positions": []}), json!({"balances": {}, "liquidated": "x"})] { assert!(w.load(&bad).is_err(), "{bad}") }
+    assert_eq!((w.ids(), w.load(&json!({"balances": {"USDT": 1.0}}))), (vec!["p".to_string()], Ok(())), "못 읽으면 앞의 지갑 그대로, 보유한 적 없는 지갑은 읽힌다");
+    let mut s = SpotWallet::new(Default::default(), 0.0, 0.0, 0.0);
+    assert!(s.load(&json!({"balances": {}, "pending_transfers": [1]})).is_err());
+    assert_eq!(s.load(&json!({"balances": {}})), Ok(()));
+}
+
+#[test]
+fn limits_block_what_they_cannot_read() {
+    let d = dir("limits");
+    let db = d.join("t.db");
+    drop(Ledger::open(&db, &d.join("p.db")).unwrap());
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute_batch("CREATE TABLE risk_state (id INTEGER PRIMARY KEY, trading_state TEXT); INSERT INTO risk_state VALUES (1, 'ACTIVE')").unwrap();
+    let ask = |n: usize| Limits::new(db.clone(), L0 { max_orders_per_minute: n, max_notional_per_coin_usd: 100.0 }).handle(r#"{"op": "reserve", "engine": "e", "coin": "BTC", "notional": 10.0, "now": 1798200000.0}"#);
+    assert_eq!(ask(1)["ok"], true);
+    c.execute("INSERT INTO open_positions VALUES ('p', 'e', 'ETH', 'x', 1.0, '9999-모르는 시각', '', '')", []).unwrap();
+    assert_eq!(ask(1)["code"], "RATE_LIMIT_EXCEEDED", "읽지 못한 진입 시각도 진입 하나로 센다");
+    assert_eq!(ask(2)["ok"], true);
+    c.execute("UPDATE risk_state SET trading_state = 'halted!'", []).unwrap();
+    assert_eq!(ask(2)["code"], "LEDGER_ERROR", "모르는 계좌 상태를 정상으로 읽지 않는다");
+    c.execute("UPDATE risk_state SET trading_state = 'ACTIVE'", []).unwrap();
+    c.execute("INSERT INTO strategy_state VALUES ('account_trading_state', '{\"x\":1}', '')", []).unwrap();
+    assert_eq!(ask(2)["code"], "LEDGER_ERROR");
+    let lim = L0 { max_orders_per_minute: 5, max_notional_per_coin_usd: 100.0 };
+    assert_eq!((check_l0("ACTIVE", &mut vec![], &lim, 0.0, f64::NAN, 0.0), check_l0("ACTIVE", &mut vec![], &lim, f64::NAN, 1.0, 0.0)), (Some("SIZE_INVALID"), Some("SIZE_INVALID")), "모르는 크기는 어떤 한도도 넘지 않는 것처럼 보인다");
+    std::fs::remove_dir_all(d).ok();
+}
+
+// ── 거래소·시세 서비스의 답 ──
+
+const X: &str = "OKX:ETHUSDT.PERP";
+const U: &str = "UPBIT:KRW-XRP.SPOT";
+const B: &str = "BINANCE:XRPUSDT.PERP";
+type Get = fn(&str) -> Res<Value>;
+
+#[test]
+fn a_200_that_carries_an_error_or_nothing_is_an_error() {
+    let refused: Get = |_| Ok(json!({"code": "50026", "msg": "System busy", "data": []}));
+    for r in [direct::price(refused, X).map(|_| ()), direct::book(refused, X).map(|_| ()), direct::funding(refused, X, 0, 1).map(|_| ())] { assert!(r.as_ref().is_err_and(|e| e.contains("50026")), "{r:?}") }
+    for empty in [(|_| Ok(json!([]))) as Get, |_| Ok(json!({"code": "0", "data": []})), |_| Ok(Value::Null), |_| Ok(json!("점검 중"))] {
+        for id in [X, U, B] { assert!(direct::price(empty, id).is_err() && direct::book(empty, id).is_err(), "{id}: {:?}", empty("")) }
+    }
+}
+
+#[test]
+fn another_symbols_answer_is_not_used() {
+    let other: Get = |u| Ok(if u.contains("okx") { json!({"code": "0", "data": [{"instId": "BTC-USDT-SWAP", "last": "9", "ctVal": "1", "asks": [["2", "1"]], "bids": [["1", "1"]]}]}) }
+        else if u.contains("upbit") { json!([{"market": "KRW-BTC", "trade_price": 9.0, "orderbook_units": [{"ask_price": 2, "bid_price": 1, "ask_size": 1, "bid_size": 1}]}]) } else { json!({"symbol": "BTCUSDT", "price": "9"}) });
+    for id in [X, U, B] { assert!(direct::price(other, id).is_err(), "{id}") }
+    for id in [X, U] { assert!(direct::book(other, id).is_err(), "{id}") }
+    let paid: Get = |u| { let r = json!([{"symbol": "BTCUSDT", "instId": "BTC-USDT-SWAP", "fundingTime": S.to_string(), "fundingRate": "0.0001", "realizedRate": "0.0001"}]); Ok(if u.contains("okx") { json!({"code": "0", "data": r}) } else { r }) };
+    for id in [X, B] { assert!(direct::funding(paid, id, S, S + H).is_err(), "{id}: 다른 종목의 정산") }
+}
+
+#[test]
+fn an_impossible_book_or_rate_is_an_error() {
+    let crossed: Get = |_| Ok(json!({"bids": [["2.1", "1"]], "asks": [["2.0", "1"]]}));
+    assert!(direct::book(crossed, B).is_err(), "사는 값이 파는 값보다 비쌈");
+    let one: Get = |_| Ok(json!({"bids": [["2.1", "1"]], "asks": []}));
+    assert!(direct::book(one, B).is_ok(), "한쪽이 빈 것은 엔진이 판단한다");
+    let won: Get = |_| Ok(json!({"reutersCode": "FX_USDKRW", "closePrice": "1.39"}));
+    assert!(direct::fx(won).is_err(), "단위가 바뀐 환율");
+}
+
+const H: i64 = 3_600_000;
+const S: i64 = 1_797_580_800_000;
+#[test]
+fn a_funding_answer_must_reach_the_end() {
+    let none: Get = |u| Ok(if u.contains("okx") { json!({"code": "0", "data": []}) } else { json!([]) });
+    for id in [X, B] {
+        assert_eq!(direct::funding(none, id, S, S + 5 * H), Ok(vec![]), "정산이 없었을 수 있는 구간");
+        assert!(direct::funding(none, id, S, S + 10 * H).is_err(), "{id}: 열 시간 동안 정산이 하나도 없다");
+    }
+    let old: Get = |_| Ok(json!([{"symbol": "XRPUSDT", "fundingTime": S, "fundingRate": "0.0001"}]));
+    assert!(direct::funding(old, B, S, S + 8 * H).is_ok_and(|v| v.len() == 1));
+    assert!(direct::funding(old, B, S, S + 20 * H).is_err(), "뒤쪽 정산이 빠졌다");
+    let odd: Get = |_| Ok(json!([{"symbol": "XRPUSDT", "fundingTime": S, "fundingRate": "1.5"}]));
+    assert!(direct::funding(odd, B, S, S + H).is_err(), "한 번에 150%");
+}
+
+/// 재생도 라이브처럼 이력을 다 주거나 오류를 낸다 — 앞 1,000건만 말없이 주지 않는다.
+#[test]
+fn replay_funding_is_not_cut_at_a_thousand() {
+    let mut cx = Ctx::bare(SpotWallet::new([].into(), 0.0, 0.0, 0.0), Risk::new(1.0, RiskLimits { max_orders_per_minute: 9, max_notional_per_coin_usd: 1.0, max_positions_per_strategy: 1 }));
+    cx.funding.insert("XUSDT".into(), (1..=1001).map(|k| (k * H, 0.0001)).collect());
+    cx.clock.set(1001.0 * 3600.0);
+    assert_eq!(cx.funding_try("BINANCE:XUSDT.PERP", "XUSDT", 0, 1001 * H).map(|v| v.len()), Ok(1001));
+}
+
+/// 늘 같은 몸통을 주는 시세 서비스
+fn md(body: &'static str) -> Quotes {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || for s in l.incoming() {
+        let (mut s, mut b) = (s.unwrap(), [0u8; 4096]);
+        s.read(&mut b).unwrap();
+        s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+    });
+    Quotes::new(&at)
+}
+
+#[test]
+fn the_market_data_service_is_checked_too() {
+    assert!(md(r#"{"bids": [[2.1, 1]], "asks": [[2.0, 1]]}"#).book(B).is_err(), "뒤집힌 호가");
+    assert!(md(r#"{"rate": 1.39, "source": "naver"}"#).fx().is_err() && md(r#"{"rate": 1390, "source": "naver"}"#).fx() == Ok(1390.0));
+    assert!(md(r#"{"events": []}"#).funding(B, S, S + 30 * H).is_err());
+    assert!(md(r#"{"events": [[1797580800000, 1.5]]}"#).funding(B, S, S + H).is_err());
+    assert!(md(r#"{"events": [[5, 0.0001]]}"#).funding(B, S, S + H).is_err(), "묻지 않은 때의 정산");
+    assert_eq!(md(r#"{"events": [[1797580800000, 0.0001]]}"#).funding(B, S, S + H), Ok(vec![(S, 0.0001)]));
+}
+
+// ── 파일 ──
+
+fn write(p: &Path, cols: Vec<(&str, ArrayRef)>) {
+    let b = RecordBatch::try_from_iter_with_nullable(cols.into_iter().map(|(n, a)| (n, a, true))).unwrap();
+    let mut w = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(p).unwrap(), b.schema(), None).unwrap();
+    w.write(&b).unwrap();
+    w.close().unwrap();
+}
+
+#[test]
+fn an_empty_cell_is_not_zero() {
+    let d = dir("cells");
+    let p = d.join("a.parquet");
+    write(&p, vec![("timestamp", Arc::new(TimestampNanosecondArray::from(vec![Some(1), None]))), ("rate", Arc::new(Float64Array::from(vec![Some(0.1), None]))), ("volume", Arc::new(Int64Array::from(vec![Some(5), None])))]);
+    assert!(read_cols(&p, &["timestamp"]).unwrap().remove(0).i().is_err(), "빈 시각은 1970년이 아니다");
+    let v = read_cols(&p, &["volume"]).unwrap().remove(0).f().unwrap();
+    assert!(v[0] == 5.0 && v[1].is_nan(), "{v:?}");
+    let q = d.join("b.parquet");
+    write(&q, vec![("timestamp", Arc::new(TimestampNanosecondArray::from(vec![1, 2]))), ("rate", Arc::new(Float64Array::from(vec![Some(0.1), None])))]);
+    assert!(read_funding(&d.join("없음"), &q).is_err_and(|e| e.contains("b.parquet")), "빈 요율이 섞이면 손익이 모두 NaN 이 된다");
+    std::fs::remove_dir_all(d).ok();
+}
+
+fn series(root: &Path, rows: usize, close: f64) {
+    let d = root.join("binance/perp/BTC/1h");
+    std::fs::create_dir_all(d.join("day")).unwrap();
+    let f = |x: f64| -> ArrayRef { Arc::new(Float64Array::from(vec![1.0, x])) };
+    let t: ArrayRef = Arc::new(Int64Array::from(vec![S, S + H]));
+    write(&d.join("day/a.parquet"), vec![("open_time", t.clone()), ("ingested_at", t), ("open", f(1.0)), ("high", f(1.0)), ("low", f(1.0)), ("close", f(close)), ("base_vol", f(1.0))]);
+    std::fs::write(d.join("manifest.json"), json!({"files": {"day/a.parquet": {"rows": rows}}}).to_string()).unwrap();
+}
+
+#[test]
+fn stored_bars_are_counted_and_looked_at() {
+    let d = dir("store");
+    let open = || BarStore::open(&d, "binance", "perp", "BTC", "1h").map(|s| s.candles(i64::MAX / 2, 10).len());
+    series(&d, 2, 1.0);
+    assert_eq!(open(), Ok(2));
+    series(&d, 3, 1.0);
+    assert!(open().is_err_and(|e| e.contains("day/a.parquet")), "목록에는 3봉인데 파일에는 2봉");
+    series(&d, 1, 1.0);
+    assert_eq!(open(), Ok(2), "봉 파일이 먼저 쓰인다 — 목록보다 많은 것은 방금 온 봉");
+    for bad in [f64::NAN, 0.0, f64::INFINITY] { series(&d, 2, bad); assert!(open().is_err(), "종가 {bad}") }
+    series(&d, 2, 1.0);
+    std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"okx/perp/ET").unwrap();
+    assert_eq!(open(), Ok(2), "쓰다 끊긴 남의 줄 하나로 모든 종목이 멈추지 않는다");
+    std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"binance/perp/BTC/1h\"}\n").unwrap();
+    assert!(open().is_err());
+    std::fs::remove_dir_all(d).ok();
+}
+
+// ── 실행 고리 ──
+
+/// 1시간봉마다 판단하는 엔진 — 저장소에 BTC 봉만 있고 ETH 봉은 오지 않는다.
+struct Waits(Vec<Series>);
+impl Engine for Waits {
+    fn name(&self) -> &str { "w" }
+    fn bar_seconds(&self) -> i64 { 3600 }
+    fn on_bar_close(&mut self, _: &mut Ctx) -> Res<()> { Ok(()) }
+    fn series(&self) -> Vec<Series> { self.0.clone() }
+    fn guard_targets(&self) -> Vec<GuardTarget> { vec![] }
+    fn guard_close(&mut self, _: &mut Ctx, _: &str, _: at_core::guard::Reason) -> Res<()> { Ok(()) }
+    fn open_ids(&self) -> Vec<String> { vec![] }
+    fn restore(&mut self, _: &[RestoredOpen]) -> Res<()> { Ok(()) }
+    fn open_rows(&self) -> Vec<Value> { vec![] }
+}
+
+#[test]
+fn a_bar_that_never_comes_is_told_once() {
+    let d = dir("late");
+    let mut cx = Ctx::bare(SpotWallet::new(Default::default(), 0.0, 0.0, 0.0), Risk::new(1000.0, RiskLimits { max_orders_per_minute: 30, max_notional_per_coin_usd: 2000.0, max_positions_per_strategy: 5 }));
+    let t0 = S as f64 / 1000.0;
+    cx.clock = SimClock::new(t0);
+    cx.ledger = Some((Ledger::open(&d.join("trades.db"), &d.join("paper_state.db")).unwrap(), "w".into()));
+    let one = |b: &str| Series { id: format!("BINANCE:{b}USDT.PERP"), venue: "binance".into(), market: "perp".into(), base: b.into(), tf: "1h".into() };
+    let t: Vec<i64> = (-2..5).map(|i| S + i * H).collect();
+    let f = vec![1.0; t.len()];
+    cx.stores.insert((one("BTC").id, "1h".into()), BarStore::from_rows(H, &t, &t.iter().map(|x| x + H).collect::<Vec<_>>(), [&f, &f, &f, &f, &f]).unwrap());
+    let cfg = Cfg { owner: "rust".into(), close_delay: 3.0, tick_s: 5.0, hb_s: 100.0, ttl_s: 300.0, poll_s: 1.0, mine: true, px_fail_s: 60.0, hold: None, window: (None, None), spec: None, fire_on_start: false, status: None, end: Some(t0 + 3.5 * 3600.0), cover: None };
+    run(&mut Waits(vec![one("BTC"), one("ETH")]), &mut cx, Time::Sim(t0 + 100.0), &cfg, &stop::stop(), |_, _| Ok(())).unwrap();
+    std::fs::remove_dir_all(&d).ok();
+    let n: Vec<&String> = cx.notes.iter().map(|x| &x.1).collect();
+    assert!(n.len() == 1 && n[0].contains("ETHUSDT") && !n[0].contains("BTCUSDT"), "안 온 종목만, 같은 말은 한 번: {n:?}");
+}
