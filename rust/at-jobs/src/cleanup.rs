@@ -9,11 +9,11 @@ pub fn run(db: &Path) -> Result<String, String> {
     c.busy_timeout(Duration::from_secs(10)).map_err(e)?;
     let mut said = vec![];
     for (table, at, days) in [("events", "timestamp", 90), ("risk_blocks", "blocked_at", 30)] {
-        if c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get::<_, i64>(0)).map_err(e)? == 0 { said.push(format!("{table} 표 없음")); continue }
+        if c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get::<_, i64>(0)).map_err(e)? == 0 { said.push(format!("no table {table}")); continue }
         // 원장의 시각은 'T' 로 이은 UTC 글자다 — datetime() 의 빈칸 모양과 견주면 경계 날 하루치가 남는다
         let n = c.execute(&format!("DELETE FROM {table} WHERE {at} < strftime('%Y-%m-%dT%H:%M:%S', 'now', '-{days} days')"), []).map_err(e)?;
         let left: i64 = c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).map_err(e)?;
-        said.push(format!("{table} {days}일 지난 {n}줄 지움({left}줄 남음)"));
+        said.push(format!("{table} older than {days} days: {n} rows deleted ({left} left)"));
     }
     Ok(said.join(" · "))
 }

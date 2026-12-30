@@ -138,8 +138,8 @@ pub fn chart_names() -> String { let mut l: Vec<&str> = Place::ALL.iter().filter
 
 /// 거래소가 그 주기를 주나.
 pub fn has_tf(p: Place, tf: &str) -> bool { p.bar_name(tf).is_some() }
-pub(crate) fn no_tf(door: &str, tf: &str) -> String { format!("{door} 가 {tf} 주기를 안 줌") }
-fn no_bars(base: &str) -> String { format!("{base}: 봉을 모으지 않는 거래소") }
+pub(crate) fn no_tf(door: &str, tf: &str) -> String { format!("{door} does not give the interval {tf}") }
+fn no_bars(base: &str) -> String { format!("{base}: an exchange whose bars are not collected") }
 
 /// since(포함)부터 앞으로 n봉. 거래소가 주는 만큼만 묻는다 — 필요한 것보다 많이 물으면 한도를 몇 배로 쓴다(12-23).
 pub fn bars_url(p: Place, base: &str, tf: &str, since: i64, now_ms: i64) -> Res<String> {
@@ -167,7 +167,7 @@ fn row(t: i64, x: [&Value; 5], now_ms: i64) -> Option<Row> {
 }
 /// v = the whole answer, list = its bars. one: None = odd shape (the whole answer is an error), Some(None) = a bar to leave out.
 fn rows(v: &Value, list: &Value, one: impl Fn(&Value) -> Option<Option<Row>>) -> Res<Vec<Row>> {
-    let bad = |x: &Value| format!("봉 모양 이상 {}", short(x));
+    let bad = |x: &Value| format!("odd bar shape {}", short(x));
     let mut out = vec![];
     for x in list.as_array().ok_or_else(|| bad(v))? { out.extend(one(x).ok_or_else(|| bad(x))?) }
     out.sort_by_key(|r| r.open_time);
@@ -179,5 +179,5 @@ fn prices(list: &Value, [sym, px, at]: [&str; 3]) -> Prices {
     list.as_array().into_iter().flatten().filter_map(|x| Some((x[sym].as_str()?.to_string(), (num(&x[px]).filter(|p| *p > 0.0)?, ms(&x[at]).unwrap_or(0))))).collect()
 }
 fn moved(px: &Value, was: &Value) -> Option<(f64, f64)> { Some((num(px)?, (num(px)? / num(was).filter(|x| *x > 0.0)? - 1.0) * 100.0)) }
-/// 목록이 없거나 빈 답은 오류 — "모두 상장폐지"로 읽지 않는다(없는 종목이면 거래소가 오류 코드로 답한다).
-fn listed<'a>(v: &'a Value, key: &str) -> Res<&'a Vec<Value>> { v[key].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("종목 목록이 빔 {}", short(v))) }
+/// No list or an empty answer is an error — never read as "everything was delisted" (for an unknown symbol the exchange answers with an error code).
+fn listed<'a>(v: &'a Value, key: &str) -> Res<&'a Vec<Value>> { v[key].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("the symbol list is empty {}", short(v))) }

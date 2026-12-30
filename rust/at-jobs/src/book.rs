@@ -65,13 +65,13 @@ impl Book {
         if self.ct.is_empty() || now - self.ct_at > 86_400.0 { match instruments(get) { Ok(m) => (self.ct, self.ct_at) = (m, now), Err(e) => eprintln!("{e}") } }
         let (rows, bad) = snapshot(&self.ct, get);
         let n = rows.len();
-        for b in &bad { eprintln!("{} 못 받음 {b}", &iso_utc((now * 1e6) as i64)[..19]) }
+        for b in &bad { eprintln!("{} not received {b}", &iso_utc((now * 1e6) as i64)[..19]) }
         self.missed += bad.len() as u64;
         self.held.extend(rows);
         self.held.drain(..self.held.len().saturating_sub(KEEP));
         append(dir, "ob", &cols(), self.held.clone(), &key)?;
         self.held.clear();
-        if n == 0 { return Err(format!("{}종목을 하나도 못 받음 — {}", COINS.len(), bad.join(" / ").chars().take(300).collect::<String>())) }      // 상태 파일의 시각을 옮기지 않는다 — 화면이 그 시각으로 살아 있는지 본다
+        if n == 0 { return Err(format!("{} symbols: not one book, all not received — {}", COINS.len(), bad.join(" / ").chars().take(300).collect::<String>())) }      // the time in the state file is not moved — the screen reads from it whether this is alive
         let min = (now / 60.0) as i64;
         mark(dir, min, min)?;
         replace(&dir.join("collector_status.json"), &json!({"rows": n, "coins": COINS.len(), "updated": iso_utc((now * 1e6) as i64), "missed": self.missed}).to_string())?;
@@ -81,11 +81,11 @@ impl Book {
 
 pub fn run(dir: &Path) -> Res<()> {
     catch_signals();
-    eprintln!("호가 기록 시작");
+    eprintln!("order book recording starts");
     let (mut b, mut next) = (Book::default(), now_s());
     while !STOP.load(Ordering::SeqCst) {
         if now_s() < next { std::thread::sleep(Duration::from_millis(200)); continue }
-        if let Err(e) = b.minute(dir, now_s(), &|u| many(u, 4, 10)) { eprintln!("이번 분 실패(다음 분에 다시): {e}") }
+        if let Err(e) = b.minute(dir, now_s(), &|u| many(u, 4, 10)) { eprintln!("this minute failed (again next minute): {e}") }
         next = ((now_s() / 60.0).floor() + 1.0) * 60.0;      // 매분 정각 — 늦어진 만큼 밀리지 않는다
     }
     Ok(())

@@ -44,10 +44,10 @@ impl P {
     fn is(&self, o: &str) -> bool { matches!(self.cur(), T::Op(x) if *x == o) }
     fn op_at(&self, k: usize, o: &str) -> bool { matches!(self.at(k), T::Op(x) if *x == o) }
     fn eat(&mut self, o: &str) -> bool { let y = self.is(o); self.i += usize::from(y); y }
-    fn need(&mut self, o: &str) -> R<()> { if self.eat(o) { Ok(()) } else { let c = format!("{o:?} 자리에 {:?}", self.cur()); self.fail(format!("문법: {c}")) } }
+    fn need(&mut self, o: &str) -> R<()> { if self.eat(o) { Ok(()) } else { let c = format!("{o:?} expected, found {:?}", self.cur()); self.fail(format!("syntax: {c}")) } }
     fn word(&self, w: &str) -> bool { matches!(self.cur(), T::Name(x) if x == w) }
     fn eat_word(&mut self, w: &str) -> bool { let y = self.word(w); self.i += usize::from(y); y }
-    fn name(&mut self) -> R<String> { if let T::Name(n) = self.cur() { let n = n.clone(); self.i += 1; Ok(n) } else { let c = format!("이름 자리에 {:?}", self.cur()); self.fail(format!("문법: {c}")) } }
+    fn name(&mut self) -> R<String> { if let T::Name(n) = self.cur() { let n = n.clone(); self.i += 1; Ok(n) } else { let c = format!("a name expected, found {:?}", self.cur()); self.fail(format!("syntax: {c}")) } }
 
     /// 한 줄(쉼표로 이은 문 여럿)을 읽어 붙인다.
     fn line_into(&mut self, out: &mut Vec<St>) -> R<()> {
@@ -58,7 +58,7 @@ impl P {
             out.push(s);
             if block { return Ok(()) }
             if self.eat(",") && self.cur() != &T::Nl { continue }      // 줄 끝의 남은 쉼표는 버린다
-            return match self.cur() { T::Nl => { self.i += 1; Ok(()) } T::End | T::Out => Ok(()), c => { let c = format!("문법: 줄 가운데 {c:?}"); self.fail(c) } };
+            return match self.cur() { T::Nl => { self.i += 1; Ok(()) } T::End | T::Out => Ok(()), c => { let c = format!("syntax: {c:?} in the middle of a line"); self.fail(c) } };
         }
     }
     /// 줄 끝 뒤의 들여쓴 블록. 같은 줄에 이어 쓴 문도 받는다(`=>` 뒤).
@@ -68,9 +68,9 @@ impl P {
             loop { out.push(self.stmt()?); if !self.eat(",") || self.cur() == &T::Nl { return Ok(out) } }
         }
         self.i += 1;
-        if self.cur() != &T::In { return self.fail("문법: 들여쓴 블록이 있어야 함") }
+        if self.cur() != &T::In { return self.fail("syntax: an indented block is needed") }
         self.i += 1;
-        while self.cur() != &T::Out { if self.cur() == &T::End { return self.fail("문법: 블록이 안 끝남") } self.line_into(&mut out)? }
+        while self.cur() != &T::Out { if self.cur() == &T::End { return self.fail("syntax: the block does not end") } self.line_into(&mut out)? }
         self.i += 1;
         Ok(out)
     }
@@ -126,7 +126,7 @@ impl P {
             }
         }
         if matches!(self.cur(), T::Name(_)) && self.op_at(1, "=") { let name = self.name()?; self.i += 1; return ok(Sk::Decl { mode, ty: None, name, val: self.value()? }) }
-        if mode != Mode::Plain { return self.fail("문법: var 뒤에 선언이 없음") }
+        if mode != Mode::Plain { return self.fail("syntax: no declaration after var") }
         if self.is("[") {
             let (mut k, mut names) = (1, vec![]);
             while let T::Name(n) = self.at(k) { names.push(n.clone()); k += 1; if self.op_at(k, ",") { k += 1 } }
@@ -154,13 +154,13 @@ impl P {
                 if self.is("[") || matches!(self.at(1), T::Name(n) if n == "in") {
                     let mut names = vec![];
                     if self.eat("[") { loop { names.push(self.name()?); if !self.eat(",") { break } } self.need("]")? } else { names.push(self.name()?) }
-                    if !self.eat_word("in") { return self.fail("문법: for … in") }
+                    if !self.eat_word("in") { return self.fail("syntax: for … in") }
                     Sk::ForIn { names, over: self.expr()?, body: self.block()? }
                 } else {
                     let var = self.name()?;
                     self.need("=")?;
                     let from = self.expr()?;
-                    if !self.eat_word("to") { return self.fail("문법: for … to") }
+                    if !self.eat_word("to") { return self.fail("syntax: for … to") }
                     let to = self.expr()?;
                     let by = if self.eat_word("by") { Some(self.expr()?) } else { None };
                     Sk::For { var, from, to, by, body: self.block()? }
@@ -169,7 +169,7 @@ impl P {
             _ => {
                 let on = if self.cur() == &T::Nl { None } else { Some(self.expr()?) };
                 self.i += 1;
-                if self.cur() != &T::In { return self.fail("문법: switch 갈래가 없음") }
+                if self.cur() != &T::In { return self.fail("syntax: switch without a branch") }
                 self.i += 1;
                 let mut arms = vec![];
                 while self.cur() != &T::Out {
@@ -196,7 +196,7 @@ impl P {
             let name = self.name()?;
             let def = if self.eat("=") { Some(self.expr()?) } else { None };
             params.push(Param { name, ty, def });
-            if !self.eat(",") && !self.is(")") { return self.fail("문법: 함수 인자") }
+            if !self.eat(",") && !self.is(")") { return self.fail("syntax: function parameters") }
         }
         self.need("=>")?;
         Ok(St { k: Sk::Fn { name, method, params, body: self.block()? }, line })
@@ -206,20 +206,20 @@ impl P {
         let is_enum = self.word("enum");
         self.i += 1;
         let name = self.name()?;
-        if self.cur() != &T::Nl || self.at(1) != &T::In { return self.fail("문법: 형 정의") }
+        if self.cur() != &T::Nl || self.at(1) != &T::In { return self.fail("syntax: type definition") }
         self.i += 2;
         let (mut fields, mut items) = (vec![], vec![]);
         while self.cur() != &T::Out {
             if is_enum { items.push(self.name()?); if self.eat("=") { self.expr()?; } }
             else {
                 self.eat_word("varip");
-                let Some((ty, k)) = self.type_at(0) else { return self.fail("문법: 필드의 형") };
+                let Some((ty, k)) = self.type_at(0) else { return self.fail("syntax: type of a field") };
                 self.i += k;
                 let name = self.name()?;
                 let def = if self.eat("=") { Some(self.expr()?) } else { None };
                 fields.push(Param { name, ty: Some(ty), def });
             }
-            if self.cur() == &T::Nl { self.i += 1 } else { return self.fail("문법: 필드 뒤") }
+            if self.cur() == &T::Nl { self.i += 1 } else { return self.fail("syntax: after a field") }
         }
         self.i += 1;
         Ok(St { k: if is_enum { Sk::Enum { name, fields: items } } else { Sk::Type { name, fields } }, line })
@@ -260,8 +260,8 @@ impl P {
             T::Color => { self.i += 1; Ex::Color }
             T::Name(n) => { self.i += 1; Ex::Name(n) }
             T::Op("(") => { self.i += 1; let e = self.expr()?; self.need(")")?; e.e }
-            T::Op("[") => { self.i += 1; let mut v = vec![]; while !self.eat("]") { v.push(self.expr()?); if !self.eat(",") && !self.is("]") { return self.fail("문법: 묶음") } } Ex::Tuple(v) }
-            c => return self.fail(format!("문법: 식 자리에 {c:?}")),
+            T::Op("[") => { self.i += 1; let mut v = vec![]; while !self.eat("]") { v.push(self.expr()?); if !self.eat(",") && !self.is("]") { return self.fail("syntax: tuple") } } Ex::Tuple(v) }
+            c => return self.fail(format!("syntax: an expression expected, found {c:?}")),
         };
         loop {
             let x = |e| Box::new(X { e, line });
@@ -280,7 +280,7 @@ impl P {
             while !self.eat(")") {
                 let kw = if matches!(self.cur(), T::Name(_)) && self.op_at(1, "=") { let n = self.name()?; self.i += 1; Some(n) } else { None };
                 args.push((kw, self.expr()?));
-                if !self.eat(",") && !self.is(")") { let c = format!("문법: 인자 뒤에 {:?}", self.cur()); return self.fail(c) }
+                if !self.eat(",") && !self.is(")") { let c = format!("syntax: {:?} after an argument", self.cur()); return self.fail(c) }
             }
             e = Ex::Call(x(e), generic, args);
         }

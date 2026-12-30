@@ -37,25 +37,25 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 fn go() -> Res<(String, i32)> {
-    let usage = "쓰는 법: at-lab list | at-lab plugins | at-lab [judge] <이름> --venues … --markets … --targets … --tfs …";
+    let usage = "usage: at-lab list | at-lab plugins | at-lab [judge] <name> --venues … --markets … --targets … --tfs …";
     let mut it = std::env::args().skip(1);
     let mut name = it.next().ok_or(usage)?;
     let judge = name == "judge";
     if judge { name = it.next().ok_or(usage)? }
     if name == "pine-survey" {
         let (from, mut f) = (PathBuf::from(it.next().ok_or(usage)?), HashMap::new());
-        while let Some(x) = it.next() { if !["--bars", "--out", "--gt", "--only", "--workers", "--root"].contains(&x.as_str()) { return Err(format!("모르는 인자 {x}")) } let v = it.next().ok_or_else(|| format!("{x} 값 없음"))?; f.insert(x, v); }
-        let need = |k: &str| f.get(k).map(PathBuf::from).ok_or_else(|| format!("{k} 가 필요함"));
+        while let Some(x) = it.next() { if !["--bars", "--out", "--gt", "--only", "--workers", "--root"].contains(&x.as_str()) { return Err(format!("unknown argument {x}")) } let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
+        let need = |k: &str| f.get(k).map(PathBuf::from).ok_or_else(|| format!("{k} is needed"));
         let out = need("--out")?;
-        let a = at_lab::survey::Ask { from, bars: need("--bars")?, gt: f.get("--gt").map(PathBuf::from), work: std::env::temp_dir().join(format!("pine-survey-{}", std::process::id())), root: at_ops::root(f.get("--root"))?, workers: f.get("--workers").map_or(Ok(4), |v| v.parse().map_err(|_| format!("--workers: 수가 아님({v})")))?, only: f.get("--only").cloned().unwrap_or_default(), out };
+        let a = at_lab::survey::Ask { from, bars: need("--bars")?, gt: f.get("--gt").map(PathBuf::from), work: std::env::temp_dir().join(format!("pine-survey-{}", std::process::id())), root: at_ops::root(f.get("--root"))?, workers: f.get("--workers").map_or(Ok(4), |v| v.parse().map_err(|_| format!("--workers: not a number ({v})")))?, only: f.get("--only").cloned().unwrap_or_default(), out };
         return Ok((at_lab::survey::go(&a)?, 0));
     }
     if name == "ledger" {
-        let (mut a, mut data) = (at_lab::ledger::Ask { which: it.next().ok_or("쓰는 법: at-lab ledger coin|us|pos|sns [--stop] [--rule-a]")?, stop: false, rule_a: false, data: PathBuf::new(), root: PathBuf::new(), now: (at_ops::now_s() * 1000.0) as i64,
+        let (mut a, mut data) = (at_lab::ledger::Ask { which: it.next().ok_or("usage: at-lab ledger coin|us|pos|sns [--stop] [--rule-a]")?, stop: false, rule_a: false, data: PathBuf::new(), root: PathBuf::new(), now: (at_ops::now_s() * 1000.0) as i64,
             get: &|u| { std::thread::sleep(std::time::Duration::from_millis(300)); at_jobs::ledger::collect::http_get(u) } }, None);      // 1분봉 90일 = 요청 수백 번 — 운영 봇과 같은 주소의 호출 한도를 나눠 쓴다
         let mut root = None;
         while let Some(x) = it.next() {
-            match x.as_str() { "--stop" => a.stop = true, "--rule-a" => a.rule_a = true, "--data" => data = Some(it.next().ok_or("--data 값 없음")?), "--root" => root = Some(it.next().ok_or("--root 값 없음")?), _ => return Err(format!("ledger 에는 {x} 를 쓰지 않는다")) }
+            match x.as_str() { "--stop" => a.stop = true, "--rule-a" => a.rule_a = true, "--data" => data = Some(it.next().ok_or("--data has no value")?), "--root" => root = Some(it.next().ok_or("--root has no value")?), _ => return Err(format!("ledger does not take {x}")) }
         }
         a.root = at_ops::root(root.as_ref())?;
         if root.is_none() { a.root = at_lab::llm::main_tree(&a.root)? }      // 판정은 한 번만 — 다른 작업 폴더에서 다시 재지 못하게 본 폴더의 결과를 본다
@@ -70,67 +70,67 @@ fn go() -> Res<(String, i32)> {
         a.name = at_lab::pine::import::name(&a.from);
         while let Some(x) = it.next() {
             if x == "--no-common" { rest.push((x, String::new())); continue }
-            let v = it.next().ok_or_else(|| format!("{x} 값 없음"))?;
+            let v = it.next().ok_or_else(|| format!("{x} has no value"))?;
             match x.as_str() { "--name" => a.name = at_lab::pine::import::name(&PathBuf::from(v)), "--long" => a.long = v, "--short" => a.short = v, "--exit" => a.exit = v, "--hold" => a.hold = v.parse().map_err(|_| format!("--hold {v}"))?, "--root" => a.root = at_ops::root(Some(&v))?, _ => rest.push((x, v)) }
         }
-        if let Some(s) = &page { a.from = fetch::save(&a.root, s, &at_jobs::web::get)?; println!("받음 → {}", a.from.display()) }
+        if let Some(s) = &page { a.from = fetch::save(&a.root, s, &at_jobs::web::get)?; println!("fetched → {}", a.from.display()) }
         at_lab::pine::import::go(&a)?;
-        println!("후보 {} 등록·빌드됨 → rust/at-lab/src/{{candidates,pine}}/{}.rs", a.name, a.name);
-        if rest.is_empty() { return Ok((format!("다음: at-lab {} --venues … --markets … --targets … --tfs …", a.name), 0)) }
+        println!("candidate {} registered and built → rust/at-lab/src/{{candidates,pine}}/{}.rs", a.name, a.name);
+        if rest.is_empty() { return Ok((format!("next: at-lab {} --venues … --markets … --targets … --tfs …", a.name), 0)) }
         // 방금 빌드한 새 실행 파일로 — 지금 도는 것에는 이 후보가 없다
         let run = |judge: bool| -> Res<i32> {
             let mut c = std::process::Command::new(a.root.join("rust/target/release/at-lab"));
             if judge { c.arg("judge"); }
             c.arg(&a.name).args(["--root"]).arg(&a.root);
             for (k, v) in rest.iter().filter(|r| if judge { ["--venues", "--markets", "--targets", "--tfs", "--workers", "--data", "--settle"].contains(&r.0.as_str()) } else { r.0 != "--settle" }) { c.arg(k); if !v.is_empty() { c.arg(v); } }
-            c.status().map_err(|e| format!("at-lab: {e}"))?.code().ok_or_else(|| "at-lab 이 신호로 끝남".into())
+            c.status().map_err(|e| format!("at-lab: {e}"))?.code().ok_or_else(|| "at-lab was ended by a signal".into())
         };
         let code = run(false)?;
-        if code != 0 { return Err(format!("행렬이 {code} 로 끝남")) }
+        if code != 0 { return Err(format!("the matrix ended with {code}")) }
         let one = ["--markets", "--targets", "--tfs"].iter().all(|k| rest.iter().any(|r| r.0 == *k && !r.1.contains(',')));
-        return if one { Ok((String::new(), run(true)?)) } else { Ok(("칸이 여럿이라 판정은 하지 않음 — at-lab judge 로 한 칸씩".into(), 0)) };
+        return if one { Ok((String::new(), run(true)?)) } else { Ok(("no verdict for more than one cell — one at a time with at-lab judge".into(), 0)) };
     }
     if name == "list" {
-        for c in candidates::all() { println!("{:<22} {} · 매개변수 {}벌", c.id, c.what, c.sets.len()) }
-        println!("운영 전략: {}", at_engines::registry::strategies().iter().map(|s| s.decl.id).collect::<Vec<_>>().join(" "));
+        for c in candidates::all() { println!("{:<22} {} · parameter sets {}", c.id, c.what, c.sets.len()) }
+        println!("operating strategies: {}", at_engines::registry::strategies().iter().map(|s| s.decl.id).collect::<Vec<_>>().join(" "));
         return Ok((String::new(), 0));
     }
     if name == "plugins" {
-        let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("쓰는 법: at-lab plugins [--root 저장소]".into()) };
+        let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("usage: at-lab plugins [--root repository]".into()) };
         let (t, ok) = at_lab::plugins::table(at_engines::plugins::BUILT, &at_ops::root(root.as_ref())?)?;
         return Ok((t, i32::from(!ok)));
     }
     let (mut f, mut common, mut fetch_data) = (HashMap::new(), true, false);
     while let Some(x) = it.next() {
         match x.as_str() {
-            "--no-common" | "--start" | "--end" | "--min-trades" | "--trades" if judge => return Err(format!("판정에는 {x} 를 쓰지 않는다 — 기간과 기준을 고르면 판정이 아니다")),
-            "--settle" if !judge => return Err("--settle 은 judge 에서만".into()),
+            "--no-common" | "--start" | "--end" | "--min-trades" | "--trades" if judge => return Err(format!("a verdict does not take {x} — with a chosen span or bar it would be no verdict")),
+            "--settle" if !judge => return Err("--settle only goes with judge".into()),
             "--no-common" => common = false,
             "--fetch" => fetch_data = true,
-            "--venues" | "--markets" | "--targets" | "--tfs" | "--sets" | "--start" | "--end" | "--min-trades" | "--workers" | "--data" | "--out" | "--settle" | "--trades" | "--root" => { let v = it.next().ok_or_else(|| format!("{x} 값 없음"))?; f.insert(x, v); }
-            _ => return Err(format!("모르는 인자 {x}\n{usage}")),
+            "--venues" | "--markets" | "--targets" | "--tfs" | "--sets" | "--start" | "--end" | "--min-trades" | "--workers" | "--data" | "--out" | "--settle" | "--trades" | "--root" => { let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
+            _ => return Err(format!("unknown argument {x}\n{usage}")),
         }
     }
     let list = |k: &str| -> Vec<String> { f.get(k).map_or(vec![], |v: &String| v.split(',').map(|x| x.trim().to_string()).collect()) };
-    let need = |k: &str| Some(list(k)).filter(|l| !l.is_empty() && l.iter().all(|x| !x.is_empty())).ok_or_else(|| format!("{k} 가 필요함\n{usage}"));
-    let num = |k: &str, d: usize| f.get(k).map_or(Ok(d), |v| v.parse::<usize>().map_err(|_| format!("{k}: 수가 아님({v})")));
+    let need = |k: &str| Some(list(k)).filter(|l| !l.is_empty() && l.iter().all(|x| !x.is_empty())).ok_or_else(|| format!("{k} is needed\n{usage}"));
+    let num = |k: &str, d: usize| f.get(k).map_or(Ok(d), |v| v.parse::<usize>().map_err(|_| format!("{k}: not a number ({v})")));
     let date = |k: &str| f.get(k).map(|v| days(v).map(|d| d as f64 * 86400.0)).transpose();
     let (root, now, t0) = (at_ops::root(f.get("--root"))?, at_ops::now_s(), Instant::now());
     let cores = std::thread::available_parallelism().map_err(|e| e.to_string())?.get();
-    if fetch_data && name != "data" { return Err("--fetch 는 data 에만 쓴다".into()) }
+    if fetch_data && name != "data" { return Err("--fetch only goes with data".into()) }
     if name == "data" {
-        if let Some(k) = f.keys().map(String::as_str).chain((!common).then_some("--no-common")).find(|k| !["--venues", "--markets", "--targets", "--tfs", "--data", "--workers", "--root"].contains(k)) { return Err(format!("data 에는 {k} 를 쓰지 않는다")) }
+        if let Some(k) = f.keys().map(String::as_str).chain((!common).then_some("--no-common")).find(|k| !["--venues", "--markets", "--targets", "--tfs", "--data", "--workers", "--root"].contains(k)) { return Err(format!("data does not take {k}")) }
         let coins: Vec<String> = list("--targets").iter().flat_map(|t| t.split('+')).map(|x| x.trim().to_uppercase()).collect();
         let (data, bases) = (f.get("--data").map_or(root.join("data"), PathBuf::from), [&list("--venues")[..], &list("--markets"), &coins, &list("--tfs")]);
         let look = || at_lab::data::check(&data, bases, num("--workers", cores)?, now);
         let mut l = look()?;
         if fetch_data {
             let bad = at_lab::data::fetch(&data, &l, &at_jobs::web::get, std::time::Duration::from_millis(250), now);
-            if !bad.is_empty() { return Err(format!("못 받은 파일 {}개 — {}", bad.len(), bad.join(" · "))) }
+            if !bad.is_empty() { return Err(format!("files missing {} — {}", bad.len(), bad.join(" · "))) }
             l = look()?;
         }
         let bad = l.iter().filter(|i| i.fails()).count();
-        let line = format!("자료 {}개 가운데 낡음·없음·결함 {bad}", l.len());
+        let line = format!("of {} data files, stale, none or defect: {bad}", l.len());
         println!("{}", at_lab::data::table(&l));
         return if bad > 0 { Err(line) } else { Ok((line, 0)) };
     }
@@ -144,13 +144,13 @@ fn go() -> Res<(String, i32)> {
     let rows = matrix::run(&a)?;
     matrix::save(&out, &a, &rows)?;
     if let Some(p) = f.get("--trades") { at_ops::replace(&PathBuf::from(p), &matrix::trades_csv(&rows))? }
-    for r in rows.iter().filter(|r| r.pass).take(10) { println!("통과 {} {}", r.at.join("/"), r.set) }
-    for r in rows.iter().filter(|r| r.state == matrix::State::Failed).take(10) { println!("실패 {} {}: {}", r.at.join("/"), r.set, r.why) }
-    let line = format!("{} · {:.1}초 → {}", matrix::counts(&rows), t0.elapsed().as_secs_f64(), out.display());
+    for r in rows.iter().filter(|r| r.pass).take(10) { println!("pass {} {}", r.at.join("/"), r.set) }
+    for r in rows.iter().filter(|r| r.state == matrix::State::Failed).take(10) { println!("failed {} {}: {}", r.at.join("/"), r.set, r.why) }
+    let line = format!("{} · {:.1} s → {}", matrix::counts(&rows), t0.elapsed().as_secs_f64(), out.display());
     if rows.iter().any(|r| r.state == matrix::State::Failed) || !rows.iter().any(|r| r.state == matrix::State::Ran) { return Err(line) }
     Ok((line, 0))
 }
 
 fn main() {
-    match go() { Ok((l, code)) => { if !l.is_empty() { println!("{l}") } std::process::exit(code) }, Err(e) => { println!("실패: {e}"); std::process::exit(1) } }
+    match go() { Ok((l, code)) => { if !l.is_empty() { println!("{l}") } std::process::exit(code) }, Err(e) => { println!("failed: {e}"); std::process::exit(1) } }
 }

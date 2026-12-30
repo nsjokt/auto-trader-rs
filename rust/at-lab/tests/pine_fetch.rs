@@ -13,9 +13,9 @@ fn page(src: &str, deep: usize) -> String {
 
 #[test]
 fn the_whole_source_comes_out_as_written() {
-    for deep in 1..=3 { assert_eq!(source(&page(SRC, deep)).unwrap(), SRC, "{deep}겹") }
+    for deep in 1..=3 { assert_eq!(source(&page(SRC, deep)).unwrap(), SRC, "depth {deep}") }
     assert_eq!(source(&page(&SRC.replace('\n', "\r\n"), 2)).unwrap(), SRC);
-    let end = format!("{SRC}// 끝이 \\");
+    let end = format!("{SRC}// ends with \\");
     assert_eq!(source(&page(&end, 2)).unwrap(), end);
     // 같은 소스가 두 번 실린 것은 하나, 설명에 섞인 조각은 소스가 아니다
     let note = "Use it like this:\n//@version=6\nindicator(\"x\")\nand enjoy";
@@ -25,10 +25,10 @@ fn the_whole_source_comes_out_as_written() {
 #[test]
 fn a_page_without_an_open_source_is_refused() {
     let no = |h: &str| source(h).unwrap_err();
-    for h in ["", "<html>protected script</html>", &page("Use it like this:\n//@version=6\nindicator(\"x\")", 2), &page("//@version=6\n// 선언이 없는 조각", 2)] { assert!(no(h).contains("못 받음") && no(h).contains("보호"), "{h}") }
+    for h in ["", "<html>protected script</html>", &page("Use it like this:\n//@version=6\nindicator(\"x\")", 2), &page("//@version=6\n// a piece without a declaration", 2)] { assert!(no(h).contains("not received") && no(h).contains("protected"), "{h}") }
     let cut = page(SRC, 2);
-    assert!(no(&cut[..cut.find("plot(").unwrap()]).contains("못 받음"), "잘린 페이지의 반쪽 소스");
-    assert!(no(&(page(SRC, 2) + &page(&SRC.replace("20", "21"), 2))).contains("둘 이상"));
+    assert!(no(&cut[..cut.find("plot(").unwrap()]).contains("not received"), "half a source of a cut page");
+    assert!(no(&(page(SRC, 2) + &page(&SRC.replace("20", "21"), 2))).contains("two or more"));
 }
 
 #[test]
@@ -44,9 +44,9 @@ fn an_answer_is_saved_only_when_it_holds_the_source() {
     let asked = RefCell::new(vec![]);
     let go = |code: u16, body: String| save(&d, "Ab-Cd", &|u: &str| { asked.borrow_mut().push(u.to_string()); Ok((code, body.clone())) });
     assert!(go(404, page(SRC, 2)).unwrap_err().contains("HTTP 404"));
-    assert!(go(200, "<html></html>".into()).unwrap_err().contains("못 받음"));                    // 200 인데 소스가 없음
+    assert!(go(200, "<html></html>".into()).unwrap_err().contains("not received"));                    // 200 인데 소스가 없음
     assert!(!d.join("results/pine/Ab-Cd.pine").exists());
-    assert!(save(&d, "Ab-Cd", &|_: &str| Err("못 닿음".into())).unwrap_err().contains("못 닿음"));
+    assert!(save(&d, "Ab-Cd", &|_: &str| Err("not reachable".into())).unwrap_err().contains("not reachable"));
     let t0 = std::time::Instant::now();
     assert_eq!(std::fs::read_to_string(go(200, page(SRC, 2)).unwrap()).unwrap(), SRC);
     assert!(t0.elapsed().as_secs_f64() >= 2.0);

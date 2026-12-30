@@ -25,13 +25,13 @@ fn fetch(root: &Path, data: &Path, a: &str, b: &str) -> Res<()> {
 pub fn take(new: &Path, old: &Path) -> Res<()> {
     let io = |e: std::io::Error| format!("{}: {e}", old.display());
     let bars = new.extension().is_some_and(|x| x == "parquet");
-    if bars && times(new)?.is_empty() { return Err(format!("{}: 받은 봉 파일이 비었음 — 놓지 않는다", old.display())) }
+    if bars && times(new)?.is_empty() { return Err(format!("{}: the bar file received is empty — not put in place", old.display())) }
     if old.exists() {
         let shorter = if bars {
             let (n, o) = (times(new)?, times(old)?);
             n.len() < o.len() || n.iter().min() > o.iter().min() || n.iter().max() < o.iter().max()
         } else { std::fs::metadata(new).map_err(io)?.len() < std::fs::metadata(old).map_err(io)?.len() };
-        if shorter { return Err(format!("{}: 운영에서 온 것이 맥의 것보다 짧다 — 덮어쓰지 않는다", old.display())) }
+        if shorter { return Err(format!("{}: what came from operation is shorter than what the Mac has — not written over", old.display())) }
     }
     std::fs::create_dir_all(old.parent().unwrap_or(Path::new("."))).map_err(io)?;
     let tmp = old.with_extension("tmp");
@@ -43,7 +43,7 @@ pub fn wanted(cfg: &Value) -> Res<Vec<String>> {
     for d in at_engines::registry::strategies().iter().map(|s| &s.decl).filter(|d| d.aux()) {
         let s = &cfg["equity"][d.id];
         let pair = serde_json::json!([s["equity_symbol"], s["bond_symbol"]]);
-        stocks.extend(crate::names(if s["symbols"].is_null() { &pair } else { &s["symbols"] }, &format!("equity.{} 의 종목", d.id))?);
+        stocks.extend(crate::names(if s["symbols"].is_null() { &pair } else { &s["symbols"] }, &format!("symbols of equity.{}", d.id))?);
     }
     let mut seen = std::collections::BTreeSet::new();
     stocks.retain(|s| seen.insert(s.clone()));
@@ -63,9 +63,9 @@ fn pull(data: &Path, cfg: &Value) -> Res<()> {
 }
 /// 하나라도 못 받으면 오류 — 낡은 자료로 결산하지 않는다.
 pub fn refresh(root: &Path, data: &Path, cfg: &Value, coins: &[&str], start: &str) -> Res<()> {
-    eprintln!("[결산] 운영 볼륨에서 주식 일봉·상장 기록 가져오기");
+    eprintln!("[settlement] fetching stock daily bars and listing records from the operating volume");
     pull(data, cfg)?;
-    for s in coins { eprintln!("[결산] {s} 자료 받기"); fetch(root, data, s, start).map_err(|e| format!("자료 받기 실패(있는 자료로 하려면 --no-fetch): {e}"))? }
+    for s in coins { eprintln!("[settlement] fetching the data of {s}"); fetch(root, data, s, start).map_err(|e| format!("fetching the data failed (to go on with what is there: --no-fetch): {e}"))? }
     Ok(())
 }
 
@@ -80,7 +80,7 @@ pub fn minute_end(data: &Path, cfg: &Value) -> Res<Option<i64>> {
         if cfg[s]["enabled"] != true { continue }
         for c in crate::names(&cfg[s]["coins"], &format!("{s}.coins"))? {
             let f = data.join(dir).join(format!("k1m_{c}USDT.parquet"));
-            let last = times(&f)?.last().copied().ok_or_else(|| format!("{}: 빈 파일", f.display()))? + MIN;
+            let last = times(&f)?.last().copied().ok_or_else(|| format!("{}: empty file", f.display()))? + MIN;
             end = Some(end.map_or(last, |e: i64| e.min(last)));
         }
     }
@@ -125,6 +125,6 @@ pub fn store_end(data: &Path, cfg: &Value, coins: &[&str]) -> Res<Option<i64>> {
 }
 /// 가장 먼저 끊긴 봉의 끝(밀리초 → 마이크로초). 하나라도 비었으면 모른다.
 pub fn earliest(ends: &[(String, Option<i64>)]) -> Res<Option<i64>> {
-    let l = ends.iter().map(|(n, e)| e.map(|e| e * 1000).ok_or_else(|| format!("{n} 저장소 사본에 봉이 없음"))).collect::<Res<Vec<_>>>()?;
+    let l = ends.iter().map(|(n, e)| e.map(|e| e * 1000).ok_or_else(|| format!("the store copy has no bars of {n}"))).collect::<Res<Vec<_>>>()?;
     Ok(l.into_iter().min())
 }

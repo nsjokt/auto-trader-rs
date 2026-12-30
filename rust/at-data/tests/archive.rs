@@ -119,7 +119,7 @@ fn a_failure_is_told_once_and_tried_again_in_an_hour() {
     let (door, sent) = door(|u| if u.contains("BTC") { at(now() + 6_000); ok(json!({"code": "0", "data": []})) } else { exchange(u) });
     let mut a = Archive::new(d.clone());
     let m = a.step(&door);
-    assert!(m.len() == 3 && m[0].contains("KRW_X_1d") && m[1].contains("BTC 펀딩: 빈 답") && m[2].contains("실패 2건") && m[2].contains("SPY_1m"), "{m:?}");
+    assert!(m.len() == 3 && m[0].contains("KRW_X_1d") && m[1].contains("BTC funding: empty answer") && m[2].contains("failed for 2") && m[2].contains("SPY_1m"), "{m:?}");
     assert!(!sent.lock().unwrap().iter().any(|u| u.contains("/SPY?") && u.contains("interval=1m")));      // 이을 파일이 없으면 묻지도 않는다
     assert!(!d.join("us_intraday/SPY_1m.parquet").exists() && std::fs::read(d.join("fx/KRW_X_1d.parquet")).unwrap() == b"broken");      // 새로 만들거나 못 읽는 옛 파일을 덮지 않는다
     assert_eq!(rows(&d.join("us_intraday/LLY_1h.parquet"), "open_time", "close").len(), 8);      // 하나가 안 되어도 나머지는
@@ -129,7 +129,7 @@ fn a_failure_is_told_once_and_tried_again_in_an_hour() {
     assert_eq!(sent.lock().unwrap().len(), n);
     at(now() + H);
     old(d.join("us_intraday/SPY_1m.parquet"), "open_time", &OHLCV, true, &[(T - 800 * D, 5.0)]);
-    assert!(a.step(&door).iter().all(|x| !x.contains("장중")) && !d.join("us_intraday/QQQ_5m.parquet").exists() && sent.lock().unwrap().len() > n);      // 아직 안 되는 것이 있어도 같은 날에는 다시 말하지 않는다
+    assert!(a.step(&door).iter().all(|x| !x.contains("intraday")) && !d.join("us_intraday/QQQ_5m.parquet").exists() && sent.lock().unwrap().len() > n);      // 아직 안 되는 것이 있어도 같은 날에는 다시 말하지 않는다
     assert_eq!(rows(&d.join("us_intraday/SPY_1m.parquet"), "open_time", "close").len(), 390);
 }
 
@@ -151,13 +151,13 @@ fn a_funding_answer_that_stops_early_leaves_a_hole_that_is_told_and_filled_later
     let (door, _) = door(|u| if u.contains("LINK") && u.contains("after") && CUT.load(std::sync::atomic::Ordering::Relaxed) { at(now() + 6_000); ok(json!({"code": "0", "data": []})) } else { exchange(u) });
     let mut a = Archive::new(d.clone());
     let m = a.step(&door);
-    assert!(m.len() == 1 && m[0].contains("LINK 펀딩") && m[0].contains("빔"), "{m:?}");
+    assert!(m.len() == 1 && m[0].contains("LINK funding") && m[0].contains("is missing"), "{m:?}");
     let f = || rows(&d.join("futures/OKX_LINKUSDT_funding.parquet"), "timestamp", "rate").len();
-    assert_eq!(f(), 242, "받은 것은 남긴다");
+    assert_eq!(f(), 242, "what came is kept");
     CUT.store(false, std::sync::atomic::Ordering::Relaxed);
     at(now() + H);
     a.step(&door);
-    assert_eq!(f(), 262, "빈 자리부터 다시 받는다");
+    assert_eq!(f(), 262, "fetched again from the gap on");
 }
 
 #[test]
@@ -169,21 +169,21 @@ fn an_answer_that_is_old_short_or_in_another_unit_is_told() {
         let (door, _) = door(move |u| { let r = exchange(u); f(u, day).map_or(r, ok) });
         (Archive::new(d.clone()).step(&door).join(" / "), d)
     };
-    let fx = |m: &str| m.contains("달러/원") && !m.contains("장중") && !m.contains("펀딩");
+    let fx = |m: &str| m.contains("USD/KRW") && !m.contains("intraday") && !m.contains("funding");
     let (m, _) = fail("fxempty", |u, _| u.contains("KRW=X").then(|| chart(u, vec![], vec![])));
-    assert!(fx(&m), "빈 답: {m}");
+    assert!(fx(&m), "empty answer: {m}");
     let (m, _) = fail("fxstop", |u, d| u.contains("KRW=X").then(|| chart(u, vec![d - 8 * D], vec![json!(1300.0)])));
-    assert!(fx(&m), "여드레 전에서 멈춤: {m}");
+    assert!(fx(&m), "stopped eight days ago: {m}");
     let (m, d) = fail("fxunit", |u, d| u.contains("KRW=X").then(|| chart(u, vec![d], vec![json!(1.39)])));
-    assert!(fx(&m) && rows(&d.join("fx/KRW_X_1d.parquet"), "timestamp", "close").iter().all(|r| r.1 != 1.39), "다른 단위는 쓰지 않는다: {m}");
+    assert!(fx(&m) && rows(&d.join("fx/KRW_X_1d.parquet"), "timestamp", "close").iter().all(|r| r.1 != 1.39), "another unit is not written: {m}");
     let (m, _) = fail("cut", |u, _| u.contains("/XOM?").then(|| { let (t, c) = session(arg(u, "interval").unwrap()); let n = t.len() - 3; chart(u, t[..n].to_vec(), c[..n].to_vec()) }));
-    assert!(m.contains("실패 3건") && m.contains("XOM"), "마지막 봉이 없음: {m}");
+    assert!(m.contains("failed for 3") && m.contains("XOM"), "the last bar is missing: {m}");
     let (m, _) = fail("thin", |u, _| u.contains("/XOM?").then(|| { let (t, c) = session(arg(u, "interval").unwrap()); (t, c) }).map(|(t, mut c)| { for x in &mut c[1..4] { *x = Value::Null } chart(u, t, c) }));
-    assert!(m.contains("실패 1건") && m.contains("XOM 1h"), "일곱 봉 가운데 셋이 빔: {m}");
+    assert!(m.contains("failed for 1") && m.contains("XOM 1h"), "three of seven bars are missing: {m}");
     let (m, _) = fail("fold", |u, d| u.contains("instId=SOL").then(|| json!({"code": "0", "data": [{"instId": "SOL-USDT-SWAP", "fundingTime": (d - 41 * D).to_string(), "fundingRate": "0.1", "realizedRate": ""}]})));
-    assert!(m.contains("SOL 펀딩"), "옛 정산만 옴: {m}");
+    assert!(m.contains("SOL funding"), "only old settlements came: {m}");
     let (m, _) = fail("fnocode", |u, _| u.contains("instId=SOL").then(|| json!({"data": []})));
-    assert!(m.contains("SOL 펀딩: 답 모양 이상"), "성공 표시가 없는 답은 '정산 없음'이 아니다(거절 코드는 문이 먼저 막는다): {m}");
+    assert!(m.contains("SOL funding: odd answer shape"), "an answer without the sign of success is not 'no settlement' (the door stops a rejection code first): {m}");
     let (m, d) = fail("fother", |u, d| u.contains("instId=SOL").then(|| json!({"code": "0", "data": [{"instId": "BTC-USDT-SWAP", "fundingTime": d.to_string(), "fundingRate": "0.1", "realizedRate": ""}]})));
-    assert!(m.contains("SOL 펀딩") && rows(&d.join("futures/OKX_SOLUSDT_funding.parquet"), "timestamp", "rate").iter().all(|r| r.1 != 0.1), "다른 종목의 답은 쓰지 않는다: {m}");
+    assert!(m.contains("SOL funding") && rows(&d.join("futures/OKX_SOLUSDT_funding.parquet"), "timestamp", "rate").iter().all(|r| r.1 != 0.1), "the answer for another symbol is not written: {m}");
 }

@@ -7,19 +7,19 @@ d=$(mktemp -d /private/tmp/at_ci.XXXXXX)
 trap 'rm -rf "$d"' EXIT
 git clone -q --no-local "$root" "$d/src"
 echo "300.00 900.00" > "$d/uptime"
-echo "커밋 $(git -C "$d/src" log --oneline -1)"
+echo "commit $(git -C "$d/src" log --oneline -1)"
 bad=0
 run() { docker run --rm --cpus 5 --memory 6g -v "$d/src:/src:ro" -v "$d/uptime:/proc/uptime:ro" "$@"; }
 run node:22-bookworm-slim sh -ec 'cp -r /src /w; cd /w/webapp; npm ci --no-audit --no-fund; npx tsc --noEmit; npx vitest run --no-file-parallelism; npm run build' > "$d/web.out" 2>&1 || { bad=1; grep -aE 'FAIL|Error' "$d/web.out" | head -20 || tail -20 "$d/web.out"; }
-grep -aE 'Tests ' "$d/web.out" || true      # 없으면 위에서 이미 실패로 셌다
+grep -aE 'Tests ' "$d/web.out" || true      # if missing it was already counted as a failure above
 run rust:1-bookworm bash -ec 'apt-get -qq update; apt-get -qq install -y sqlite3 lsof nodejs; useradd -m runner; cp -r /src /w; chown -R runner /w
   su runner -c "export PATH=/usr/local/cargo/bin:\$PATH RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/home/runner/.cargo; cd /w/rust; timeout 5400 bash ../.github/ci-rust.sh"' > "$d/rust.out" 2>&1 || { bad=1; grep -aE 'FAILED|panicked|^error' "$d/rust.out" | head -20 || tail -20 "$d/rust.out"; }
 run node:22-bookworm-slim bash -ec 'cd /src && bash .github/docs-check.sh' > "$d/docs.out" 2>&1 || { bad=1; tail -20 "$d/docs.out"; }
-grep -aE '^(verdict|판정)' "$d/docs.out" | sed -E 's/^(verdict|판정)/문서/' || true      # 없으면 위에서 이미 실패로 셌다
+grep -aE '^verdict' "$d/docs.out" | sed 's/^verdict/documents/' || true      # if missing it was already counted as a failure above
 # 공개본(M107.3): 내보낼 것만 풀어 비공개 이름 검사 + 그것만으로 빌드·시험 — 공개 모양이 썩지 않게
 bash "$root/.github/public-check.sh" "$d/public" > "$d/public.out" 2>&1 || { bad=1; tail -20 "$d/public.out"; }
-grep -aE '^verdict' "$d/public.out" | sed 's/^verdict/공개본/' || bad=1      # 판정 줄이 없으면 실패
+grep -aE '^verdict' "$d/public.out" | sed 's/^verdict/public copy/' || bad=1      # no verdict line = a failure
 n=$(grep -aoE 'ok\. [0-9]+ passed' "$d/rust.out" | awk '{s+=$2} END{print s+0}')
-echo "Rust 통과 $n"
+echo "Rust passed $n"
 [ "$n" -gt 0 ] || bad=1
 [ $bad = 0 ] && echo "verdict: pass" || { echo "verdict: fail"; exit 1; }

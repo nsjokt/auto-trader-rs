@@ -112,6 +112,8 @@ export interface PineAlertLog { key: string; bar_ms: number; lines: string[]; at
 export const getPineList = () => get<{ results: PineRow[]; watch: PineWatch[]; alert_log: PineAlertLog[] }>('/api/v2/pine');
 export const getPine = (s: string, t: string) => get<PineDoc>(`/api/v2/pine/${encodeURIComponent(s)}/${encodeURIComponent(t)}`);
 export const getEngines = (period: Period) => get<EngineList>(`/api/v2/engines?period=${period}`);
+/** Strategy names: as the server writes them → language code → name. */
+export const getNames = () => get<Record<string, Record<string, string>>>('/api/v2/names');
 export const getEngine = (engine: string, period: Period) =>
   get<EngineDetail>(`/api/v2/engines/${encodeURIComponent(engine)}?period=${period}`);
 export const getSeen = (book: string, cycle: string, coin: string) => get<Seen>(`/api/v2/judge/${encodeURIComponent(book)}?${new URLSearchParams({ cycle, coin })}`);

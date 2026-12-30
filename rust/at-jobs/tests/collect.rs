@@ -30,8 +30,8 @@ fn top_n_is_one_line_a_day() {
     assert_eq!((v["date"].as_str(), v["rows"].as_array().unwrap().len(), &v["rows"][0], &v["rows"][1], v["rows"][49][0].as_str()), (Some("2026-12-26"), 50, &json!(["C2", 1, 5e8]), &json!(["C4", 2, 2.5e8]), Some("C52")));
     top_n(&d, NOW + 3600_000_000, &|_| panic!()).unwrap();                                                    // 같은 날은 묻지도 않는다
     assert!(top_n(&d, NOW + DAY, &|_| ok(json!(coins[..20]))).is_err() && std::fs::read_to_string(d.join(p)).unwrap() == t);
-    std::fs::write(d.join(p), "깨짐\n{\"date\":\"2026-12-24\"}\n").unwrap();
-    assert!(top_n(&d, NOW, &get).is_err() && std::fs::read_to_string(d.join(p)).unwrap() == "깨짐\n{\"date\":\"2026-12-24\"}\n");
+    std::fs::write(d.join(p), "broken\n{\"date\":\"2026-12-24\"}\n").unwrap();
+    assert!(top_n(&d, NOW, &get).is_err() && std::fs::read_to_string(d.join(p)).unwrap() == "broken\n{\"date\":\"2026-12-24\"}\n");
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn bithumb_keeps_new_notices_and_changed_warnings() {
     go(json!([n(3), n(2)]), m("NONE", json!("NONE"))).unwrap();                                               // 풀린 것도 변화
     assert_eq!(lines("bithumb_notices.jsonl").len(), 3);
     assert_eq!(lines("bithumb_warning_log.jsonl")[2..].iter().map(|r| format!("{} {}", r["market"], r["market_warning"])).collect::<Vec<_>>(), ["\"KRW-A\" \"CAUTION\"", "\"KRW-A\" \"NONE\""]);
-    assert!(go(json!([]), m("CAUTION", json!("NONE"))).unwrap_err().contains("공지"));                        // 한쪽이 안 돼도 다른 쪽은 적는다
+    assert!(go(json!([]), m("CAUTION", json!("NONE"))).unwrap_err().contains("notices"));                        // 한쪽이 안 돼도 다른 쪽은 적는다
     assert_eq!((lines("bithumb_notices.jsonl").len(), lines("bithumb_warning_log.jsonl").len()), (3, 5));
     assert!(go(json!([n(4)]), json!([])).is_err() && lines("bithumb_notices.jsonl").len() == 4);
     // 유의 상태가 빠진 답을 '해제'로, 제목 없는 공지를 빈 글로 적지 않는다
@@ -59,7 +59,7 @@ fn bithumb_keeps_new_notices_and_changed_warnings() {
 #[test]
 fn app_ranks_saves_what_it_got_and_says_what_it_did_not() {
     let d = dir("app");
-    let feed = json!({"feed": {"entry": (1..=50).map(|i| json!({"id": {"attributes": {"im:id": i.to_string()}}, "im:name": {"label": format!("앱{i}")}})).collect::<Vec<_>>()}});
+    let feed = json!({"feed": {"entry": (1..=50).map(|i| json!({"id": {"attributes": {"im:id": i.to_string()}}, "im:name": {"label": format!("app{i}")}})).collect::<Vec<_>>()}});
     let mut short = feed.clone();
     short["feed"]["entry"].as_array_mut().unwrap().pop();
     assert!(app_ranks(&d, NOW, &|_| Ok((503, "".into()))).is_err() && std::fs::read_dir(&d).unwrap().count() == 0);
@@ -67,7 +67,7 @@ fn app_ranks_saves_what_it_got_and_says_what_it_did_not() {
     assert!(e.contains("us_6015") && !e.contains("kr_"), "{e}");
     let o = std::process::Command::new("gzip").args(["-dc", d.join("20261226.json.gz").to_str().unwrap()]).output().unwrap();
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v, json!({"collected_at_utc": "2026-12-26T00:00:00+00:00", "feeds": {"kr_6015": (1..=50).map(|i| json!({"rank": i, "id": i.to_string(), "name": format!("앱{i}")})).collect::<Vec<_>>(), "kr_all": v["feeds"]["kr_6015"], "us_all": v["feeds"]["kr_6015"], "us_6015": null}}));
+    assert_eq!(v, json!({"collected_at_utc": "2026-12-26T00:00:00+00:00", "feeds": {"kr_6015": (1..=50).map(|i| json!({"rank": i, "id": i.to_string(), "name": format!("app{i}")})).collect::<Vec<_>>(), "kr_all": v["feeds"]["kr_6015"], "us_all": v["feeds"]["kr_6015"], "us_6015": null}}));
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
     app_ranks(&d, NOW, &|_| panic!()).unwrap();                                                               // 그날 것을 다시 덮지 않는다
 }
@@ -87,9 +87,9 @@ fn basis_alerts_once_above_ten_percent() {
     go(&[("BTC-USD-270326", 90, 0.099), ("ETH-USD-270102", 7, 0.5), ("ETH-USD-271225", 364, 0.5), ("BTC-USD_UM-270326", 90, 0.5), ("SOL-USD-270326", 90, 0.5)]).unwrap();
     assert_eq!(told(), 0);
     let said = go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
-    assert!(said.contains("알림 1") && told() == 1, "{said}");
+    assert!(said.contains("alerts 1") && told() == 1, "{said}");
     let l: Value = serde_json::from_slice(&std::fs::read(std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path()).unwrap()).unwrap();
-    assert_eq!((l["text"].as_str().unwrap(), l["level"].as_str(), l["source"].as_str()), ("🚨 분기 베이시스 액션 임계 도달: BTC-USD-270326 연환산 +12.0% (잔존 73d, basis +2.40%) — cash-and-carry 플레이북 참조 (docs/quarterly_basis_playbook). 활성화=사용자 결정.", Some("warning"), Some("basis_watch")));
+    assert_eq!((l["text"].as_str().unwrap(), l["level"].as_str(), l["source"].as_str()), ("🚨 Quarterly basis reached the line for action: BTC-USD-270326 +12.0% a year (73d left, basis +2.40%) — see the cash-and-carry playbook (docs/quarterly_basis_playbook). Switching it on = the user decides.", Some("warning"), Some("basis_watch")));
     go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
     go(&[("BTC-USD-270326", 73, 0.08)]).unwrap();
     go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
@@ -102,6 +102,6 @@ fn basis_alerts_once_above_ten_percent() {
     let s: Value = serde_json::from_slice(&std::fs::read(&st).unwrap()).unwrap();
     assert!(told() == 3 && s["BTC-USD-260626"]["armed"] == true && s["ETH-USD-270326"]["last_level"] == "action");
     assert!(go(&[("ETH-USD-270102", 7, 0.5)]).is_err());
-    assert!(go(&[("BTC-USD-270326", 73, 0.01), ("ETH-USD-270326", 73, f64::NAN)]).unwrap().contains("가격 없음: ETH-USD-270326"));
+    assert!(go(&[("BTC-USD-270326", 73, 0.01), ("ETH-USD-270326", 73, f64::NAN)]).unwrap().contains("no price: ETH-USD-270326"));
     assert!(basis(&st, &out, NOW, &|_| ok(json!({"code": "50011", "data": [{}]}))).is_err() && basis(&st, &out, NOW, &|_| ok(json!({"code": "0", "data": []}))).is_err());
 }

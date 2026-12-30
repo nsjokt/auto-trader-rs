@@ -25,11 +25,11 @@ fn a_table_that_cannot_be_read_is_an_error() {
     assert_eq!((e.day, e.px, e.volume, e.was, e.source.as_str()), (day(2024, 10, 14), [59500.0, 61200.0, 59400.0, 60800.0], 20_886_249, Some([59500.0, 61200.0, 59400.0, 59300.0]), "naver"));
     assert_eq!(corrected::parse(&good.replace("59500 61200 59400 59300", "-")).unwrap()[SAMSUNG][0].was, None);
     for (old, new, why) in [
-        (good, "", "하나도 없음"), (good, "# only words", "하나도 없음"), (" | naver", "", "칸이 4개"), ("| naver", "|", "출처"), ("| naver", "| naver | x", "칸이 4개"),
-        ("KR:005930.EQ", "KR:005930", "모르는 주식"), ("KR:005930.EQ", "BINANCE:BTCUSDT.PERP", "모르는 주식"), ("KR:005930.EQ ", "", "종목과 날짜"),
-        ("2024-10-14", "2024-10-32", "날짜 이상"), ("2024-10-14", "2024-1-14", "날짜 이상"), ("2024-10-14", "2024-x-10-14", "날짜 이상"), ("2024-10-14", "2024-10-13", "거래일이 아님"), ("2024-10-14", "2024-10-09", "거래일이 아님"),
-        (" 20886249", "", "5개가"), ("20886249", "20886249 1", "5개가"), ("20886249", "0", "거래량"), ("20886249", "1.5", "거래량"), ("60800", "60,800", "숫자가"), ("60800", "NaN", "빈 값"), ("60800", "61300", "어긋남"), ("60800", "59300", "어긋남"), ("59500 61200 59400 60800", "0 61200 0 60800", "0 이하"),
-        ("59400 59300 |", "59400 |", "원래 값은"), ("| 59500 61200 59400 59300", "|", "원래 값은"), ("59400 59300", "59400 60800", "같음"),
+        (good, "", "no corrected bar at all"), (good, "# only words", "no corrected bar at all"), (" | naver", "", "not 4 columns"), ("| naver", "|", "no source"), ("| naver", "| naver | x", "not 4 columns"),
+        ("KR:005930.EQ", "KR:005930", "unknown stock"), ("KR:005930.EQ", "BINANCE:BTCUSDT.PERP", "unknown stock"), ("KR:005930.EQ ", "", "not a symbol and a day"),
+        ("2024-10-14", "2024-10-32", "odd date"), ("2024-10-14", "2024-1-14", "odd date"), ("2024-10-14", "2024-x-10-14", "odd date"), ("2024-10-14", "2024-10-13", "not a session"), ("2024-10-14", "2024-10-09", "not a session"),
+        (" 20886249", "", "not the 5 numbers"), ("20886249", "20886249 1", "not the 5 numbers"), ("20886249", "0", "odd volume"), ("20886249", "1.5", "odd volume"), ("60800", "60,800", "not a number"), ("60800", "NaN", "empty value"), ("60800", "61300", "out of line"), ("60800", "59300", "out of line"), ("59500 61200 59400 60800", "0 61200 0 60800", "0 or less"),
+        ("59400 59300 |", "59400 |", "the original value is"), ("| 59500 61200 59400 59300", "|", "the original value is"), ("59400 59300", "59400 60800", "same"),
     ] {
         assert!(good.contains(old), "{old}");
         let r = corrected::parse(&good.replacen(old, new, 1));
@@ -37,7 +37,7 @@ fn a_table_that_cannot_be_read_is_an_error() {
     }
     let next = good.replace("10-14", "10-15");
     assert!(corrected::parse(&format!("{good}\n{next}")).is_ok());
-    for two in [format!("{good}\n{good}"), format!("{next}\n{good}")] { let e = corrected::parse(&two).unwrap_err(); assert!(e.contains("2줄") && e.contains("순서"), "{e}") }
+    for two in [format!("{good}\n{good}"), format!("{next}\n{good}")] { let e = corrected::parse(&two).unwrap_err(); assert!(e.contains("line 2") && e.contains("out of order"), "{e}") }
     assert!(corrected::read(std::path::Path::new("/nowhere/bars.txt")).unwrap_err().contains("/nowhere/bars.txt"));
 }
 
@@ -98,7 +98,7 @@ fn the_factor_is_that_of_the_same_dividend_period() {
     assert_eq!(adj(4, WAS, &|y| y.days[2].adj = f64::NAN), ok(950.0), "a neighbour without an adjusted close says nothing");
     // alone in its period: unknown, so the answer stays as it came and a person is told
     let (odd, got) = adj(2, WAS, &|y| { y.days.remove(0); });
-    assert!(odd.len() == 1 && odd[0].contains("1970-01-03") && odd[0].contains("이웃 봉이 없어") && got == Some((100.0, 900.0)), "{odd:?} {got:?}");
+    assert!(odd.len() == 1 && odd[0].contains("1970-01-03") && odd[0].contains("no neighbouring bar") && got == Some((100.0, 900.0)), "{odd:?} {got:?}");
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn an_entry_works_only_while_the_source_is_wrong_as_it_was() {
         let mut y = six();
         f(&mut y);
         let odd = lay(&mut y, &e);
-        assert!(odd.len() == 1 && odd[0].contains("1970-01-03") && odd[0].contains("또 다른 값") && y.days.len() == 6 && (y.days[1].close, y.days[1].volume) == (103.0, Some(14)), "{odd:?}");
+        assert!(odd.len() == 1 && odd[0].contains("1970-01-03") && odd[0].contains("yet another value") && y.days.len() == 6 && (y.days[1].close, y.days[1].volume) == (103.0, Some(14)), "{odd:?}");
     }
     let mut y = six();      // a bar where there was none
     assert!(lay(&mut y, &[entry(2, None)]).len() == 1 && y.days[1].close == 103.0);
@@ -167,10 +167,10 @@ fn the_file_and_the_store_get_the_corrected_bar_and_a_third_value_is_told_once()
 /// Loud at the start, no stock is stored, coins go on.
 #[test]
 fn a_broken_table_stops_the_stocks_and_only_them() {
-    for (text, why) in [("", "No such file"), (&LINE.replace("905 5", "905")[..], "1줄"), ("# cut off", "하나도 없음")] {
+    for (text, why) in [("", "No such file"), (&LINE.replace("905 5", "905")[..], "line 1"), ("# cut off", "no corrected bar at all")] {
         let w = small("corrected_broken", 899.0, Some(text));
         let out: String = std::fs::read_dir(w.d.join("alert_outbox")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
-        assert!(out.contains("주식을 모으지 않음") && out.contains(why), "{out}");
+        assert!(out.contains("no stocks are collected") && out.contains(why), "{out}");
         for _ in 0..3 { w.step(); }
         let (s, coin) = (w.stat(&key(SAMSUNG, "1d")), w.stat(&key("BINANCE:BTCUSDT.PERP", "1h")));
         assert!(s["last_closed"].is_null() && s["errors"].as_u64() > Some(0) && s["last_error"].as_str().unwrap().contains(why), "{s}");

@@ -25,7 +25,7 @@ impl Fill {
 struct Own { id: String, chart: RefCell<Vec<Bar>> }
 impl Feed for Own {
     fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String> {
-        if sym != self.id { return Err(format!("다른 종목({sym})을 부른다 — 후보 시험은 한 종목의 봉만 준다")) }
+        if sym != self.id { return Err(format!("asks for another symbol ({sym}) — a candidate test gives the bars of one symbol only")) }
         Ok(resample(&self.chart.borrow(), tf))
     }
     fn later(&self, tf: &str, from: f64, seen: &mut usize) -> Option<Vec<Bar>> {
@@ -57,7 +57,7 @@ impl<A: Script> Player<A> {
     pub fn feed(&mut self, bars: &[Bar]) -> Result<(), String> {
         sound(bars)?;
         let done = self.own.chart.borrow().len();
-        if self.own.chart.borrow().last().zip(bars.first()).is_some_and(|(a, b)| a.t >= b.t) { return Err("봉의 시각이 차례대로가 아님".into()) }
+        if self.own.chart.borrow().last().zip(bars.first()).is_some_and(|(a, b)| a.t >= b.t) { return Err("the bar times are not in order".into()) }
         self.own.chart.borrow_mut().extend_from_slice(bars);
         go(&mut self.s, done, bars, &mut self.v)
     }
@@ -142,7 +142,7 @@ impl Seat {
             let rule = self.pick.as_ref().map(|k| Rule::new(p.s.plots(), k)).transpose()?;
             self.p = Some((p, rule));
         }
-        let (p, rule) = self.p.as_ref().ok_or("스크립트 없음")?;
+        let (p, rule) = self.p.as_ref().ok_or("no script")?;
         let Some(rule) = rule else { self.bars.extend_from_slice(new); return Ok(()) };
         let w = p.s.plots().len();
         for b in new {
@@ -156,7 +156,7 @@ impl Seat {
     pub fn want(&self, p: f64) -> Result<Want, String> {
         let (n, none) = (self.bars.len(), Want { side: 0, opened: false, limit: f64::NAN, stop: f64::NAN });
         let Some((pl, rule)) = self.p.as_ref().filter(|_| n > 0) else { return Ok(none) };
-        if !(p > 0.0 && p.is_finite()) { return Err(format!("다음 시가로 쓸 값이 이상함: {p}")) }
+        if !(p > 0.0 && p.is_finite()) { return Err(format!("odd value for the next open: {p}")) }
         if let Some(rule) = rule {
             let (w, mut s) = (pl.s.plots().len(), self.spans.clone());
             turn(rule, &pl.v[(n - 1) * w..], &mut s, n);
@@ -165,7 +165,7 @@ impl Seat {
         let b = pl.s.broker().next_open(p);
         fit(&b)?;
         let Some(t) = b.open.first() else { return Ok(none) };
-        let (limit, stop) = b.guard_lines().map_err(|e| format!("모의매매 엔진이 할 수 없는 스크립트: {e}"))?;
+        let (limit, stop) = b.guard_lines().map_err(|e| format!("a script the paper engine cannot do: {e}"))?;
         Ok(Want { side: t.dir as i8, opened: from(t) == n, limit, stop })
     }
     /// Err = something the script did on these bars that the paper engine cannot do.
@@ -188,7 +188,7 @@ impl Seat {
     pub fn plots(&self) -> &'static [S] { self.p.as_ref().map_or(&[], |p| p.0.s.plots()) }
 }
 fn fit(b: &Broker) -> Result<(), String> {
-    if b.odd.is_empty() { Ok(()) } else { Err(format!("모의매매 엔진이 할 수 없는 스크립트: {}", b.odd.iter().map(|o| format!("{}({}번째 봉)", o.0, o.1 + 1.0)).collect::<Vec<_>>().join(" · "))) }
+    if b.odd.is_empty() { Ok(()) } else { Err(format!("a script the paper engine cannot do: {}", b.odd.iter().map(|o| format!("bar {}: {}", o.1 + 1.0, o.0)).collect::<Vec<_>>().join(" · "))) }
 }
 fn from(t: &Trade) -> usize { t.entry_bar as usize + usize::from(t.entry_at == At::Close) }
 fn turn(rule: &Rule, row: &[f64], l: &mut Vec<Span>, k: usize) {

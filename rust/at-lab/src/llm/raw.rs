@@ -25,30 +25,30 @@ pub struct Metric { pub t: i64, pub oi: f64, pub ls: f64, pub taker: f64 }
 pub fn metrics(csv: &str, sym: &str, day: i64) -> Res<Vec<Metric>> {
     let mut l = csv.lines();
     let head: Vec<&str> = l.next().unwrap_or("").split(',').collect();
-    let col = |k: &str| head.iter().position(|h| *h == k).ok_or_else(|| format!("열 {k} 없음"));
+    let col = |k: &str| head.iter().position(|h| *h == k).ok_or_else(|| format!("no column {k}"));
     let (t, s, oi, ls, taker) = (col("create_time")?, col("symbol")?, col("sum_open_interest")?, col("count_long_short_ratio")?, col("sum_taker_long_short_vol_ratio")?);
     let mut out = l.map(|r| {
         let v: Vec<&str> = r.split(',').collect();
-        let bad = || format!("이상한 줄 {r}");
+        let bad = || format!("odd line {r}");
         let n = |i: usize| v.get(i).and_then(|x| x.parse::<f64>().ok()).filter(|x| x.is_finite() && *x > 0.0).ok_or_else(bad);
         let at = at_runtime::replay::parse_iso(&v.get(t).ok_or_else(bad)?.replacen(' ', "T", 1))?.div_euclid(1000);
         if v.get(s) != Some(&sym) || !(day..day + DAY).contains(&at) { return Err(bad()) }
         Ok(Metric { t: at, oi: n(oi)?, ls: n(ls)?, taker: n(taker)? })
     }).collect::<Res<Vec<_>>>()?;
     out.sort_by_key(|m| m.t);
-    if let Some(w) = out.windows(2).find(|w| w[0].t == w[1].t) { return Err(format!("같은 시각이 두 번 {}", iso_ms(w[0].t))) }
-    if out.len() < ENOUGH { return Err(format!("{ROWS}줄 가운데 {}줄뿐", out.len())) }
+    if let Some(w) = out.windows(2).find(|w| w[0].t == w[1].t) { return Err(format!("the same time twice {}", iso_ms(w[0].t))) }
+    if out.len() < ENOUGH { return Err(format!("only {} of {ROWS} lines", out.len())) }
     Ok(out)
 }
 /// 공포탐욕: (그 값이 나온 시각 ms, 값, 이름) 시간순.
 pub type Fear = (i64, i64, String);
 pub fn fear(v: &Value) -> Res<Vec<Fear>> {
-    let mut l = v["data"].as_array().ok_or("공포탐욕 모양")?.iter().map(|d| {
+    let mut l = v["data"].as_array().ok_or("shape of fear and greed")?.iter().map(|d| {
         let (t, x, w) = (num(&d["timestamp"]), num(&d["value"]).filter(|x| (0.0..=100.0).contains(x)), d["value_classification"].as_str().filter(|w| !w.is_empty()));
-        t.zip(x).zip(w).map(|((t, x), w)| (t as i64 * 1000, x as i64, w.to_string())).ok_or_else(|| format!("이상한 공포탐욕 {d}"))
+        t.zip(x).zip(w).map(|((t, x), w)| (t as i64 * 1000, x as i64, w.to_string())).ok_or_else(|| format!("odd fear and greed {d}"))
     }).collect::<Res<Vec<_>>>()?;
     l.sort();
-    for t in (FROM..=TO).step_by(DAY as usize) { if !l.iter().any(|x| x.0 == t) { return Err(format!("공포탐욕 {} 값이 없음", iso_ms(t))) } }
+    for t in (FROM..=TO).step_by(DAY as usize) { if !l.iter().any(|x| x.0 == t) { return Err(format!("fear and greed of {} has no value", iso_ms(t))) } }
     Ok(l)
 }
 
@@ -60,7 +60,7 @@ impl Coin { pub fn new(h1: Bars, funding: Vec<(i64, f64)>, krw: Bars, metrics: V
 #[derive(Clone, Debug)]
 pub struct Raw { pub coins: Vec<Coin>, pub fear: Vec<Fear>, pub fx: Vec<(i64, f64)> }
 
-fn read(p: &Path) -> Res<String> { std::fs::read_to_string(p).map_err(|e| format!("{}: {e} — 먼저 at-lab llm data", p.display())) }
+fn read(p: &Path) -> Res<String> { std::fs::read_to_string(p).map_err(|e| format!("{}: {e} — first at-lab llm data", p.display())) }
 fn days() -> impl Iterator<Item = (i64, String)> { (FROM..TO.div_euclid(DAY) * DAY).step_by(DAY as usize).map(|d| (d, iso_ms(d)[..10].to_string())) }
 impl Raw {
     pub fn load(data: &Path, raw: &Path) -> Res<Raw> {
@@ -102,7 +102,7 @@ pub fn fetch(raw: &Path, zip: Zip, get: Get) -> Res<(usize, usize)> {
             if new { at_ops::replace(&p, &t)? }
             (gone, files) = (gone + n, files + (n > 0) as usize);
         }
-        println!("미결제약정 {c}: {}일", days().count());
+        println!("open interest {c}: {} days", days().count());
     }
     let p = raw.join("fng.json");
     if !p.exists() { let v = json(get, "https://api.alternative.me/fng/?limit=0")?; fear(&v)?; at_ops::replace(&p, &v.to_string())? }

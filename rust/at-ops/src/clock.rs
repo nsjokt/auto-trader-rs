@@ -118,7 +118,7 @@ fn real_curl() -> Command { let mut c = Command::new("/usr/bin/curl"); c.env_rem
 pub fn curl(args: &[String]) -> Res<i32> {
     let (ahead, hold) = (env_ms("EMU_AHEAD_S"), env_ms("EMU_HOLD_S"));
     let now = || (now_s() * 1000.0) as i64;
-    let e = |e: std::io::Error| format!("curl(에뮬레이터): {e}");
+    let e = |e: std::io::Error| format!("curl (emulator): {e}");
     let batch = args.windows(2).any(|w| w[0] == "-K" && w[1] == "-") && args.iter().any(|a| a.contains("%{urlnum}"));
     if !batch {
         let one = args.last().filter(|u| u.starts_with("https://") && !args.iter().any(|a| a == "-w" || a == "-K"));
@@ -137,10 +137,10 @@ pub fn curl(args: &[String]) -> Res<i32> {
     std::io::stdin().read_to_string(&mut conf).map_err(e)?;
     let vals = |k: &str| -> Vec<String> { conf.lines().filter_map(|l| Some(l.strip_prefix(k)?.strip_prefix(" = \"")?.strip_suffix('"')?.to_string())).collect() };
     let (urls, outs) = (vals("url"), vals("output"));
-    if urls.is_empty() || urls.len() != outs.len() { return Err("curl(에뮬레이터): 주소와 파일의 수가 다름".into()) }
+    if urls.is_empty() || urls.len() != outs.len() { return Err("curl (emulator): the numbers of addresses and files differ".into()) }
     // the service asks the second source one address at a time, in a call of its own
     if urls.iter().any(|u| is_check(u)) {
-        if urls.len() > 1 { return Err("curl(에뮬레이터): 둘째 출처를 다른 주소와 함께 물음".into()) }
+        if urls.len() > 1 { return Err("curl (emulator): the second source was asked together with other addresses".into()) }
         std::fs::write(&outs[0], "[]").map_err(e)?;
         eprintln!("0\t200\t\t\t");
         return Ok(0);
@@ -151,12 +151,12 @@ pub fn curl(args: &[String]) -> Res<i32> {
     parts.extend(asks.iter().enumerate().filter(|(_, a)| a.urls.len() > 1).map(|(i, _)| (i, 1, format!("{}.b", outs[i]))));
     let mut c = real_curl().args(args).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(e)?;
     let text: String = parts.iter().map(|(i, k, f)| format!("url = \"{}\"\noutput = \"{f}\"\n", asks[*i].urls[*k].0)).collect();
-    c.stdin.take().ok_or("curl(에뮬레이터): 입력 없음")?.write_all(text.as_bytes()).map_err(e)?;
+    c.stdin.take().ok_or("curl (emulator): no input")?.write_all(text.as_bytes()).map_err(e)?;
     let mut got: Vec<Vec<(usize, String)>> = vec![vec![]; urls.len()];
     // 묻고 받은 때를 남긴다(시계 = 앞당긴 것) — 늦게 저장된 봉이 거래소 탓인지 우리 탓인지는 이것으로 가른다
     let t0 = now();
     let mut told = std::fs::OpenOptions::new().create(true).append(true).open("/app/logs/emu_curl.tsv").map_err(e)?;
-    for l in std::io::BufReader::new(c.stderr.take().ok_or("curl(에뮬레이터): 출력 없음")?).lines() {
+    for l in std::io::BufReader::new(c.stderr.take().ok_or("curl (emulator): no output")?).lines() {
         let l = l.map_err(e)?;
         let Some((n, rest)) = l.split_once('\t').and_then(|(n, r)| Some((parts.get(n.parse::<usize>().ok()?)?, r))) else { eprintln!("{l}"); continue };
         let i = n.0;
@@ -185,8 +185,8 @@ const P: &str = "at-emu";
 const DATA: &str = "autotrader_data-prod";
 const SVCS: [&str; 4] = ["marketdata", "rustdesk", "rustbot", "rustguard"];
 /// rustbot log lines counted by name (at-runtime live.rs) — new English, old Korean.
-const GAP: [&str; 2] = ["bar did not arrive by the deadline", "봉이 기한까지 안 옴"];
-const CAUGHT: [&str; 2] = ["judged on a late bar", "늦게 온 봉으로 판단함"];
+pub const GAP: [&str; 2] = ["bar did not arrive by the deadline", "봉이 기한까지 안 옴"];
+pub const CAUGHT: [&str; 2] = ["judged on a late bar", "늦게 온 봉으로 판단함"];
 #[cfg(private)]
 use crate::private::{SEED_ENGINE as SEED, SEED_POSITION};
 /// Without the private part there is no holding to seed — `seed` refuses.
@@ -222,7 +222,7 @@ pub fn boundary(day: bool, now: f64) -> f64 {
 /// The next time a daily bar of this calendar is final: (its day, that instant in ms).
 pub fn next_final(c: &dyn Calendar, ms: i64) -> Res<(i64, i64)> {
     let d = c.last_done(ms);
-    (d + 1..d + 32).find_map(|d| Some((d, c.session(d)?.1 + c.final_after()))).ok_or_else(|| format!("{} 뒤 한 달 동안 여는 날이 없음 — 달력을 볼 것", iso(d)))
+    (d + 1..d + 32).find_map(|d| Some((d, c.session(d)?.1 + c.final_after()))).ok_or_else(|| format!("no open day in the month after {} — look at the calendar", iso(d)))
 }
 
 /// Stock engines that are on, by market; a market with registered symbols and no engine is there with none. Second = what cannot be rehearsed: a failure, never a skip.
@@ -232,10 +232,10 @@ pub fn markets(specs: &[Value], listed: &[(Place, String)]) -> (BTreeMap<Place, 
     for v in specs.iter().filter(|v| stock(v) && v["runtime"].as_str().is_none_or(|r| r == "rust")) {
         match Place::ALL.iter().find(|p| p.stocks().is_some() && v["market"] == p.id().venue) {
             Some(p) => by.entry(*p).or_default().push(v.clone()),
-            None => bad.push(format!("{}: 시장 {} 의 주식 달력이 시세 목록(at-data venue.rs)에 없어 리허설할 수 없음", v["name"], v["market"])),
+            None => bad.push(format!("{}: the stock calendar of market {} is not in the list of quote sources (at-data venue.rs), so it cannot be rehearsed", v["name"], v["market"])),
         }
     }
-    if by.is_empty() && bad.is_empty() { bad.push("등록된 주식도 켜진 주식 엔진도 하나도 없음 — 본 것이 없다".into()) }
+    if by.is_empty() && bad.is_empty() { bad.push("no registered stock and no stock engine that is on — nothing was looked at".into()) }
     (by, bad)
 }
 
@@ -245,9 +245,9 @@ pub struct Stock { pub name: String, pub before: Vec<String>, pub want: Vec<Stri
 
 /// In a container: print a file as it is, or null when it is not there.
 const ONE: &str = "one() { if [ -e \"$1\" ]; then cat \"$1\"; else echo null; fi; };";
-fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("{}: 명세에 {k} 없음", v["name"])) }
+fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("{}: the spec has no {k}", v["name"])) }
 
-fn curve(wallet: &Value) -> Vec<String> { wallet["equity_curve"].as_array().into_iter().flatten().map(|x| x[0].as_str().unwrap_or("날짜 아님").into()).collect() }
+fn curve(wallet: &Value) -> Vec<String> { wallet["equity_curve"].as_array().into_iter().flatten().map(|x| x[0].as_str().unwrap_or("no date").into()).collect() }
 /// The sessions after the last day on the curve, up to `day`. An empty curve starts with the session before: that one is over when the copy comes up.
 pub fn gains(c: &dyn Calendar, before: &[String], day: i64) -> Vec<String> {
     let all: Vec<String> = (day - 400..=day).filter(|d| c.session(*d).is_some()).map(iso).collect();
@@ -259,15 +259,15 @@ fn judge_stock(s: &Stock, files: &Files) -> Vec<String> {
     bad.extend(seat(n, &s.status));
     let days = curve(&s.wallet);
     let got = days.strip_prefix(&s.before[..]);
-    if got != Some(&s.want[..]) || s.want.is_empty() { bad.push(format!("{n}: 지갑이 거래일 {:?} 만큼 나아가야 함 — {}", s.want, got.map_or("앞의 기록이 바뀜".into(), |g| format!("실제 {g:?}")))) }
-    if !(0.0..=WALLET_S).contains(&s.wrote) { bad.push(format!("{n}: 지갑 저장이 확정 {:.1}초 뒤 — 0~{WALLET_S:.0}초여야 함", s.wrote)) }
-    if s.needs.is_empty() { bad.push(format!("{n}: 명세에 종목이 없음")) }
-    bad.extend(s.needs.iter().filter(|x| !files.contains_key(*x)).map(|x| format!("{n}: {x} 를 받는 곳이 없음 — 시세 등록부에 없다")));
-    if s.ready["until"] != day.as_str() { bad.push(format!("{n}: 준비 신호가 {day} 이 아니라 {}", s.ready["until"])) }
+    if got != Some(&s.want[..]) || s.want.is_empty() { bad.push(format!("{n}: the wallet must move on by the trading days {:?} — {}", s.want, got.map_or("earlier records changed".into(), |g| format!("really {g:?}")))) }
+    if !(0.0..=WALLET_S).contains(&s.wrote) { bad.push(format!("{n}: the wallet was saved {:.1} s after the close was final — must be 0~{WALLET_S:.0} s", s.wrote)) }
+    if s.needs.is_empty() { bad.push(format!("{n}: the spec has no symbols")) }
+    bad.extend(s.needs.iter().filter(|x| !files.contains_key(*x)).map(|x| format!("{n}: nothing fetches {x} — it is not in the quote registry")));
+    if s.ready["until"] != day.as_str() { bad.push(format!("{n}: the ready signal is not {day} but {}", s.ready["until"])) }
     let orders: Vec<_> = s.wallet["trades"].as_array().into_iter().flatten().map(|t| (t["date"].as_str().unwrap_or("").to_string(), t["ticker"].as_str().unwrap_or("").to_string(), t["side"].as_str().unwrap_or("").to_string(), t["delta_usd"].as_f64().unwrap_or(f64::NAN).abs())).collect();
-    if !s.wallet["trades"].is_array() || orders != s.fills { bad.push(format!("{n}: 원장의 체결 {}줄이 지갑의 {}줄과 다름", s.fills.len(), orders.len())) }
+    if !s.wallet["trades"].is_array() || orders != s.fills { bad.push(format!("{n}: the ledger's {} fills differ from the wallet's {}", s.fills.len(), orders.len())) }
     let once: BTreeSet<_> = s.fills.iter().map(|f| (&f.0, &f.1, &f.2)).collect();
-    if once.len() != s.fills.len() { bad.push(format!("{n}: 같은 주문이 두 번 적힘({}줄 가운데 {}개)", s.fills.len(), once.len())) }
+    if once.len() != s.fills.len() { bad.push(format!("{n}: the same order is written twice (of {} lines, {} are different)", s.fills.len(), once.len())) }
     bad
 }
 
@@ -287,17 +287,17 @@ pub fn slow(asked: &str, at: f64) -> Res<f64> {
     let mut all = vec![];
     for l in asked.lines() {
         let f: Vec<&str> = l.split('\t').collect();
-        let [Ok(a), Ok(b)] = [f[0], f.get(1).unwrap_or(&"")].map(|x| x.parse::<f64>().map(|x| x / 1e3)) else { return Err(format!("물은 기록 줄 {l}")) };
+        let [Ok(a), Ok(b)] = [f[0], f.get(1).unwrap_or(&"")].map(|x| x.parse::<f64>().map(|x| x / 1e3)) else { return Err(format!("line of the request record {l}")) };
         if (at..at + DEADLINE).contains(&a) && f.last().is_some_and(|u| u.contains("/klines?") || u.contains("candles?")) { all.push(b - a - 1.0) }
     }
-    all.into_iter().reduce(f64::max).map(|x| x.max(0.0)).ok_or("마감 뒤에 봉을 물은 기록이 없음".into())
+    all.into_iter().reduce(f64::max).map(|x| x.max(0.0)).ok_or("no record of a bar asked for after the close".into())
 }
 /// 엔진이 봉을 기다리는 기한(초)
 const DEADLINE: f64 = at_runtime::store::LATE_WAIT_MS as f64 / 1e3;
 
 /// What is wrong with an engine that should be running under the trading program.
 fn seat(name: &str, v: &Value) -> Option<String> {
-    if v.is_null() { return Some(format!("{name}: 상태 파일 없음")) }
+    if v.is_null() { return Some(format!("{name}: no status file")) }
     (v["owner"] != "rust" || v["state"] != "running" || !v["fault"].is_null()).then(|| format!("{name}: {} · {} · {}", v["owner"], v["state"], v["fault"]))
 }
 
@@ -305,76 +305,76 @@ pub fn judge(c: &Case, f: &Facts) -> Vec<String> {
     let mut bad = vec![];
     // 우리가 쓰는 시간만 잰다: 거래소 답이 늦은 만큼은 봐주되 엔진의 기한까지만
     let give = |lim: f64| lim.max((lim + f.slow).min(DEADLINE));
-    if f.seats.is_empty() { bad.push("엔진 상태가 하나도 없음".into()) }
+    if f.seats.is_empty() { bad.push("not one engine state".into()) }
     for (name, bar, v) in &f.seats {
         bad.extend(seat(name, v));
         if v.is_null() || f.at % *bar as f64 != 0.0 { continue }                                     // 이 마감에 닫히는 봉이 아니다
-        if v["last_bar"].as_f64().map(|b| b * *bar as f64) != Some(f.at) { bad.push(format!("{name}: 이 마감을 판단하지 않음(마지막 봉 {})", v["last_bar"])); continue }
+        if v["last_bar"].as_f64().map(|b| b * *bar as f64) != Some(f.at) { bad.push(format!("{name}: did not judge this close (last bar {})", v["last_bar"])); continue }
         if c.off.is_some() { continue }                                               // 마감 뒤에 다시 떠서 본 봉에는 걸린 시간이 없다
-        match f.lag.get(name) { None => bad.push(format!("{name}: 판단에 걸린 시간이 없음")), Some(s) if *s > give(c.lag) => bad.push(format!("{name}: 판단 끝 {s:.1}초 > {:.1}초", give(c.lag))), _ => {} }
+        match f.lag.get(name) { None => bad.push(format!("{name}: no time taken for the decision")), Some(s) if *s > give(c.lag) => bad.push(format!("{name}: decision done {s:.1} s > {:.1} s", give(c.lag))), _ => {} }
     }
-    if let Some(lim) = c.store { match f.store.iter().copied().fold(f64::NAN, f64::max) { m if m.is_nan() => bad.push("저장된 일봉이 없음".into()), m if m > give(lim) => bad.push(format!("일봉 저장 {m:.1}초 > {:.1}초", give(lim))), _ => {} } }
-    if c.gaps != (f.gaps > 0) { bad.push(format!("기한까지 안 온 봉 {}건 — {}", f.gaps, if c.gaps { "있어야 하는 상황" } else { "없어야 함" })) }
-    if c.gaps && f.gaps > 0 && f.caught == 0 { bad.push("늦게 온 봉으로 다시 판단하지 않음".into()) }
+    if let Some(lim) = c.store { match f.store.iter().copied().fold(f64::NAN, f64::max) { m if m.is_nan() => bad.push("no stored daily bars".into()), m if m > give(lim) => bad.push(format!("daily bars stored {m:.1} s > {:.1} s", give(lim))), _ => {} } }
+    if c.gaps != (f.gaps > 0) { bad.push(format!("bars missing at the deadline: {} — {}", f.gaps, if c.gaps { "the situation must have some" } else { "there must be none" })) }
+    if c.gaps && f.gaps > 0 && f.caught == 0 { bad.push("not judged again on the late bar".into()) }
     if c.day {      // 자정은 4시간 경계이기도 하다
-        if f.samples.is_empty() { bad.push("김프 표본이 하나도 없음".into()) }
-        for (e, s) in &f.samples { if s.len() < 6 || s.values().any(|n| *n != 1) { bad.push(format!("{e}: 4시간 표본이 코인 여섯마다 하나여야 함 {s:?}")) } }
+        if f.samples.is_empty() { bad.push("not one kimp sample".into()) }
+        for (e, s) in &f.samples { if s.len() < 6 || s.values().any(|n| *n != 1) { bad.push(format!("{e}: there must be one 4-hour sample for each of the six coins {s:?}")) } }
     }
     let ours: Vec<_> = f.trades.iter().filter(|t| t.0 == SEED && t.2 == "time_stop").collect();
     match (c.seed, &ours[..]) {
-        (true, [t]) => if let Some((_, on)) = c.off.filter(|o| t.3 >= o.1) { bad.push(format!("둘째 프로그램이 닫았어야 함: 마감 {:.0}초 뒤에 닫힘(매매 프로그램은 {on}초에 돌아옴)", t.3)) },
-        (true, l) => bad.push(format!("심은 보유의 기간 청산이 한 번이어야 함: {}번 {:?}", l.len(), f.trades)),
-        (false, l) if !l.is_empty() => bad.push(format!("없던 청산 {l:?}")),
+        (true, [t]) => if let Some((_, on)) = c.off.filter(|o| t.3 >= o.1) { bad.push(format!("the second program should have closed it: closed {:.0} s after the close (the trading program came back at {on} s)", t.3)) },
+        (true, l) => bad.push(format!("the planted holding must be closed once for its age: {} times {:?}", l.len(), f.trades)),
+        (false, l) if !l.is_empty() => bad.push(format!("a close that should not be {l:?}")),
         _ => {}
     }
-    if c.stocks && f.files.is_empty() { bad.push("등록된 주식이 하나도 없음".into()) }
+    if c.stocks && f.files.is_empty() { bad.push("not one registered stock".into()) }
     for (sym, (to, bars)) in &f.files {
-        if *to != f.day { bad.push(format!("{sym} 일봉 파일이 {} 이 아니라 {to} 까지", f.day)) }
-        if *bars != 1 { bad.push(format!("{sym} {} 봉이 저장소에 {bars}개", f.day)) }
+        if *to != f.day { bad.push(format!("the daily bar file of {sym} goes not to {} but to {to}", f.day)) }
+        if *bars != 1 { bad.push(format!("{sym} the store has {bars} bars of {}", f.day)) }
     }
     bad.extend(f.stocks.iter().flat_map(|s| judge_stock(s, &f.files)));
-    if let Some(e) = f.errors.first() { bad.push(format!("오류 {}줄: {}", f.errors.len(), e.chars().take(200).collect::<String>())) }
+    if let Some(e) = f.errors.first() { bad.push(format!("{} error lines: {}", f.errors.len(), e.chars().take(200).collect::<String>())) }
     bad
 }
 
 /// 무엇이든 하기 전 확인: 네 서비스가 붙이는 것이 모두 임시 볼륨이고 에뮬레이터 이미지인가. 덮어쓰기가 안 먹으면 운영 원장에 쓰고, 치울 때(down -v) 운영 볼륨을 지운다 → 하나라도 다르면 멈춘다.
 pub fn safe(cfg: &Value) -> Res<()> {
-    let all = cfg["volumes"].as_object().filter(|v| !v.is_empty()).ok_or("볼륨 목록을 못 읽음")?;
-    if let Some((k, v)) = all.iter().find(|(_, v)| !v["name"].as_str().is_some_and(|n| n.starts_with("at_emu_"))) { return Err(format!("임시가 아닌 볼륨 {k}: {}", v["name"])) }
+    let all = cfg["volumes"].as_object().filter(|v| !v.is_empty()).ok_or("could not read the list of volumes")?;
+    if let Some((k, v)) = all.iter().find(|(_, v)| !v["name"].as_str().is_some_and(|n| n.starts_with("at_emu_"))) { return Err(format!("volume {k} is not a temporary one: {}", v["name"])) }
     for s in SVCS {
         let v = &cfg["services"][s];
-        if v["image"] != P || v["environment"]["LD_PRELOAD"].is_null() { return Err(format!("{s}: 에뮬레이터 설정이 안 먹음")) }
-        for m in v["volumes"].as_array().ok_or_else(|| format!("{s}: 볼륨을 못 읽음"))? {
+        if v["image"] != P || v["environment"]["LD_PRELOAD"].is_null() { return Err(format!("{s}: the emulator settings do not take")) }
+        for m in v["volumes"].as_array().ok_or_else(|| format!("{s}: could not read the volumes"))? {
             let name = m["source"].as_str().and_then(|n| cfg["volumes"][n]["name"].as_str()).unwrap_or("");
-            if !name.starts_with("at_emu_") { return Err(format!("{s}: 임시가 아닌 볼륨 {m}")) }
+            if !name.starts_with("at_emu_") { return Err(format!("{s}: volume {m} is not a temporary one")) }
         }
-        for k in ["DISCORD_WEBHOOK_URL", "DISCORD_BOT_TOKEN"] { if v["environment"][k].as_str().is_some_and(|x| !x.is_empty()) { return Err(format!("{s}: 알림 키가 들어감")) } }
+        for k in ["DISCORD_WEBHOOK_URL", "DISCORD_BOT_TOKEN"] { if v["environment"][k].as_str().is_some_and(|x| !x.is_empty()) { return Err(format!("{s}: an alert key got in")) } }
     }
     Ok(())
 }
 
 /// Plants in the copy a holding that reaches its 20-day time stop at the close (stop and target out of reach).
 pub fn seed(dir: &Path, at: f64) -> Res<()> {
-    let e = |e: rusqlite::Error| format!("보유 심기: {e}");
-    if SEED.is_empty() { return Err("보유 심기: 이 빌드에는 심을 전략이 없음(비공개 부분 없이 지음)".into()) }
+    let e = |e: rusqlite::Error| format!("planting the holding: {e}");
+    if SEED.is_empty() { return Err("planting the holding: this build has no strategy to plant (built without the private part)".into()) }
     let (usd, px, day) = (30.0, 45_000.0, at_runtime::replay::iso_naive(((at - 20.0 * 86400.0) * 1e6) as i64));
     let c = rusqlite::Connection::open(dir.join("trades.db")).map_err(e)?;
     let n: i64 = c.query_row("SELECT COUNT(*) FROM open_positions WHERE engine = ?", [SEED], |r| r.get(0)).map_err(e)?;
-    if n > 0 { return Err(format!("사본에 이미 {SEED} 보유가 있음 — 심지 않고 그것으로 볼 수는 없다")) }
+    if n > 0 { return Err(format!("the copy already holds {SEED} — without planting, that one cannot be used for the check")) }
     let st = json!({"coin": "BTC", "entry_fee_usd": usd * 0.001, "entry_price": px, "entry_time": day, "futures_position_id": "", "position_id": SEED_POSITION, "quantity": usd / px, "side": "long", "size_usd": usd, "stop": 1.0, "tp": 1e9});
     c.execute("INSERT INTO open_positions (position_id, engine, symbol, trade_type, size_usd, opened_at, sector, engine_state) VALUES (?, ?, 'BTC', 'directional', ?, ?, 'breakout', ?)", rusqlite::params![SEED_POSITION, SEED, usd, day, st.to_string()]).map_err(e)?;
     let (p, key) = (rusqlite::Connection::open(dir.join("paper_state.db")).map_err(e)?, format!("paper_spot_binance:{SEED}"));
     let s: String = p.query_row("SELECT state_json FROM paper_state WHERE state_key = ?", [&key], |r| r.get(0)).map_err(e)?;
     let mut w: Value = serde_json::from_str(&s).map_err(|x| format!("{key}: {x}"))?;
     let have = |w: &Value, k: &str| w["balances"][k].as_f64();
-    let usdt = have(&w, "USDT").filter(|u| *u > usd * 1.001).ok_or_else(|| format!("{key}: 심을 돈이 없음"))?;
+    let usdt = have(&w, "USDT").filter(|u| *u > usd * 1.001).ok_or_else(|| format!("{key}: no money to plant"))?;
     let btc = have(&w, "BTC").unwrap_or(0.0);      // 없던 코인 = 0
     (w["balances"]["USDT"], w["balances"]["BTC"]) = (json!(usdt - usd * 1.001), json!(btc + usd / px));
     // 지갑은 두 파일에 같이 적힌다 — 하나만 고치면 이어받기가 다른 쪽을 고른다
     let now = at_runtime::replay::iso_naive((now_s() * 1e6) as i64);
     for (c, t) in [(&p, "paper_state"), (&c, "wallet_copy")] {
         let n = c.execute(&format!("UPDATE {t} SET state_json = ?, updated_at = ? WHERE state_key = ?"), rusqlite::params![w.to_string(), now, key]).map_err(e)?;
-        if n > 1 || (n == 0 && t == "paper_state") { return Err(format!("{t}: {key} 줄이 {n}개")) }
+        if n > 1 || (n == 0 && t == "paper_state") { return Err(format!("{t}: {n} lines of {key}")) }
     }
     Ok(())
 }
@@ -383,22 +383,22 @@ pub fn seed(dir: &Path, at: f64) -> Res<()> {
 pub fn copies(specs: &[Value], n: usize) -> Res<Vec<(String, String)>> {
     let from: Vec<(&str, String)> = specs.iter().filter(|v| v["strategy"].as_str().and_then(at_engines::registry::find).and_then(|s| s.feed).is_some_and(|f| f.stored()))
         .filter_map(|v| Some((v["name"].as_str()?, v.to_string()))).collect();
-    if from.is_empty() { return Err("베낄 명세가 없음".into()) }
+    if from.is_empty() { return Err("no spec to copy".into()) }
     Ok((0..n).map(|i| { let (name, text) = &from[i % from.len()]; let new = format!("{name}_x{i}"); (new.clone(), text.replace(name, &new)) }).collect())
 }
 
 /// A program's command with more spec files at the end of its `--specs`.
 pub fn longer(cmd: &Value, paths: &str) -> Res<Value> {
     let mut cmd = cmd.clone();
-    let at = cmd.as_array().and_then(|c| c.iter().position(|x| x == "--specs")).ok_or("--specs 를 못 찾음")? + 1;
-    cmd[at] = json!(format!("{}{paths}", cmd.get(at).and_then(Value::as_str).ok_or("--specs 값이 없음")?));
+    let at = cmd.as_array().and_then(|c| c.iter().position(|x| x == "--specs")).ok_or("--specs not found")? + 1;
+    cmd[at] = json!(format!("{}{paths}", cmd.get(at).and_then(Value::as_str).ok_or("--specs has no value")?));
     Ok(cmd)
 }
 /// Engines that are on and not in the command. None at all = the file laid over the config switched nothing on.
 pub fn unlisted(specs: &[Value], cmd: &Value) -> Res<Vec<String>> {
     let text = cmd.to_string();
     let l: Vec<String> = specs.iter().filter(|v| v["runtime"] == "rust").filter_map(|v| v["name"].as_str()).filter(|n| !text.contains(&format!("/{n}.spec.json"))).map(String::from).collect();
-    if l.is_empty() { Err("with= 의 파일이 새로 켠 엔진이 없음".into()) } else { Ok(l) }
+    if l.is_empty() { Err("the file of with= switches no engine on".into()) } else { Ok(l) }
 }
 /// config.yaml with the file laid in, for the copy only (tables merge; a key both set is an error, as everywhere). Read back to be sure.
 pub fn laid(config: &Path, with: &Path) -> Res<String> {
@@ -408,7 +408,7 @@ pub fn laid(config: &Path, with: &Path) -> Res<String> {
         v.as_object().into_iter().flatten().map(|(k, x)| if x.as_object().is_some_and(|o| !o.is_empty()) { format!("{:pad$}{k}:\n{}", "", lines(x, pad + 2)) } else { format!("{:pad$}{k}: {x}\n", "") }).collect()
     }
     let text = lines(&v, 0);
-    if at_runtime::yaml::parse(&text)? != v { return Err(format!("{}: 겹친 설정을 다시 읽으니 다름", with.display())) }
+    if at_runtime::yaml::parse(&text)? != v { return Err(format!("{}: the laid-over config reads back different", with.display())) }
     Ok(text)
 }
 
@@ -431,8 +431,8 @@ impl Emu<'_> {
 
     fn one(&mut self, c: &Case, stocks: Seats, out: &Path) -> Res<Facts> {
         self.ops.wait(LEAD_S / 60.0 + c.after / 60.0 + 3.0);
-        if stopped() { return Err("멈춤 신호".into()) }
-        safe(&serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}"))?)?;
+        if stopped() { return Err("stop signal".into()) }
+        safe(&serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("wiring: {e}"))?)?;
         self.clean()?;
         let tmp = std::env::temp_dir().join(format!("at_emu_{}", std::process::id()));
         let r = self.body(c, stocks, out, &tmp);
@@ -465,8 +465,8 @@ impl Emu<'_> {
         if self.load > 0 { self.crowd(out, tmp)? }
         let mut seats = vec![];
         for (p, v) in stocks.iter().flat_map(|(p, l)| l.iter().map(move |v| (p, v))) {
-            let (name, cal) = (text(v, "name")?, p.stocks().ok_or("주식 시장이 아님")?.calendar());
-            let wallet = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", &format!("cd /app; {ONE} one {}", text(v, "state_path")?)])?)?.pop().ok_or_else(|| format!("{name}: 지갑이 빔"))?;
+            let (name, cal) = (text(v, "name")?, p.stocks().ok_or("no stock market")?.calendar());
+            let wallet = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", &format!("cd /app; {ONE} one {}", text(v, "state_path")?)])?)?.pop().ok_or_else(|| format!("{name}: the wallet is empty"))?;
             let before = curve(&wallet);
             seats.push(Stock { name: name.into(), want: gains(cal, &before, day), before, needs: needs(v).into_iter().map(String::from).collect(), ..Default::default() });
         }
@@ -479,8 +479,8 @@ impl Emu<'_> {
             if late.as_ref().is_ok_and(Vec::is_empty) || left(at) < 60.0 || stopped() { break late? }
             crate::nap(2.0);
         };
-        if !late.is_empty() { return Err(format!("마감 1분 전까지 봉이 안 채워짐(잰 것이 무효): {} {:?}", late.len(), &late[..late.len().min(5)])) }
-        println!("[{}] 봉 채움 끝 — 마감까지 {:.0}초", c.name, left(at));
+        if !late.is_empty() { return Err(format!("the bars were not filled up to a minute before the close (what was measured is void): {} {:?}", late.len(), &late[..late.len().min(5)])) }
+        println!("[{}] bars filled — {:.0} s to the close", c.name, left(at));
         self.dc(&["up", "-d", "--no-build", "rustdesk", "rustbot", "rustguard"])?;
         if let Some((off, on)) = c.off {
             let bot = format!("{P}-rustbot-1");
@@ -490,7 +490,7 @@ impl Emu<'_> {
             self.ops.dk(&["start", &bot])?;
         }
         crate::nap(left(at + c.after).max(0.0));
-        if stopped() { return Err("멈춤 신호".into()) }
+        if stopped() { return Err("stop signal".into()) }
         let mut f = self.facts(c, at, ahead, before, out, tmp)?;
         if let Some((p, l)) = stocks {
             (f.day, f.files) = (iso(day), self.files(p, day, tmp)?);
@@ -501,29 +501,29 @@ impl Emu<'_> {
     }
     /// What the session left behind of every registered symbol of the market. The services are stopped and the store is already in tmp.
     fn files(&self, p: Place, day: i64, tmp: &Path) -> Res<Files> {
-        let open = p.stocks().ok_or("주식 시장이 아님")?.calendar().session(day).ok_or("쉬는 날")?.0;
+        let open = p.stocks().ok_or("no stock market")?.calendar().session(day).ok_or("day off")?.0;
         self.listed.iter().filter(|x| x.0 == p).map(|(_, base)| {
             let (sym, key) = (p.symbol(base), p.folder());
             let file = format!("{sym}_1d.parquet");
             let to = match self.ops.dk(&["cp", "-q", &format!("{P}-rustbot-1:/app/data/ohlcv/{file}"), &tmp.join(&file).to_string_lossy()]) { Ok(_) => files_day(&tmp.join(&file)), Err(e) => { println!("{e}"); i64::MIN } };
             let bars = Store { root: tmp.join("market") }.read(&Series::new(key.0, key.1, base, "1d")?)?.iter().filter(|r| r.open_time == open).count();
-            Ok((sym, (if to == i64::MIN { "못 읽음".into() } else { iso(to) }, bars)))
+            Ok((sym, (if to == i64::MIN { "unreadable".into() } else { iso(to) }, bars)))
         }).collect()
     }
     /// What one stock engine left behind. at = when its bar was final on the real clock, which the file system keeps. The services are stopped and the ledger is already in tmp.
     fn stock(&self, s: &mut Stock, v: &Value, at: f64, tmp: &Path) -> Res<()> {
         let (n, wallet) = (&s.name, text(v, "state_path")?);
         let mut got = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", &format!("cd /app; {ONE} one {wallet}; one data/rust/{n}.ready.json; one data/rust/{n}.status.json; if [ -e {wallet} ]; then stat -c %.3Y {wallet}; else echo null; fi")])?)?.into_iter();
-        let mut next = || got.next().ok_or_else(|| format!("{n}: 남긴 파일을 못 읽음"));
+        let mut next = || got.next().ok_or_else(|| format!("{n}: could not read the file it left"));
         (s.wallet, s.ready, s.status, s.wrote) = (next()?, next()?, next()?, next()?.as_f64().map_or(f64::NAN, |t| t - at));
-        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("원장: {e}"))?;
-        let (who, e) = (text(v, "account")?, |e: rusqlite::Error| format!("{n}: 원장 체결: {e}"));
+        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("ledger: {e}"))?;
+        let (who, e) = (text(v, "account")?, |e: rusqlite::Error| format!("{n}: fills of the ledger: {e}"));
         s.fills = c.prepare("SELECT filled_on, symbol, side, notional FROM fills WHERE account = ? ORDER BY seq").and_then(|mut q| q.query_map([who], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).map_err(e)?;
         Ok(())
     }
     /// 베낀 명세를 사본 볼륨의 load/ 에 두고 매매 프로그램이 그것까지 돌게 한다. 운영과 한 기계라 코어 넷·3GB 로 묶는다.
     fn crowd(&mut self, out: &Path, tmp: &Path) -> Res<()> {
-        let e = |e: std::io::Error| format!("부하 명세: {e}");
+        let e = |e: std::io::Error| format!("load specs: {e}");
         let all = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", "cat /app/data/rust/*.spec.json"])?)?;
         let (dir, mut paths) = (tmp.join("load"), String::new());
         std::fs::create_dir_all(&dir).map_err(e)?;
@@ -532,7 +532,7 @@ impl Emu<'_> {
         let cfg = self.wired()?;
         self.lay(out, "load", json!({"rustbot": {"command": longer(&cfg["services"]["rustbot"]["command"], &paths)?, "cpus": 4, "mem_limit": "3g"}}))
     }
-    fn wired(&self) -> Res<Value> { serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}")) }
+    fn wired(&self) -> Res<Value> { serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("wiring: {e}")) }
     /// One more compose file on top, for this case only.
     fn lay(&mut self, out: &Path, name: &str, services: Value) -> Res<()> {
         let f = out.join(format!("{name}.json"));
@@ -544,7 +544,7 @@ impl Emu<'_> {
     fn join(&mut self, out: &Path) -> Res<()> {
         let cfg = self.wired()?;
         let new = unlisted(&stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", "cat /app/data/rust/*.spec.json"])?)?, &cfg["services"]["rustbot"]["command"])?;
-        println!("with= 로 더 도는 엔진: {}", new.join(" · "));
+        println!("engines that run in addition through with=: {}", new.join(" · "));
         let paths: String = new.iter().map(|n| format!(",/app/data/rust/{n}.spec.json")).collect();
         let l = ["rustbot", "rustguard", "rustdesk"].iter().map(|s| Ok((s.to_string(), json!({"command": longer(&cfg["services"][*s]["command"], &paths)?})))).collect::<Res<serde_json::Map<String, Value>>>()?;
         self.lay(out, "with", l.into())
@@ -554,12 +554,12 @@ impl Emu<'_> {
         let since = at_runtime::replay::iso_naive(((at - ahead) * 1e6) as i64);
         for s in SVCS {
             let o = Command::new("docker").args(["logs", "-t", &format!("{P}-{s}-1")]).stdin(Stdio::null()).output().map_err(|e| format!("docker: {e}"))?;
-            if !o.status.success() { return Err(format!("{s}: 로그를 못 읽음")) }
+            if !o.status.success() { return Err(format!("{s}: could not read the log")) }
             let text = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
             std::fs::write(out.join(format!("{s}.log")), &text).map_err(|e| format!("{s}.log: {e}"))?;
             let after = text.lines().filter(|l| l.get(..19).is_some_and(|t| *t >= since[..19])).collect::<Vec<_>>().join("\n");
-            // 엔진마다 남기는 줄(5초마다 보는 엔진은 상태 파일에 걸린 시간을 안 적는다)
-            for l in after.lines().filter(|_| s == "rustbot") { if let Some((n, t)) = lag(l) { f.lag.insert(n.into(), t.parse().map_err(|_| format!("걸린 시간을 못 읽음: {l}"))?); } }
+            // the line each engine leaves (an engine that looks every 5 seconds does not write the time taken into its state file)
+            for l in after.lines().filter(|_| s == "rustbot") { if let Some((n, t)) = lag(l) { f.lag.insert(n.into(), t.parse().map_err(|_| format!("could not read the time taken: {l}"))?); } }
             let has = |l: &&str, w: [&str; 2]| w.iter().any(|w| l.contains(w));      // old Korean lines stay in the last day of logs
             f.gaps += after.lines().filter(|l| has(l, GAP)).count();
             f.caught += after.lines().filter(|l| has(l, CAUGHT)).count();
@@ -574,12 +574,12 @@ impl Emu<'_> {
         }
         f.seats.retain(|x| x.2["equity"] != true);
         for l in self.inside("rustbot", "cd /app/data; [ ! -d kimp_samples ] || grep -H . kimp_samples/*.jsonl")?.lines() {
-            let (p, j) = l.split_once(".jsonl:").ok_or_else(|| format!("표본 줄 {l}"))?;
-            let v: Value = serde_json::from_str(j).map_err(|e| format!("표본 {p}: {e}"))?;
-            let (t, coin) = (at_runtime::replay::parse_iso(v["t"].as_str().ok_or("표본에 시각이 없음")?)?, v["coin"].as_str().ok_or("표본에 코인이 없음")?);
+            let (p, j) = l.split_once(".jsonl:").ok_or_else(|| format!("sample line {l}"))?;
+            let v: Value = serde_json::from_str(j).map_err(|e| format!("sample {p}: {e}"))?;
+            let (t, coin) = (at_runtime::replay::parse_iso(v["t"].as_str().ok_or("a sample has no time")?)?, v["coin"].as_str().ok_or("a sample has no coin")?);
             if t as f64 / 1e6 >= at { *f.samples.entry(p.trim_start_matches("kimp_samples/").into()).or_default().entry(coin.into()).or_default() += 1 }
         }
-        if self.load > 0 { println!("[부하 {}] 매매 프로그램 메모리 최대 {} · CPU {}", self.load, self.inside("rustbot", "cat /sys/fs/cgroup/memory.peak")?.trim(), self.inside("rustbot", "head -1 /sys/fs/cgroup/cpu.stat; grep throttled_usec /sys/fs/cgroup/cpu.stat")?.trim().replace('\n', " ")) }
+        if self.load > 0 { println!("[load {}] trading program: memory at most {} · CPU {}", self.load, self.inside("rustbot", "cat /sys/fs/cgroup/memory.peak")?.trim(), self.inside("rustbot", "head -1 /sys/fs/cgroup/cpu.stat; grep throttled_usec /sys/fs/cgroup/cpu.stat")?.trim().replace('\n', " ")) }
         let day = &at_runtime::replay::iso_naive(((at - 86400.0) * 1e6) as i64)[..10];
         self.dc(&["stop", "-t", "20", "rustbot", "rustguard", "rustdesk"])?;
         let bot = format!("{P}-rustbot-1");
@@ -587,9 +587,9 @@ impl Emu<'_> {
         self.ops.dk(&["cp", "-q", &format!("{bot}:/app/data/market"), &tmp.join("market").to_string_lossy()])?;
         // 닫힌 뒤에도 -wal 이 남아 있으면 그것까지 있어야 다 읽힌다
         for x in ["trades.db", "trades.db-wal", "trades.db-shm"] { if let Err(e) = self.ops.dk(&["cp", "-q", &format!("{bot}:/app/data/{x}"), &tmp.join(x).to_string_lossy()]) { if x == "trades.db" { return Err(e) } } }
-        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("원장: {e}"))?;
-        let mut q = c.prepare("SELECT engine, symbol, metadata, closed_at FROM trades WHERE id > ?").map_err(|e| format!("원장: {e}"))?;
-        let rows = q.query_map([before], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).and_then(|r| r.collect::<Result<Vec<(String, String, _, _)>, _>>()).map_err(|e| format!("원장: {e}"))?;
+        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("ledger: {e}"))?;
+        let mut q = c.prepare("SELECT engine, symbol, metadata, closed_at FROM trades WHERE id > ?").map_err(|e| format!("ledger: {e}"))?;
+        let rows = q.query_map([before], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, String>(3)?))).and_then(|r| r.collect::<Result<Vec<(String, String, _, _)>, _>>()).map_err(|e| format!("ledger: {e}"))?;
         for (e, s, m, t) in rows {
             let m = m.unwrap_or_default();
             let why = ["time_stop", "stop_loss", "take_profit"].iter().find(|w| m.contains(*w)).map_or(m.chars().take(80).collect(), |w| w.to_string());
@@ -608,11 +608,11 @@ impl Emu<'_> {
         Ok(f)
     }
 }
-fn last_trade(dir: &Path) -> Res<i64> { rusqlite::Connection::open(dir.join("trades.db")).and_then(|c| c.query_row("SELECT COALESCE(MAX(id), 0) FROM trades", [], |r| r.get(0))).map_err(|e| format!("원장 사본: {e}")) }
+fn last_trade(dir: &Path) -> Res<i64> { rusqlite::Connection::open(dir.join("trades.db")).and_then(|c| c.query_row("SELECT COALESCE(MAX(id), 0) FROM trades", [], |r| r.get(0))).map_err(|e| format!("copy of the ledger: {e}")) }
 /// 앞당긴 시계로 아직 안 채워진 코인 시리즈와, stocks = (주식 시장, 지금 ms) 이면 그 시장의 시리즈. 엔진이 안 쓰는 자동 등록(auto)은 봉이 하나도 없어도 그만이다.
 pub fn behind(status: &str, stocks: Option<(Place, i64)>) -> Res<Vec<String>> {
-    let v: Value = serde_json::from_str(status).map_err(|e| format!("시세 상태: {e}"))?;
-    let l = v.as_array().filter(|l| !l.is_empty()).ok_or("시세 상태: 시리즈가 없음")?;
+    let v: Value = serde_json::from_str(status).map_err(|e| format!("state of the quotes: {e}"))?;
+    let l = v.as_array().filter(|l| !l.is_empty()).ok_or("state of the quotes: no series")?;
     l.iter().filter_map(|x| {
         if let Some(p) = Place::ALL.iter().find(|p| p.stocks().is_some() && x["venue"] == p.folder().0) {
             let need = stocks.filter(|s| s.0 == *p && x["auto"] != true).and_then(|s| { let c = p.stocks()?.calendar(); c.session(c.last_done(s.1)) });
@@ -627,12 +627,12 @@ pub fn behind(status: &str, stocks: Option<(Place, i64)>) -> Res<Vec<String>> {
 /// 반환 = 실패 목록.
 pub fn go(root: &Path, names: &[String]) -> Res<Vec<String>> {
     let (with, names): (Vec<String>, Vec<String>) = names.iter().cloned().partition(|n| n.starts_with("with="));
-    if with.len() > 1 { return Err("with=<파일> 은 하나만".into()) }
+    if with.len() > 1 { return Err("only one with=<file>".into()) }
     let conf = with.first().map(|w| laid(&root.join("config.yaml"), Path::new(&w[5..]))).transpose()?;
     let names = &names[..];
-    let load = match names { [a] if a.starts_with("load=") => a[5..].parse::<usize>().ok().filter(|n| *n > 0).ok_or("load=<엔진 수>")?, _ => 0 };
+    let load = match names { [a] if a.starts_with("load=") => a[5..].parse::<usize>().ok().filter(|n| *n > 0).ok_or("load=<number of engines>")?, _ => 0 };
     let names = if load > 0 { &[] } else { names };
-    let pick: Vec<&Case> = match names { [] => vec![&CASES[0]], [a] if a == "all" => CASES.iter().collect(), l => l.iter().map(|n| CASES.iter().find(|c| c.name == n).ok_or_else(|| format!("상황 = {} · all", CASES.iter().map(|c| c.name).collect::<Vec<_>>().join(" · ")))).collect::<Res<_>>()? };
+    let pick: Vec<&Case> = match names { [] => vec![&CASES[0]], [a] if a == "all" => CASES.iter().collect(), l => l.iter().map(|n| CASES.iter().find(|c| c.name == n).ok_or_else(|| format!("situations = {} · all", CASES.iter().map(|c| c.name).collect::<Vec<_>>().join(" · ")))).collect::<Res<_>>()? };
     let ops = stack::Ops::new(root.into());
     ops.dk(&["build", "-q", "--target", "emu", "-t", P, "."])?;
     if let Some(text) = &conf {      // the same image with that config in it
@@ -651,14 +651,14 @@ pub fn go(root: &Path, names: &[String]) -> Res<Vec<String>> {
         let out = root.join("results/clock_emu").join(format!("{}{}", if load > 0 { format!("load{load}") } else { name.clone() }, if conf.is_some() { "_with" } else { "" }));
         let l = match emu.one(c, stocks, &out) {
             Ok(f) => {
-                if let Some((p, _)) = stocks { println!("[{name}] {} 까지: {}", f.day, [format!("등록 종목 {}", f.files.len()), format!("{} 엔진 {}", p.id().venue, f.stocks.len())].into_iter().chain(f.stocks.iter().map(|s| format!("{} 확정 뒤 {:.1}초에 지갑 저장(종목 {} · 체결 {}줄)", s.name, s.wrote, s.needs.len(), s.fills.len()))).collect::<Vec<_>>().join(" · ")) }
+                if let Some((p, _)) = stocks { println!("[{name}] up to {}: {}", f.day, [format!("registered symbols {}", f.files.len()), format!("{} engines {}", p.id().venue, f.stocks.len())].into_iter().chain(f.stocks.iter().map(|s| format!("{} wallet saved {:.1} s after the close was final (symbols {} · fills {})", s.name, s.wrote, s.needs.len(), s.fills.len()))).collect::<Vec<_>>().join(" · ")) }
                 let lag = f.lag.values().copied().fold(f64::NAN, f64::max);
-                println!("[{name}] 엔진 {} · 판단 끝 최대 {lag:.1}초 · 일봉 저장 최대 {:.1}초({}개) · 거래소가 늦은 만큼 {:.1}초 · 안 온 봉 {} · 청산 {:?} · 오류 {}", f.seats.len(), f.store.iter().copied().fold(f64::NAN, f64::max), f.store.len(), f.slow, f.gaps, f.trades, f.errors.len());
+                println!("[{name}] engines {} · decision done at most {lag:.1} s · daily bars stored at most {:.1} s ({}) · the exchange was late by {:.1} s · bars that never came {} · closes {:?} · errors {}", f.seats.len(), f.store.iter().copied().fold(f64::NAN, f64::max), f.store.len(), f.slow, f.gaps, f.trades, f.errors.len());
                 judge(c, &f)
             }
-            Err(e) => vec![format!("못 잼 — {e}")],
+            Err(e) => vec![format!("could not measure — {e}")],
         };
-        println!("[{name}] {}", if l.is_empty() { "통과".into() } else { l.join(" / ") });
+        println!("[{name}] {}", if l.is_empty() { "pass".into() } else { l.join(" / ") });
         bad.extend(l.into_iter().map(|b| format!("{name}: {b}")));
         if stopped() { break }
     }

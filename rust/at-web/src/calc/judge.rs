@@ -26,7 +26,7 @@ pub fn bars(snapshots: &[Value]) -> Bars {
 }
 
 /// A number that must be there. Counted without it, it is $0; drawn, it is the year 1970.
-fn num(x: &Value, k: &str) -> Res<f64> { x[k].as_f64().ok_or_else(|| format!("{} record of the ledger has no {k}", x["coin"].as_str().unwrap_or("a"))) }
+fn num(x: &Value, k: &str) -> Res<f64> { x[k].as_f64().ok_or_else(|| { let e = format!("a record of the ledger has no {k}"); x["coin"].as_str().map_or(e.clone(), |c| format!("{c}: {e}")) }) }
 /// 90일 안에 청산한 것의 (수, 손익, 승률). now = 초.
 pub fn ninety(ev: &[Value], now: f64) -> Res<(usize, f64, Option<f64>)> {
     let mut p = vec![];

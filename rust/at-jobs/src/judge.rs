@@ -39,22 +39,22 @@ struct Trade { size: f64, pnl: f64, adj: f64, opened: String, closed: String }
 pub struct FwdRow { pub entry_days: usize, pub unit_mean_pct: Option<f64>, pub adj: f64, pub corr: Option<f64>, pub parity_bad: Option<f64>, pub k: Option<f64> }
 #[derive(Debug)]
 pub struct Row { pub engine: String, pub n: usize, pub need: usize, pub days: f64, pub pnl: f64, pub moved: f64, pub ann_pct: f64, pub verdict: &'static str, pub forward: Option<FwdRow> }
-const GOING: &str = "진행 중";
+const GOING: &str = "in progress";
 
 impl Row {
     pub fn is_forward(&self) -> bool { self.forward.is_some() }
     pub fn going(&self) -> bool { self.verdict == GOING }
     pub fn line(&self) -> String {
-        let mut s = format!("- {}: {}/{}건 · {:.0}/{MAX_DAYS}일 · {:+.2} USD", self.engine, self.n, self.need, self.days, self.pnl);
-        if self.moved != 0.0 { s += &format!("(본 거래 {:+.2} · 재조정 {:+.2})", self.pnl - self.moved, self.moved) }
+        let mut s = format!("- {}: {}/{} trades · {:.0}/{MAX_DAYS} days · {:+.2} USD", self.engine, self.n, self.need, self.days, self.pnl);
+        if self.moved != 0.0 { s += &format!(" (trades {:+.2} · rebalancing {:+.2})", self.pnl - self.moved, self.moved) }
         if let Some(a) = &self.forward {
-            s += &format!(" · 진입일 {}/{DAYS} · 손절 보정 {:+.2} USD", a.entry_days, a.adj);
-            if let Some(m) = a.unit_mean_pct { s += &format!(" · 묶음 평균 {m:+.2}%") }
-            s += &format!(" · 1차 판정 {DUE}");
-            if let Some(p) = a.parity_bad { s += &format!(" · 대조 불일치 {:.1}%", p * 100.0) }
+            s += &format!(" · entry days {}/{DAYS} · corrected for stops {:+.2} USD", a.entry_days, a.adj);
+            if let Some(m) = a.unit_mean_pct { s += &format!(" · mean of the groups {m:+.2}%") }
+            s += &format!(" · first verdict {DUE}");
+            if let Some(p) = a.parity_bad { s += &format!(" · parity does not match {:.1}%", p * 100.0) }
             if let Some(k) = a.k { s += &format!(" · K {k:.1}") }
         }
-        if !self.going() { s += &format!(" · 시드 대비 연 {:+.1}%", self.ann_pct) }
+        if !self.going() { s += &format!(" · {:+.1}% a year on the seed", self.ann_pct) }
         s + " → " + self.verdict
     }
 }
@@ -102,16 +102,16 @@ pub fn stage3(units: &[f64], corr: Option<f64>, day: &str) -> (&'static str, f64
     let mut rest = units.to_vec();
     rest.sort_by(f64::total_cmp);
     rest.truncate(units.len().saturating_sub(units.len().div_ceil(20).max(3)));      // 상위 5% 진입일(최소 3)을 빼도 이익인가
-    if hi < HI || (day >= K_DUE && k < 1.0) { return ("중단 안건", k) }
-    if k >= K_UP && !rest.is_empty() && mean(&rest) > 0.0 && corr.is_some_and(|c| c < UP_CORR) { return ("증액 안건", k) }
-    ("유지", k)
+    if hi < HI || (day >= K_DUE && k < 1.0) { return ("proposal: stop it", k) }
+    if k >= K_UP && !rest.is_empty() && mean(&rest) > 0.0 && corr.is_some_and(|c| c < UP_CORR) { return ("proposal: make it larger", k) }
+    ("keep", k)
 }
 
 /// 대조 감시 결과의 불일치 비율. 파일·건수가 없으면 None.
 fn parity_bad(dir: &Path, eng: &str) -> Res<Option<f64>> {
     let p = dir.join(format!("{eng}.json"));
     let v: Value = match std::fs::read(&p) { Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", p.display()))?, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None), Err(e) => return Err(format!("{}: {e}", p.display())) };
-    if !v["counts"].is_object() { return Err(format!("{}: 센 것이 없음", p.display())) }
+    if !v["counts"].is_object() { return Err(format!("{}: no counts", p.display())) }
     let n = |k: &str| v["counts"][k].as_f64().unwrap_or(0.0);      // 없는 종류는 적히지 않는다 = 0건
     let (bad, good) = (n("exit_differs") + n("paper_only") + n("replay_only"), n("match"));
     Ok((bad + good > 0.0).then(|| bad / (bad + good)))
@@ -143,7 +143,7 @@ fn stats(tr: &[Trade], s8: &[(String, f64)], upto: &str, seed: f64, days: f64) -
 /// 소수의 급등일에 기대는 전략이라 건수가 아니라 진입일 묶음으로 본다.
 /// shortcut: 1단계 중 '펀딩 누락·엔진 오류 지속' 은 자동으로 안 본다(대조 감시 알림으로 봄), 판정할 기록이 생기면 더한다. 낙폭은 실현 손익만.
 fn forward(con: &Connection, e: &Engine, vs: &str, now: f64, parity: &Path) -> Res<Row> {
-    let err = |x: rusqlite::Error| format!("원장 읽기: {x}");
+    let err = |x: rusqlite::Error| format!("ledger read: {x}");
     let upto = iso_naive((now * 1e6) as i64);
     let (day, t0) = (&upto[..10], parse_iso(&format!("{START}T00:00:00"))? as f64 / 1e6);
     let stopped = |m: Option<String>| { let m = m.unwrap_or_default().replace(['"', '\'', ' '], ""); m.contains("{reason:stop_loss") || m.contains(",reason:stop_loss") };      // 원장의 metadata 는 Python 표기 글자다(JSON 아님)
@@ -166,16 +166,16 @@ fn forward(con: &Connection, e: &Engine, vs: &str, now: f64, parity: &Path) -> R
     let st = stats(&tr, &s8, &upto, e.seed, days)?;
     let par = parity_bad(parity, &e.name);
     let mut k = None;
-    let verdict = if dd / e.seed <= DD || worst <= ONE { "중단 안건(상시 차단)" }
-        else if matches!(par, Ok(Some(p)) if p > PARITY) { "일시 중지 안건(대조 불일치)" }      // 전략 기각이 아니라 고칠 때까지
-        else if let Err(e) = &par { eprintln!("{e}"); "판정 보류(대조 기록을 못 읽음)" }
+    let verdict = if dd / e.seed <= DD || worst <= ONE { "proposal: stop it (standing limit)" }
+        else if matches!(par, Ok(Some(p)) if p > PARITY) { "proposal: pause it (parity does not match)" }      // no rejection of the strategy, only until it is repaired
+        else if let Err(e) = &par { eprintln!("{e}"); "verdict on hold (could not read the parity record)" }
         else if let Some(j) = judged.filter(|j| j.as_str() < day && j.as_str() <= LAST) {
             // 판정일이 끝난 뒤, 판정일까지의 자료로 한 번만(매주 다시 재면 이익이 멈춘 주마다 연환산이 내려간다). 통과 뒤에는 3단계만
             let first = stats(&tr, &s8, &format!("{j}T23:59:59.999999"), SEED_J, (parse_iso(&format!("{j}T00:00:00"))? as f64 / 1e6 - t0) / 86400.0)?;
-            if mean(&first.units) <= 0.0 || first.ann < DEPOSIT_PCT || first.corr.is_some_and(|c| c >= CORR) { "중단 안건" }
+            if mean(&first.units) <= 0.0 || first.ann < DEPOSIT_PCT || first.corr.is_some_and(|c| c >= CORR) { "proposal: stop it" }
             else { let (v, w) = stage3(&st.units, st.corr, day); k = Some(w); v }
         }
-        else if day >= LAST { "판정 불가" }      // 12개월에도 표본이 안 참 → 연장 여부는 사용자
+        else if day >= LAST { "no verdict possible" }      // too few trades even after 12 months → whether to extend is the user's decision
         else { GOING };
     Ok(Row { engine: e.name.clone(), n: tr.len(), need: CLOSES, days, pnl: tr.iter().map(|t| t.pnl).sum::<f64>() + 0.0, moved: 0.0, ann_pct: st.ann, verdict,
              forward: Some(FwdRow { entry_days: st.units.len(), unit_mean_pct: (!st.units.is_empty()).then(|| mean(&st.units) * 100.0), adj: st.total, corr: st.corr, parity_bad: par.unwrap_or(None), k }) })
@@ -188,16 +188,16 @@ pub fn progress(con: &Connection, engines: &[Engine], now: f64, parity: &Path) -
         let st = at_engines::registry::of_engine(&e.name);
         if let Some(Judge::Forward { vs }) = st.map(|s| s.judge) { out.push(forward(con, e, vs, now, parity)?); continue }
         let (n, pnl): (usize, f64) = con.query_row(&format!("SELECT COUNT(*), COALESCE(SUM(pnl_usd), 0.0) FROM trades WHERE engine = ? AND closed_at >= ? AND {TRADES_ONLY}"), params![e.name, e.since], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(|x| format!("원장 읽기: {x}"))?;
+            .map_err(|x| format!("ledger read: {x}"))?;
         if n == 0 { continue }
         // 김프의 원화 재조정은 김프를 돌리느라 생기는 손익이다 → 결산처럼 넣는다(12-27 사용자 결정 33). 원장에는 '<전략>_rebalance' 라는 이름의 자금 조정으로 적힌다
         let id = st.map_or(e.name.as_str(), |s| s.decl.id);
-        let moved: f64 = con.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades WHERE engine = ? AND closed_at >= ?", params![format!("{id}_rebalance"), e.since], |r| r.get(0)).map_err(|x| format!("원장 읽기: {x}"))?;
+        let moved: f64 = con.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades WHERE engine = ? AND closed_at >= ?", params![format!("{id}_rebalance"), e.since], |r| r.get(0)).map_err(|x| format!("ledger read: {x}"))?;
         let pnl = pnl + moved;
         let days = (now - parse_iso(&e.since)? as f64 / 1e6).max(1e-4) / 86400.0;
         let need = match st.map(|s| s.judge) { Some(Judge::Closes(n)) => n, _ => 20 };      // rare-trade engines are judged after 10
         let ann = pnl / e.seed / days * 365.0 * 100.0;
-        let verdict = if n < need && days < MAX_DAYS { GOING } else if pnl < 0.0 || ann < DEPOSIT_PCT { "중단 안건" } else { "유지" };
+        let verdict = if n < need && days < MAX_DAYS { GOING } else if pnl < 0.0 || ann < DEPOSIT_PCT { "proposal: stop it" } else { "keep" };
         out.push(Row { engine: e.name.clone(), n, need, days, pnl, moved, ann_pct: ann, verdict, forward: None });
     }
     out.sort_by(|a, b| a.engine.cmp(&b.engine));

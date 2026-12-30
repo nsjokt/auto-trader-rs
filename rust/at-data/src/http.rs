@@ -13,17 +13,17 @@ fn send(r: Result<Value, No>) -> Resp { r.map_or_else(refuse, |v| Resp::json(200
 
 /// 숫자 칸: 없으면 None, 있는데 숫자가 아니거나 범위 밖이면 오류
 fn int(r: &Req, name: &str, lo: i64, hi: i64) -> Result<Option<i64>, Resp> {
-    r.arg(name).map(|x| x.parse().ok().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| Resp::error(422, &format!("{name} 는 {lo}~{hi}")))).transpose()
+    r.arg(name).map(|x| x.parse().ok().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| Resp::error(422, &format!("{name} is from {lo} to {hi}")))).transpose()
 }
-fn need(r: &Req, name: &str) -> Result<String, Resp> { r.arg(name).filter(|x| !x.is_empty()).map(String::from).ok_or_else(|| Resp::error(422, &format!("{name} 가 필요"))) }
+fn need(r: &Req, name: &str) -> Result<String, Resp> { r.arg(name).filter(|x| !x.is_empty()).map(String::from).ok_or_else(|| Resp::error(422, &format!("{name} is needed"))) }
 
 pub fn handle(s: &Arc<Svc>, r: &Req) -> Resp { route(s, r).unwrap_or_else(|e| e) }
 
 fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
     const T: i64 = 4_102_444_800_000;      // 2100년 — 그 밖의 값은 달력 계산이 넘친다
     let known = ["/health", "/status", "/venues", "/prices", "/fx", "/price", "/book", "/trades", "/funding", "/bars", "/pass", "/approve"];
-    if !known.contains(&r.path.as_str()) { return Err(Resp::error(404, "없는 주소")) }
-    if r.method != if r.path == "/approve" { "POST" } else { "GET" } { return Err(Resp::error(405, "이 주소에 쓰지 않는 방식")) }
+    if !known.contains(&r.path.as_str()) { return Err(Resp::error(404, "no such address")) }
+    if r.method != if r.path == "/approve" { "POST" } else { "GET" } { return Err(Resp::error(405, "a method this address does not take")) }
     let series = || -> Result<Key, Resp> { Ok((need(r, "inst_id")?, need(r, "tf")?)) };
     Ok(match r.path.as_str() {
         // 수집 고리가 1분 넘게 안 돌면 500 — 프로세스는 살아 있어 도커가 달리 알 길이 없다
@@ -37,14 +37,14 @@ fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
         "/trades" => { let n = int(r, "n", 1, 200)?.unwrap_or(100); send(s.trades(&need(r, "inst_id")?, n)) }
         "/funding" => {
             let (id, a, b) = (need(r, "inst_id")?, int(r, "start", 0, T)?, int(r, "end", 0, T)?);
-            match (parse_id(&id).filter(|x| x.0.folder().1 == "perp"), a, b) { (Some(_), Some(a), Some(b)) if a <= b => send(s.funding(&id, a, b)), _ => Resp::json(400, &json!({"error": "BAD_REQUEST", "reason": "무기한 종목과 start ≤ end 가 필요"})) }
+            match (parse_id(&id).filter(|x| x.0.folder().1 == "perp"), a, b) { (Some(_), Some(a), Some(b)) if a <= b => send(s.funding(&id, a, b)), _ => Resp::json(400, &json!({"error": "BAD_REQUEST", "reason": "needs a perpetual symbol and start ≤ end"})) }
         }
         "/bars" => {
             let k = series()?;
             let mut ask = query::Ask { n: int(r, "n", 1, 20_000)?, start: int(r, "start", 0, T)?, end: int(r, "end", 0, T)?, since: int(r, "since", 0, T)? };
             if ask.n.is_none() && ask.since.is_none() && ask.start.is_none() { ask.n = Some(500) }
-            let (want, wait) = (int(r, "wait_for", 0, T)?, r.arg("wait_s").map_or(Some(0.0), |x| x.parse::<f64>().ok()).filter(|w| (0.0..=5.0).contains(w)).ok_or_else(|| Resp::error(422, "wait_s 는 0~5"))?);
-            let adjust = Some(r.arg("adjust").unwrap_or("none")).filter(|a| ["none", "split", "split_dividend"].contains(a)).ok_or_else(|| Resp::error(422, "adjust 는 none·split·split_dividend"))?;
+            let (want, wait) = (int(r, "wait_for", 0, T)?, r.arg("wait_s").map_or(Some(0.0), |x| x.parse::<f64>().ok()).filter(|w| (0.0..=5.0).contains(w)).ok_or_else(|| Resp::error(422, "wait_s is from 0 to 5"))?);
+            let adjust = Some(r.arg("adjust").unwrap_or("none")).filter(|a| ["none", "split", "split_dividend"].contains(a)).ok_or_else(|| Resp::error(422, "adjust is none, split or split_dividend"))?;
             match s.ensure(&k.0, &k.1) {
                 Err(why) => return Err(Resp::json(404, &json!({"error": "REJECTED", "inst_id": k.0, "tf": k.1, "reason": why}))),
                 // 막 등록해 받는 중 = 봉 없음 + 빈 칸(엔진은 새로 들어가지 않는다)
@@ -55,23 +55,23 @@ fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
             s.bars(&k, ask, adjust).map_or_else(|e| Resp::error(500, &e), |v| Resp::json(200, &v))
         }
         "/pass" => {
-            let p = by_chart_name(&need(r, "venue")?).ok_or_else(|| Resp::error(422, &format!("venue 는 {}", chart_names())))?;
+            let p = by_chart_name(&need(r, "venue")?).ok_or_else(|| Resp::error(422, &format!("venue is one of {}", chart_names())))?;
             let sym = need(r, "symbol")?;
-            if sym.len() > 20 || !sym.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { return Err(Resp::error(422, "symbol 은 대문자·숫자 1~20자(코인 이름)")) }
+            if sym.len() > 20 || !sym.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { return Err(Resp::error(422, "symbol is 1 to 20 capital letters and digits (the coin)")) }
             let got = match r.arg("kind") {
                 Some("klines") => {
                     let tf = need(r, "tf")?;
-                    if !has_tf(p, &tf) { return Err(Resp::error(422, &format!("이 거래소가 {tf} 봉을 주지 않음"))) }
+                    if !has_tf(p, &tf) { return Err(Resp::error(422, &format!("this exchange does not give {tf} bars"))) }
                     s.pass_bars(p, &sym, &tf, int(r, "limit", 1, 1000)?.unwrap_or(500), int(r, "before_ms", 1, T)?)
                 }
                 Some("ticker24") => s.pass_day(p, &sym),
-                _ => return Err(Resp::error(422, "kind 는 klines·ticker24")),
+                _ => return Err(Resp::error(422, "kind is klines or ticker24")),
             };
             send(got.map_err(No::Upstream))
         }
         _ => {
-            let (k, t, why) = (series()?, int(r, "open_time", 1, T - 1)?.ok_or_else(|| Resp::error(422, "open_time 이 필요"))?, need(r, "reason")?);
-            if why.chars().count() < 3 { return Err(Resp::error(422, "reason 은 3자 이상")) }
+            let (k, t, why) = (series()?, int(r, "open_time", 1, T - 1)?.ok_or_else(|| Resp::error(422, "open_time is needed"))?, need(r, "reason")?);
+            if why.chars().count() < 3 { return Err(Resp::error(422, "reason takes at least 3 characters")) }
             match s.approve(&k, t, &why) { Ok(Some(v)) => Resp::json(200, &v), Ok(None) => Resp::json(404, &json!({"error": "UNSUBSCRIBED", "inst_id": k.0, "tf": k.1})), Err(e) => Resp::error(400, &e) }
         }
     })

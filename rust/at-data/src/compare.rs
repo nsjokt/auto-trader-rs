@@ -27,7 +27,7 @@ pub type Checks = BTreeMap<i64, Check>;
 impl Check {
     /// stored = (close, volume) of the stored bar.
     fn new(stored: Option<(f64, f64)>) -> Self {
-        let why = if stored.is_some() { "아직 묻지 않음" } else { "저장된 봉이 없음" };
+        let why = if stored.is_some() { "not asked yet" } else { "no saved bar" };
         Check { out: Outcome::NotCompared, ours: stored.map(|x| x.0), theirs: None, why: why.into(), asked: 0, next: stored.map(|_| 0), no_trade: stored.is_some_and(|x| x.1 == 0.0), told: false }
     }
     /// Counted before the answer, so that whatever happens to it the next ask waits.
@@ -41,11 +41,11 @@ impl Check {
             (Ok((theirs, split)), Some(ours)) => {
                 (self.theirs, self.next) = (Some(theirs), None);
                 (self.out, self.why) = if (ours - theirs).abs() <= within { (Outcome::Equal, String::new()) }
-                    else if split || (ours / theirs).max(theirs / ours) >= OTHER_UNIT { (Outcome::NotCompared, "두 값의 단위가 다름(분할)".into()) }
+                    else if split || (ours / theirs).max(theirs / ours) >= OTHER_UNIT { (Outcome::NotCompared, "the two values have different units (split)".into()) }
                     else { (Outcome::Different, String::new()) };
             }
             (Err(e), _) => {
-                self.why = if self.no_trade { format!("거래가 없던 날 — {e}") } else { e };
+                self.why = if self.no_trade { format!("a day without trades — {e}") } else { e };
                 if last || self.asked >= AGAIN_MIN.len() { self.next = None }
             }
             (Ok(_), None) => self.next = None,      // never asked without a stored bar
@@ -89,5 +89,5 @@ pub fn text<'a>(all: impl Iterator<Item = (&'a String, &'a Checks)>) -> String {
 pub fn read(text: &str) -> Res<BTreeMap<String, Checks>> {
     let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let one = |l: &Value| l.as_object()?.iter().map(|(d, c)| Some((d.parse().ok()?, Check::from(c)?))).collect::<Option<Checks>>();
-    v.as_object().ok_or("모르는 모양")?.iter().map(|(id, l)| Ok((id.clone(), one(l).ok_or_else(|| format!("{id}: 모르는 모양"))?))).collect()
+    v.as_object().ok_or("unknown shape")?.iter().map(|(id, l)| Ok((id.clone(), one(l).ok_or_else(|| format!("{id}: unknown shape"))?))).collect()
 }

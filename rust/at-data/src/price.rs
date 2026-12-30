@@ -38,8 +38,8 @@ impl Svc {
             let m = read(&v);
             let (n, t, mut px) = (m.len(), self.now(), lock(&self.px));
             let was = px.got.get(&p).filter(|x| t - x.0 < SHRUNK_MS).map_or(0, |x| x.1.len());
-            if n == 0 { return (false, Err(format!("현재가 모양 이상 {}", v.to_string().chars().take(120).collect::<String>()))) }
-            if n * 2 < was { return (false, Err(format!("현재가 답이 짧음: {was}종목이던 것이 {n}종목"))) }      // 받아들이면 빠진 종목이 '없는 종목'(404)이 되어 봇이 거래소에 직접 묻지도 않는다
+            if n == 0 { return (false, Err(format!("odd shape of the last prices {}", v.to_string().chars().take(120).collect::<String>()))) }
+            if n * 2 < was { return (false, Err(format!("short answer for the last prices: {was} symbols before, {n} now"))) }      // if it were taken, the symbols left out would become 'no such symbol' (404) and the bot would not even ask the exchange directly
             px.got.insert(p, (t, m));
             (true, Ok(()))
         });
@@ -47,10 +47,10 @@ impl Svc {
         for ((p, _), r) in places.iter().zip(r) { let s = px.stat.entry(*p).or_default(); match r { Ok(()) => s.0 += 1, Err(e) => { s.1 += 1; s.2 = e } } }
     }
     pub fn run_prices(self: &Arc<Self>, every: Duration) {
-        self.every("현재가 받기", every, |s| s.poll_prices());
+        self.every("fetching last prices", every, |s| s.poll_prices());
     }
 
-    fn market<'a>(&self, id: &'a str) -> Result<(Place, &'a str), No> { venue::parse_id(id).filter(|x| x.0.exchange().is_some_and(|e| e.prices().is_some())).ok_or_else(|| No::Rejected("현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)".into())) }
+    fn market<'a>(&self, id: &'a str) -> Result<(Place, &'a str), No> { venue::parse_id(id).filter(|x| x.0.exchange().is_some_and(|e| e.prices().is_some())).ok_or_else(|| No::Rejected("a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)".into())) }
 
     /// (값, 받은 길). 받아 둔 것이 10초 안이면 그것, 아니면 한 종목만 묻는다.
     pub fn price(self: &Arc<Self>, id: &str) -> Result<(f64, &'static str), No> {
@@ -59,7 +59,7 @@ impl Svc {
         {
             let mut px = lock(&self.px);
             px.asked.insert(p, now);
-            if let Some((_, m)) = px.got.get(&p).filter(|x| now - x.0 <= MAX_AGE_MS) { return m.get(&p.symbol(base)).map(|x| (x.0, "all")).ok_or_else(|| No::Rejected(format!("{} 에 {} 없음", p.door(), p.symbol(base)))) }
+            if let Some((_, m)) = px.got.get(&p).filter(|x| now - x.0 <= MAX_AGE_MS) { return m.get(&p.symbol(base)).map(|x| (x.0, "all")).ok_or_else(|| No::Rejected(format!("{} has no {}", p.door(), p.symbol(base)))) }
         }
         self.door.lend(|get| direct::price(get, id)).map(|x| (x, "rest")).map_err(No::Upstream)
     }
@@ -80,10 +80,10 @@ impl Svc {
     }
     pub fn trades(&self, id: &str, n: i64) -> Result<Value, No> {
         let (p, base) = self.market(id)?;
-        let (url, read) = p.exchange().and_then(|x| x.trades(base, n)).ok_or_else(|| No::Rejected("체결을 주지 않는 거래소".into()))?;
-        let lot = self.contracts(p, base).map_err(No::Upstream)?.ok_or_else(|| No::Rejected(format!("{} 에 {} 없음", p.door(), p.symbol(base))))?;
+        let (url, read) = p.exchange().and_then(|x| x.trades(base, n)).ok_or_else(|| No::Rejected("an exchange that does not give trades".into()))?;
+        let lot = self.contracts(p, base).map_err(No::Upstream)?.ok_or_else(|| No::Rejected(format!("{} has no {}", p.door(), p.symbol(base))))?;
         let v = self.door.one(Ask::of(url), 3_000).map_err(No::Upstream)?;
-        let t = read(&v, lot).ok_or_else(|| No::Upstream("체결 모양 이상".into()))?;
+        let t = read(&v, lot).ok_or_else(|| No::Upstream("odd shape of the trades".into()))?;
         Ok(json!({"trades": t.iter().map(|x| json!([x.0, x.1, x.2, if x.3 { "buy" } else { "sell" }])).collect::<Vec<_>>()}))
     }
     /// 무기한 펀딩 정산 이력. 다 못 받으면 오류 — 일부만으로 정산하지 않는다.
@@ -96,11 +96,11 @@ impl Svc {
     pub fn fx(self: &Arc<Self>) -> Value {
         let got = self.door.keep("fx", FX_KEEP_MS, || {
             let ok = |r: &f64| direct::won(*r);
-            let live = self.door.lend(direct::fx).map(|r| (r, "naver")).or_else(|e| { eprintln!("환율 네이버 실패: {e}"); self.door.one(Ask { first: true, ..Ask::of(FX_API.into()) }, 3_000).and_then(|v| v["rates"]["KRW"].as_f64().filter(ok).map(|r| (r, "exchangerate-api")).ok_or_else(|| "환율 모양 이상".into())) });
-            match live { Ok((r, s)) => { lock(&self.px).fx_told = false; return Ok(json!({"rate": r, "source": s})) } Err(e) => eprintln!("환율 둘째 출처 실패: {e}") }
-            let file = self.cfg.fx.as_ref().and_then(|p| read_daily(p).map_err(|e| eprintln!("환율 일봉 파일: {e}")).ok()).and_then(|v| v.last().copied()).filter(|x| ok(&x.1) && self.now().div_euclid(DAY_MS) - x.0 <= FX_FILE_DAYS);
-            let (rate, source, why) = match file { Some((d, r)) => (r, "parquet", format!("{} 일봉 {r:.2} 사용", crate::calendar::iso(d))), None => (FX_LAST, "constant", format!("일봉 파일도 없거나 낡음 → {FX_LAST} 고정값(엔진은 판단하지 않는다)")) };
-            if !std::mem::replace(&mut lock(&self.px).fx_told, true) { self.send(&[format!("[marketdata] 달러/원 환율 출처가 모두 실패 — {why}")]) }
+            let live = self.door.lend(direct::fx).map(|r| (r, "naver")).or_else(|e| { eprintln!("exchange rate, Naver failed: {e}"); self.door.one(Ask { first: true, ..Ask::of(FX_API.into()) }, 3_000).and_then(|v| v["rates"]["KRW"].as_f64().filter(ok).map(|r| (r, "exchangerate-api")).ok_or_else(|| "odd exchange rate shape".into())) });
+            match live { Ok((r, s)) => { lock(&self.px).fx_told = false; return Ok(json!({"rate": r, "source": s})) } Err(e) => eprintln!("exchange rate, second source failed: {e}") }
+            let file = self.cfg.fx.as_ref().and_then(|p| read_daily(p).map_err(|e| eprintln!("exchange rate, daily file: {e}")).ok()).and_then(|v| v.last().copied()).filter(|x| ok(&x.1) && self.now().div_euclid(DAY_MS) - x.0 <= FX_FILE_DAYS);
+            let (rate, source, why) = match file { Some((d, r)) => (r, "parquet", format!("using the daily value of {} {r:.2}", crate::calendar::iso(d))), None => (FX_LAST, "constant", format!("no daily file or too old → fixed value {FX_LAST} (the engines do not decide on it)")) };
+            if !std::mem::replace(&mut lock(&self.px).fx_told, true) { self.send(&[format!("[marketdata] every source of the USD/KRW rate failed — {why}")]) }
             Ok(json!({"rate": rate, "source": source}))
         });
         got.unwrap_or(Value::Null)      // 위에서 늘 값을 준다
@@ -114,7 +114,7 @@ impl Svc {
             while (out.len() as i64) < limit {
                 let n = (limit - out.len() as i64).min(x.page());
                 let a = Ask::of(venue::chart_url(p, base, tf, to, n)?);
-                let v = match self.door.one(Ask { key: format!("pass {}", a.key), ..a }, 5_000) { Ok(v) => v, Err(e) if !out.is_empty() => { eprintln!("{base} {tf} 차트의 과거 쪽을 못 받음: {e}"); break } Err(e) => return Err(e) };      // 과거 쪽을 못 받으면 받은 데까지
+                let v = match self.door.one(Ask { key: format!("pass {}", a.key), ..a }, 5_000) { Ok(v) => v, Err(e) if !out.is_empty() => { eprintln!("{base} {tf} the older part of the chart not received: {e}"); break } Err(e) => return Err(e) };      // without the older part: what came so far
                 let mut rows = x.read_bars(&v, true, 0)?;
                 rows.retain(|r| to.is_none_or(|t| r.open_time < t));
                 let Some(first) = rows.first() else { break };
@@ -129,8 +129,8 @@ impl Svc {
     }
     pub fn pass_day(&self, p: Place, base: &str) -> Res<Value> {
         self.door.keep(&format!("day {p:?} {base}"), PASS_KEEP_MS, || {
-            let (url, read) = p.exchange().and_then(|x| x.day(base)).ok_or("하루 변동을 주지 않는 거래소")?;
-            read(&self.door.one(Ask::of(url), 5_000)?).map(|(px, pct)| json!({"price": px, "chg_pct": pct})).ok_or_else(|| "하루 변동 모양 이상".into())
+            let (url, read) = p.exchange().and_then(|x| x.day(base)).ok_or("an exchange that does not give the change of the day")?;
+            read(&self.door.one(Ask::of(url), 5_000)?).map(|(px, pct)| json!({"price": px, "chg_pct": pct})).ok_or_else(|| "odd shape of the change of the day".into())
         })
     }
 }

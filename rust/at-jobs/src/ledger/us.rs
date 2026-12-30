@@ -36,7 +36,7 @@ fn template(mode: &str) -> Res<Exit> {
     match mode {
         "trend" => Ok(Exit { stop: 0.05, trail: Some((0.05, 0.03)), tp: None, cap: 20 }),
         "revert" => Ok(Exit { stop: 0.03, trail: None, tp: Some(0.03), cap: 5 }),
-        m => Err(format!("모르는 방식 {m}")),
+        m => Err(format!("unknown mode {m}")),
     }
 }
 /// 일봉 정산: 시간 상한(시가) → 손절·트레일(갭이면 시가) → 익절(갭이면 시가). 트레일 고점은 전날까지의 종가 — 같은 날 고가로 올리면 봉 안 순서를 엿본다.
@@ -77,7 +77,7 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     let head = |s: &str| obj! {"cycle" => cycle.as_str(), "at" => iso_utc(now), "status" => s};
     let pend = st.rest.some("pending").cloned();
     st.rest.set("pending", J::Null);
-    let (target, wanted) = match &pend { Some(p) => (p.str("for")?.to_string(), p.get("decisions").cloned().ok_or("대기 판단 모양")?), None => (String::new(), obj! {}) };
+    let (target, wanted) = match &pend { Some(p) => (p.str("for")?.to_string(), p.get("decisions").cloned().ok_or("shape of the waiting decision")?), None => (String::new(), obj! {}) };
     if target > cycle {      // 앞 실행이 상태만 저장하고 판단 줄 전에 죽음 — 모델을 다시 부르지 않고 그 판단을 적는다
         let mut t = super::book::Txn::default();
         t.add(root, "judgments.jsonl", head("recovered").merge(obj! {"for" => target, "decisions" => wanted, "failures" => obj! {}}))?;
@@ -120,7 +120,7 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     let mut j = match snap.some("bars_missing") { Some(l) => skipped(l), None => (w.judge)(&snap)? };
     let judged = (w.clock)();
     if judged - t0 > JUDGE_MAX { j = void(j, "timeout") } else if judged >= opens_at { j = void(j, "late") }      // 체결할 시가를 본 뒤의 판단은 쓰지 않는다
-    let (mut dec, mut fails) = (j.get("decisions").cloned().ok_or("판단 모양")?, j.some("failures").cloned().unwrap_or(obj! {}));
+    let (mut dec, mut fails) = (j.get("decisions").cloned().ok_or("shape of the decisions")?, j.some("failures").cloned().unwrap_or(obj! {}));
     for s in failed.iter().filter(|s| dec.get(s).is_some()).cloned().collect::<Vec<_>>() { dec.set(&s, J::Null); fails.set(&s, "settle_failed") }
     let to = cal::iso(next);
     st.rest.set("pending", obj! {"for" => to.as_str(), "decisions" => dec.clone()});
@@ -136,7 +136,7 @@ fn skipped(lost: &J) -> J {
 }
 
 /// 야후 일봉 [a, b](날) — 분할만 반영한 값. 못 받으면 빈 목록(옛 장부도 그랬다: 까닭은 오류 출력에만, 모델에게는 빈 봉으로 보인다).
-pub fn daily_bars(get: Fetch, sym: &str, a: i64, b: i64) -> Vec<Bar> { chart(get, sym, a, b).unwrap_or_else(|e| { eprintln!("{sym} 일봉: {e}"); vec![] }) }
+pub fn daily_bars(get: Fetch, sym: &str, a: i64, b: i64) -> Vec<Bar> { chart(get, sym, a, b).unwrap_or_else(|e| { eprintln!("{sym} daily bars: {e}"); vec![] }) }
 fn chart(get: Fetch, sym: &str, a: i64, b: i64) -> Res<Vec<Bar>> {
     let v = ask(get, &format!("https://query2.finance.yahoo.com/v8/finance/chart/{}?period1={}&period2={}&interval=1d&includePrePost=false", sym.replace('^', "%5E"), (a - 1) * 86_400, (b + 2) * 86_400))?;
     let r = v.get("chart").and_then(|c| c.get("result")).and_then(|r| r.arr().first()).ok_or("답 모양")?;
@@ -189,7 +189,7 @@ pub fn collect(day: i64, get: Fetch) -> Res<J> {
         let mut b = vec![];
         for i in 0..3 {
             if i > 0 { super::nap(2.0) }
-            match chart(get, s, day - 120, day).and_then(|x| { let r = whole(&x, MACRO.contains(&s), day); b = x; r }) { Ok(()) => return b, Err(e) if i == 2 => { eprintln!("{s} 일봉: {e}"); lost.set(s, cut(&e, 200)) } Err(_) => {} }      // 다시 묻는다 — 까닭은 마지막 것을 남긴다
+            match chart(get, s, day - 120, day).and_then(|x| { let r = whole(&x, MACRO.contains(&s), day); b = x; r }) { Ok(()) => return b, Err(e) if i == 2 => { eprintln!("{s} daily bars: {e}"); lost.set(s, cut(&e, 200)) } Err(_) => {} }      // asked again — of the reasons the last one stays
         }
         b
     };

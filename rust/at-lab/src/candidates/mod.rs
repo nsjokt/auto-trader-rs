@@ -24,8 +24,8 @@ pub struct Candidate { pub id: &'static str, pub what: &'static str, pub market:
 impl Candidate {
     /// Why this market and interval are not for it.
     pub fn not_for(&self, market: &str, tf: &str) -> Option<String> {
-        if !self.market.is_empty() && self.market != market { return Some(format!("후보가 {} 에서만 돈다", self.market)) }
-        (!self.sets.iter().any(|s| s.tf.is_empty() || s.tf == tf)).then(|| format!("후보가 {} 봉에서만 돈다", self.sets.iter().map(|s| s.tf).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join("·")))
+        if !self.market.is_empty() && self.market != market { return Some(format!("the candidate runs only on {}", self.market)) }
+        (!self.sets.iter().any(|s| s.tf.is_empty() || s.tf == tf)).then(|| format!("the candidate runs only on {} bars", self.sets.iter().map(|s| s.tf).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join("·")))
     }
 }
 pub fn find(id: &str) -> Option<&'static Candidate> { all().find(|c| c.id == id) }

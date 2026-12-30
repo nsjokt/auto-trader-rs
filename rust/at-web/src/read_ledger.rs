@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 pub const ROUTES: &[Route] = &[
     get("/api/v2/engines", Light, |cx, q, _| match since(cx, q) { Some(s) => ok(cx.memo.get(cx, &format!("engines {}", q.arg("period").unwrap_or("")), 5.0, || engines(cx, q.arg("period").unwrap_or("since_isolation"), &s))), None => Resp::error(400, "bad_period") }),
     get("/api/v2/engines/{engine}", Light, engine),
+    get("/api/v2/names", Light, |_, _, _| Resp::json(200, &names())),
     get("/api/v2/engines/{engine}/backtest", Light, |cx, _, a| ok(led::settlement(cx).and_then(|s| trades_of(cx, &s)).and_then(|r| Ok(json!({"engine": a[0], "detail": r.map(|r| settled::detail(&r, a[0])).transpose()?}))))),
     get("/api/v2/judge/{book}", Heavy, seen),
     get("/api/backtest_replay", Heavy, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => Resp::json(200, &replay(cx, s, &c.to_uppercase(), q.arg("with_candles") == Some("true")).unwrap_or_else(|e| json!({"error": e}))), _ => Resp::error(400, "strategy and coin are needed") }),
@@ -219,7 +220,7 @@ fn context(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
         let at = (t("opened_at")?, t("closed_at")?);
         let mut out = json!({});
         let mut get = |k: &str, what: String, l: &[(String, f64)], held: Option<(f64, f64)>| {
-            let r = first_bars(cx, l, held).map_err(|e| { eprintln!("trade context: {e}"); format!("could not read the file of {what}") }).and_then(|b| if b.0.is_empty() { Err(format!("no {what}")) } else { Ok(b) });
+            let r = first_bars(cx, l, held).map_err(|e| { eprintln!("trade context: {e}"); format!("{what} — could not read the file") }).and_then(|b| if b.0.is_empty() { Err(format!("{what} — none found")) } else { Ok(b) });
             told(&mut out, k, r).unwrap_or((vec![], 86_400.0))
         };
         let ((day, _), (btc, _)) = (get("market_error", format!("{coin} daily bars"), &days(coin), None), get("btc_error", "BTC daily bars".into(), &days("BTC"), None));
@@ -353,6 +354,13 @@ fn live_state(cx: &Ctx, plan: &str, coin: &str) -> Res<Value> {
     if let Some(s) = led::roster(cx, &c)?.iter().find(|s| s.aux && s.strategy == plan) { return Ok(json!({"positions": stock_held(cx, s)?.into_iter().filter(|p| p["symbol"] == coin).collect::<Vec<_>>(), "realized_pnl_usd": null})) }
     let sum: f64 = rows(&c, "SELECT engine, SUM(pnl_usd) AS pnl FROM trades WHERE symbol = ? AND closed_at >= ? GROUP BY engine", [coin, SINCE])?.iter().filter(|r| is_plan(&r["engine"], plan)).filter_map(|r| r["pnl"].as_f64()).sum();
     Ok(json!({"positions": coin_held(cx, &c)?.into_iter().filter(|p| p["symbol"] == coin && is_plan(&p["engine"], plan)).collect::<Vec<_>>(), "realized_pnl_usd": round(sum, 2)}))
+}
+
+/// Strategy names for every screen text that carries one: name as the server writes it → language code → name. Only from the registrations — a language pack never holds a strategy's name.
+fn names() -> Value {
+    let own = |a: &[(&str, &str, &str, &str)]| a.iter().filter(|a| !a.3.is_empty()).map(|a| (a.0.to_string(), json!(a.3))).collect::<serde_json::Map<_, _>>();
+    Value::Object(at_engines::registry::strategies().iter().map(|s| (s.decl.label.to_string(), Value::Object(own(s.about)))).filter(|(_, by)| by != &json!({}))
+        .chain([("manual paper orders".to_string(), json!({"ko": "수동 모의 주문"}))]).collect())      // no strategy, but named inside texts like one
 }
 
 /// A registered strategy's description per screen language (language code → [one line, a few sentences, the strategy's name or ""]); null when it has none.

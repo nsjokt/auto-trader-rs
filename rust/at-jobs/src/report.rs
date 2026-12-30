@@ -24,8 +24,8 @@ fn spans(period: &str, now: f64) -> Res<Vec<(String, String, String)>> {
         "weekly" => date(day - (day + 3).rem_euclid(7) - 7 * k),
         _ => { let d = date(day); let m = d[..4].parse::<i64>().unwrap() * 12 + d[5..7].parse::<i64>().unwrap() - 1 - k; format!("{:04}-{:02}-01", m / 12, m % 12 + 1) }
     };
-    let (last, unit) = match period { "weekly" => ("지난주", "주"), "monthly" => ("지난달", "달"), p => return Err(format!("보고 기간 모름 {p} (daily·weekly·monthly)")) };
-    Ok((0..4).map(|k| (if k == 0 { last.into() } else { format!("{}{unit} 전", k + 1) }, start(k + 1), start(k))).collect())
+    let (last, unit) = match period { "weekly" => ("Last week", "weeks"), "monthly" => ("Last month", "months"), p => return Err(format!("unknown report period {p} (daily, weekly, monthly)")) };
+    Ok((0..4).map(|k| (if k == 0 { last.into() } else { format!("{} {unit} ago", k + 1) }, start(k + 1), start(k))).collect())
 }
 fn before(d: &str) -> Res<String> { Ok(date(at_runtime::replay::parse_iso(&format!("{d}T00:00:00"))? / 86_400_000_000 - 1)) }
 /// 폴더의 파일 가운데 이름이 end 로 끝나는 것.
@@ -39,7 +39,7 @@ pub(crate) fn files(dir: &Path, end: &str) -> Res<Vec<PathBuf>> {
 struct Perf { name: String, n: i64, pnl: f64, wins: i64, worst: f64, best: f64, turn: f64, usd_days: f64 }
 /// 전략 거래만, 청산 시각 기준, 손익 큰 순. usd_days = Σ 금액 × 기간 안의 보유일(tied).
 fn perf(c: &Connection, from: &str, to: &str) -> Res<Vec<Perf>> {
-    let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+    let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let mut q = c.prepare(&format!("SELECT engine, COUNT(*), SUM(pnl_usd), SUM(pnl_usd > 0), MIN(pnl_usd), MAX(pnl_usd), SUM(size_usd)
         FROM trades WHERE closed_at >= ?1 AND closed_at < ?2 AND {TRADES_ONLY} GROUP BY engine ORDER BY 3 DESC")).map_err(e)?;
     let held = tied(c, from, to)?;
@@ -48,7 +48,7 @@ fn perf(c: &Connection, from: &str, to: &str) -> Res<Vec<Perf>> {
 }
 /// 전략마다 기간 안에 묶여 있던 돈 × 날 — 그 뒤에 닫힌 것과 아직 들고 있는 것도.
 fn tied(c: &Connection, from: &str, to: &str) -> Res<BTreeMap<String, f64>> {
-    let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+    let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let mut q = c.prepare(&format!("SELECT engine, SUM(size_usd * (MIN(julianday(z), julianday(?2)) - MAX(julianday(opened_at), julianday(?1)))) FROM
         (SELECT engine, size_usd, opened_at, closed_at AS z FROM trades WHERE {TRADES_ONLY} UNION ALL SELECT engine, size_usd, opened_at, ?2 FROM open_positions) WHERE z > ?1 AND opened_at < ?2 GROUP BY engine")).map_err(e)?;
     let v = q.query_map(params![from, to], |r| Ok((r.get(0)?, r.get(1)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e);
@@ -61,7 +61,7 @@ fn win(p: &Perf) -> String { if p.n == 0 { "—".into() } else { format!("{:.0}%
 pub(crate) fn setting(root: &Path, section: &str, key: &str) -> Res<f64> {
     let t = std::fs::read_to_string(root.join("config.yaml")).map_err(|e| format!("config.yaml: {e}"))?;
     t.lines().skip_while(|l| !l.starts_with(&format!("{section}:"))).skip(1).take_while(|l| l.is_empty() || l.starts_with([' ', '#']))
-        .find_map(|l| l.strip_prefix(&format!("  {key}:"))?.split('#').next()?.trim().parse().ok()).ok_or_else(|| format!("config.yaml 에 {section}.{key} 숫자 없음"))
+        .find_map(|l| l.strip_prefix(&format!("  {key}:"))?.split('#').next()?.trim().parse().ok()).ok_or_else(|| format!("config.yaml has no number {section}.{key}"))
 }
 
 /// 도는 코인 엔진(명세): 따로 원장을 쓰는 것(state_dir)·주식(시드 없음)·꺼진 것(window 끝 = 0)은 뺀다.
@@ -70,13 +70,13 @@ fn engines(root: &Path) -> Res<Vec<Engine>> {
     let mut out = vec![];
     for p in files(&dir, ".spec.json")? {
         let v: Value = std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display()))?;
-        let s = |k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("{}: {k} 없음", p.display()));
+        let s = |k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("{}: no {k}", p.display()));
         let name = s("name")?;
         if let (Some(seed), true, false) = (v["seed_usd"].as_f64().filter(|s| *s > 0.0), v["state_dir"].is_null(), v["window"][1].as_f64() == Some(0.0)) {
             out.push(Engine { name, seed, since: s("since")? });
         }
     }
-    if out.is_empty() { Err(format!("{}: 도는 코인 엔진이 하나도 없음", dir.display())) } else { Ok(out) }
+    if out.is_empty() { Err(format!("{}: not one coin engine is running", dir.display())) } else { Ok(out) }
 }
 
 /// 따옴표 안의 쉼표·줄바꿈·"" 를 아는 CSV.
@@ -104,26 +104,26 @@ fn pct(v: &Value) -> String { v.as_f64().map_or("—".into(), |x| format!("{x:+.
 fn settlement(root: &Path, today: &str) -> Res<(String, Vec<String>)> {
     let dir = root.join("reports/settlement");
     let e = |p: &Path, x: String| format!("{}: {x}", p.display());
-    let last = files(&dir, ".json")?.into_iter().max().ok_or("결산이 없음")?;
+    let last = files(&dir, ".json")?.into_iter().max().ok_or("no settlement")?;
     let s: Value = serde_json::from_slice(&std::fs::read(&last).map_err(|x| e(&last, x.to_string()))?).map_err(|x| e(&last, x.to_string()))?;
-    let day = s["date"].as_str().ok_or_else(|| e(&last, "date 없음".into()))?;
-    if !s["total"].is_object() || s["engines"].as_array().is_none_or(Vec::is_empty) { return Err(e(&last, "합계나 엔진별 결과가 없음".into())) }
+    let day = s["date"].as_str().ok_or_else(|| e(&last, "no date".into()))?;
+    if !s["total"].is_object() || s["engines"].as_array().is_none_or(Vec::is_empty) { return Err(e(&last, "no total or no results by engine".into())) }
     let trades = dir.join(day).join("trades_crypto.csv");
     let t = csv(&std::fs::read_to_string(&trades).map_err(|x| e(&trades, x.to_string()))?);
-    let col = |k: &str| t.first().and_then(|h| h.iter().position(|c| c == k)).ok_or_else(|| e(&trades, format!("{k} 칸 없음")));
+    let col = |k: &str| t.first().and_then(|h| h.iter().position(|c| c == k)).ok_or_else(|| e(&trades, format!("no column {k}")));
     let (ce, ca, cp) = (col("engine")?, col("closed_at")?, col("pnl_usd")?);
     let mut months: BTreeMap<&str, BTreeMap<&str, [Option<f64>; 12]>> = BTreeMap::new();
     for r in t.iter().skip(1) {
         let cell = |i: usize| r.get(i).map(String::as_str).unwrap_or("");
         let (at, pnl) = (cell(ca), cell(cp).parse::<f64>());
-        let (Some(y), Some(m), Ok(pnl)) = (at.get(..4), at.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m)), pnl) else { return Err(e(&trades, format!("못 읽는 줄 {r:?}").chars().take(200).collect())) };
+        let (Some(y), Some(m), Ok(pnl)) = (at.get(..4), at.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m)), pnl) else { return Err(e(&trades, format!("unreadable row {r:?}").chars().take(200).collect())) };
         *months.entry(cell(ce)).or_default().entry(y).or_default()[m - 1].get_or_insert(0.0) += pnl;
     }
-    let mut rows: Vec<(String, &Value, String)> = vec![("전체".into(), &s["total"], pct(&s["total"]["mdd_pct"]))];
+    let mut rows: Vec<(String, &Value, String)> = vec![("all".into(), &s["total"], pct(&s["total"]["mdd_pct"]))];
     rows.extend(s["equity"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v, pct(&v["mdd_pct"]))));
     for v in s["engines"].as_array().into_iter().flatten() { rows.push((v["engine"].as_str().unwrap_or("?").into(), v, v["max_dd_usd"].as_f64().map_or("—".into(), usd))) }
     let num = |v: &Value| v.as_f64().map_or("—".into(), |x| format!("{x}"));
-    let mut b = format!("{day} 결산(운영과 같은 엔진·설정으로 과거를 다시 돈 결과) · 이 보고는 {today}\n\n| 전략 | 연환산 | 누적 손익 | 시작 | 최대 낙폭 | 거래 | 승률 | 같은 기간 보유 |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
+    let mut b = format!("Settlement {day} (the past run again with the engines and config of operation) · this report is of {today}\n\n| Strategy | Per year | Total P&L | Start | Max drawdown | Trades | Win rate | Held over the same span |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
     let mut short = vec![];
     for (name, v, dd) in &rows {
         let seed = v["begin_usd"].as_f64().or(v["seed_usd"].as_f64()).map_or("—".into(), |x| format!("${x:.2}"));
@@ -131,12 +131,12 @@ fn settlement(root: &Path, today: &str) -> Res<(String, Vec<String>)> {
         b += &format!("| {name} | {} | {} | {seed} | {dd} | {} | {} | {} {} |\n", pct(&v["cagr_pct"]), v["pnl_usd"].as_f64().map_or("—".into(), usd), num(&v["trades"]), v["win_pct"].as_f64().map_or("—".into(), |x| format!("{x}%")), hold["name"].as_str().unwrap_or(""), pct(&hold["cagr_pct"]));
         if v["cagr_pct"].is_number() { short.push(format!("• {name} {}", pct(&v["cagr_pct"]))) }
     }
-    b += "\n### 월별 손익($)\n";
+    b += "\n### P&L by month ($)\n";
     for (eng, years) in &months {
-        b += &format!("\n**{eng}**\n\n| 연도 | {} | 합 |\n|---|{}\n", (1..=12).map(|m| format!("{m}월")).collect::<Vec<_>>().join(" | "), "---:|".repeat(13));
+        b += &format!("\n**{eng}**\n\n| Year | {} | Sum |\n|---|{}\n", (1..=12).map(|m| format!("{m}")).collect::<Vec<_>>().join(" | "), "---:|".repeat(13));
         for (y, m) in years { b += &format!("| {y} | {} | {:.1} |\n", m.iter().map(|v| v.map_or("-".into(), |x| format!("{x:.1}"))).collect::<Vec<_>>().join(" | "), m.iter().flatten().sum::<f64>()) }
     }
-    short.insert(0, format!("**결산 {day}** (연환산)"));
+    short.insert(0, format!("**Settlement {day}** (per year)"));
     Ok((b, short))
 }
 
@@ -146,14 +146,14 @@ pub(crate) fn ledger(root: &Path) -> Res<Connection> {
 }
 fn outside(c: &Connection, from: &str, to: &str) -> Res<String> {
     let (interest, moved): (f64, f64) = c.query_row("SELECT COALESCE(SUM(CASE WHEN trade_type = 'adjustment' THEN 0.0 ELSE pnl_usd END), 0.0), COALESCE(SUM(CASE WHEN trade_type = 'adjustment' THEN pnl_usd END), 0.0) FROM trades
-        WHERE closed_at >= ? AND closed_at < ? AND trade_type IN ('floor', 'floor_anchor', 'adjustment')", params![from, to], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|x| format!("원장 읽기: {x}"))?;
-    Ok(format!("전략 밖: 이자 {interest:+.2} USD · 자금 조정 {moved:+.2} USD"))
+        WHERE closed_at >= ? AND closed_at < ? AND trade_type IN ('floor', 'floor_anchor', 'adjustment')", params![from, to], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|x| format!("ledger read: {x}"))?;
+    Ok(format!("Outside the strategies: interest {interest:+.2} USD · adjustments {moved:+.2} USD"))
 }
 /// 메신저 글 길이로 줄 단위로 자른다.
 fn clip(lines: &[String]) -> String {
     let mut b = String::new();
     for l in lines {
-        if b.chars().count() + l.chars().count() + 1 > BRIEF_MAX - 20 { b += "… 나머지는 붙인 파일에"; break }
+        if b.chars().count() + l.chars().count() + 1 > BRIEF_MAX - 20 { b += "… the rest is in the attached file"; break }
         b += &format!("{l}\n");
     }
     b.trim_end().into()
@@ -161,7 +161,7 @@ fn clip(lines: &[String]) -> String {
 
 /// 자산 기록 한 줄(그날 00:00 UTC): (자본, 평가손익까지 — 가격을 모르면 None).
 fn asset(c: &Connection, day: &str) -> Res<Option<(f64, Option<f64>)>> {
-    c.query_row("SELECT capital, equity FROM equity_snapshots WHERE at = ? AND engine = 'TOTAL'", [format!("{day}T00:00:00+00:00")], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|x| format!("자산 기록 읽기: {x}"))
+    c.query_row("SELECT capital, equity FROM equity_snapshots WHERE at = ? AND engine = 'TOTAL'", [format!("{day}T00:00:00+00:00")], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|x| format!("reading the asset record: {x}"))
 }
 /// 오늘의 자산 기록을 기다려야 하나 — 데스크가 자정 직후에 적는다. 5분이 지나면 없는 채로 보고한다.
 pub fn wait(root: &Path, now: f64) -> Res<bool> {
@@ -172,35 +172,35 @@ pub fn wait(root: &Path, now: f64) -> Res<bool> {
 fn daily(root: &Path, now: f64) -> Res<Report> {
     let day = (now / 86400.0) as i64;
     let (from, to, c) = (date(day - 1), date(day), ledger(root)?);
-    let err = |x: rusqlite::Error| format!("원장 읽기: {x}");
-    let mut out = vec![format!("📊 **일일 보고** {from} (UTC 하루)")];
+    let err = |x: rusqlite::Error| format!("ledger read: {x}");
+    let mut out = vec![format!("📊 **Daily report** {from} (one UTC day)")];
     let mut bad = vec![];
     match (asset(&c, &from)?, asset(&c, &to)?) {
         (a, Some((cap, eq))) => {
             out.push(match a {
-                Some((was, _)) => format!("**자본 ${cap:.2}** · 하루 {:+.2} USD ({:+.2}%)", cap - was, (cap - was) / was * 100.0),
-                None => format!("**자본 ${cap:.2}** · 하루 손익 못 잼({from} 자산 기록 없음)"),
+                Some((was, _)) => format!("**Capital ${cap:.2}** · day {:+.2} USD ({:+.2}%)", cap - was, (cap - was) / was * 100.0),
+                None => format!("**Capital ${cap:.2}** · P&L of the day unknown (no asset record of {from})"),
             });
             let peak = c.query_row("SELECT data FROM strategy_state WHERE slot = 'dd_guard'", [], |r| r.get::<_, String>(0)).optional().map_err(err)?.map(|d| serde_json::from_str::<Value>(&d).ok().and_then(|v| v["peak"].as_f64()).filter(|p| *p > 0.0));
-            let known = if eq.is_some() { "" } else { "(보유 가격을 몰라 실현 자본으로)" };
+            let known = if eq.is_some() { "" } else { " (on realised capital, a price of a holding is unknown)" };
             out.push(match peak {
-                Some(Some(p)) => format!("낙폭 {:.2}%{known} · 고점 ${p:.2}", ((eq.unwrap_or(cap) - p) / p * 100.0).min(0.0)),
-                Some(None) => { bad.push("고점 기록(dd_guard)이 깨짐".into()); "⚠️ 낙폭 못 잼(고점 기록이 깨짐 — 낙폭 한도도 이 값을 본다)".into() }
-                None => "낙폭 못 잼(고점 기록 없음)".into(),
+                Some(Some(p)) => format!("Drawdown {:.2}%{known} · peak ${p:.2}", ((eq.unwrap_or(cap) - p) / p * 100.0).min(0.0)),
+                Some(None) => { bad.push("the peak record (dd_guard) is broken".into()); "⚠️ Drawdown unknown (the peak record is broken — the drawdown limit looks at the same value)".into() }
+                None => "Drawdown unknown (no peak record)".into(),
             });
         }
-        (_, None) => { out.push("⚠️ 자산 기록 없음 — 자본·하루 손익·낙폭을 못 적음(계좌 감시가 자정에 돌지 않음)".into()); bad.push(format!("자산 기록 없음 {to}")) }
+        (_, None) => { out.push("⚠️ No asset record — capital, P&L of the day and drawdown cannot be given (the account watch did not run at midnight)".into()); bad.push(format!("no asset record {to}")) }
     }
     let v = perf(&c, &from, &to)?;
     let s = sum(&v);
-    out.push(format!("거래 {}건 {:+.2} USD · 승률 {}", s.n, s.pnl, win(&s)));
-    for p in &v { out.push(format!("• {} {:+.2} USD, {}건, 승률 {}", p.name, p.pnl, p.n, win(p))) }
+    out.push(format!("Trades {} · {:+.2} USD · win rate {}", s.n, s.pnl, win(&s)));
+    for p in &v { out.push(format!("• {} {:+.2} USD, {} trades, win rate {}", p.name, p.pnl, p.n, win(p))) }
     out.push(outside(&c, &from, &to)?);
     let last: Vec<f64> = c.prepare(&format!("SELECT pnl_usd FROM trades WHERE closed_at < ? AND {TRADES_ONLY} ORDER BY closed_at DESC, id DESC LIMIT 100")).and_then(|mut q| q.query_map([&to], |r| r.get(0))?.collect()).map_err(err)?;
     let blocks: i64 = c.query_row("SELECT COUNT(*) FROM risk_blocks WHERE blocked_at >= ? AND blocked_at < ?", [&from, &to], |r| r.get(0)).map_err(err)?;
-    out.push(format!("연속 손실 {}건 · 진입 막힘 {blocks}번", last.iter().take_while(|p| **p < 0.0).count()));
+    out.push(format!("{} losses in a row · entry blocked {blocks} times", last.iter().take_while(|p| **p < 0.0).count()));
     let ev: Vec<(String, i64)> = c.prepare("SELECT event_type, COUNT(*) FROM events WHERE timestamp >= ? AND timestamp < ? GROUP BY 1 ORDER BY 1").and_then(|mut q| q.query_map([&from, &to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()).map_err(err)?;
-    if !ev.is_empty() { out.push(format!("사건: {}", ev.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(" · "))) }
+    if !ev.is_empty() { out.push(format!("Events: {}", ev.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(" · "))) }
     let sick: Vec<(String, String)> = c.prepare("SELECT timestamp, message FROM events WHERE timestamp >= ? AND timestamp < ? AND severity IN ('error', 'critical') ORDER BY id DESC LIMIT 3").and_then(|mut q| q.query_map([&from, &to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()).map_err(err)?;
     for (at, m) in sick.iter().rev() { out.push(format!("⚠️ {} {}", at.get(..19).unwrap_or(at).replace('T', " "), m.chars().take(200).collect::<String>())) }
     Ok(Report { path: root.join(format!("reports/evaluation/daily_{from}.md")), text: format!("{}\n", out.join("\n")), brief: clip(&out), bad })
@@ -209,16 +209,16 @@ fn daily(root: &Path, now: f64) -> Res<Report> {
 pub fn make(root: &Path, period: &str, now: f64) -> Res<Report> {
     if period == "daily" { return daily(root, now) }
     let (spans, today) = (spans(period, now)?, iso_naive(((now + 9.0 * 3600.0) * 1e6) as i64)[..10].to_string());
-    let word = if period == "weekly" { "주간" } else { "월간" };
+    let word = if period == "weekly" { "Weekly" } else { "Monthly" };
     let c = ledger(root)?;
-    let err = |x: rusqlite::Error| format!("원장 읽기: {x}");
-    let (mut md, mut brief, mut bad) = (format!("# {word} 보고 — {today}\n"), vec![format!("📋 **{word} 보고** ({today})")], vec![]);
+    let err = |x: rusqlite::Error| format!("ledger read: {x}");
+    let (mut md, mut brief, mut bad) = (format!("# {word} report — {today}\n"), vec![format!("📋 **{word} report** ({today})")], vec![]);
 
-    // 손익 — 이자·자금 조정은 거래가 아니다
-    md += "\n## 모의매매 손익 (코인 전략, 이자·자금 조정 제외)\n";
+    // P&L — interest and adjustments are no trades
+    md += "\n## Paper trading P&L (coin strategies, without interest and adjustments)\n";
     for (k, (name, from, to)) in spans.iter().enumerate() {
         let s = sum(&perf(&c, from, to)?);
-        let line = format!("{name}({from}~{}): {:+.2} USD ({}건, 승률 {})", before(to)?, s.pnl, s.n, win(&s));
+        let line = format!("{name} ({from}~{}): {:+.2} USD ({} trades, win rate {})", before(to)?, s.pnl, s.n, win(&s));
         md += &format!("- {line}\n");
         if k == 0 { brief.push(format!("**{line}**")) }
     }
@@ -231,48 +231,48 @@ pub fn make(root: &Path, period: &str, now: f64) -> Res<Report> {
     let capital = setting(root, "account", "initial_capital_usd")?;
     let mine = perf(&c, from, to)?;
     let mut tables = vec![(spans[0].0.clone(), from.clone())];
-    if period == "weekly" { tables.push(("최근 30일".into(), date(at_runtime::replay::parse_iso(&format!("{to}T00:00:00"))? / 86_400_000_000 - 30))) }
+    if period == "weekly" { tables.push(("Last 30 days".into(), date(at_runtime::replay::parse_iso(&format!("{to}T00:00:00"))? / 86_400_000_000 - 30))) }
     for (name, from) in tables {
         let days = |d: &str| at_runtime::replay::parse_iso(&format!("{d}T00:00:00")).map(|u| u as f64 / 86_400e6);
         let (v, n) = (perf(&c, &from, to)?, days(to)? - days(&from)?);
         let s = sum(&v);
-        let head = format!("{name} 합계 {:+.2} USD · 계좌 대비 연 {:+.1}% · 평균 투입률 {:.1}%", s.pnl, s.pnl / capital / n * 365.0 * 100.0, tied(&c, &from, to)?.values().sum::<f64>() / n / capital * 100.0);
-        md += &format!("\n## {name} 전략별\n{head}\n");
-        if v.is_empty() { md += "- 청산 거래 없음\n"; continue }
-        md += "\n| 전략 | 건수 | 손익 | 승률 | 최악 | 최고 | 투입률 | 거래 금액 대비 |\n|---|---:|---:|---:|---:|---:|---:|---:|\n";
+        let head = format!("{name}, total {:+.2} USD · {:+.1}% a year on the account · invested {:.1}% on average", s.pnl, s.pnl / capital / n * 365.0 * 100.0, tied(&c, &from, to)?.values().sum::<f64>() / n / capital * 100.0);
+        md += &format!("\n## {name} by strategy\n{head}\n");
+        if v.is_empty() { md += "- no closed trades\n"; continue }
+        md += "\n| Strategy | Trades | P&L | Win rate | Worst | Best | Invested | Of the traded amount |\n|---|---:|---:|---:|---:|---:|---:|---:|\n";
         for p in &v { md += &format!("| {} | {} | {:+.2} | {} | {:+.2} | {:+.2} | {:.2}% | {} |\n", p.name, p.n, p.pnl, win(p), p.worst, p.best, p.usd_days / n / capital * 100.0, if p.turn > 0.0 { format!("{:+.2}%", p.pnl / p.turn * 100.0) } else { "—".into() }) }
-        if name == "최근 30일" { brief.push(head) }
+        if name == "Last 30 days" { brief.push(head) }
     }
     for p in &mine {
-        let mark = if p.n < 5 { "🟡 표본 적음" } else if p.pnl < 0.0 { "🔴 손실" } else if (p.wins as f64) < p.n as f64 * 0.4 { "🟡 승률 낮음" } else { "✅" };
-        brief.push(format!("• {} {:+.2} USD, {}건, 승률 {} {mark}", p.name, p.pnl, p.n, win(p)));
+        let mark = if p.n < 5 { "🟡 few trades" } else if p.pnl < 0.0 { "🔴 loss" } else if (p.wins as f64) < p.n as f64 * 0.4 { "🟡 low win rate" } else { "✅" };
+        brief.push(format!("• {} {:+.2} USD, {} trades, win rate {} {mark}", p.name, p.pnl, p.n, win(p)));
     }
 
     // 보유와 조용한 전략
     let open: Vec<(String, String, f64, String)> = c.prepare("SELECT engine, symbol, size_usd, opened_at FROM open_positions ORDER BY engine, opened_at").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).map_err(err)?;
-    md += &format!("\n## 지금 코인 전략 보유 {}개\n", open.len());
-    for (e, s, usd, at) in &open { md += &format!("- {e} {s} ${usd:.2} · {}부터\n", at.get(..16).unwrap_or(at).replace('T', " ")) }
+    md += &format!("\n## Coin strategies hold now: {}\n", open.len());
+    for (e, s, usd, at) in &open { md += &format!("- {e} {s} ${usd:.2} · since {}\n", at.get(..16).unwrap_or(at).replace('T', " ")) }
     let active: Vec<String> = c.prepare("SELECT engine_name FROM engine_control WHERE effective_active = 1 ORDER BY engine_name").and_then(|mut q| q.query_map([], |r| r.get(0))?.collect()).map_err(err)?;
     let quiet: Vec<(&String, bool)> = active.iter().filter(|a| !mine.iter().any(|p| p.name == **a)).map(|a| (a, open.iter().any(|o| o.0 == *a))).collect();
-    md += &format!("\n## 켜져 있는데 청산이 없던 전략 {}개\n", quiet.len());
-    for (e, holds) in &quiet { md += &format!("- {e}: {}\n", if *holds { "보유 중" } else { "보유도 없음" }) }
-    brief.push(format!("코인 전략 보유 {}개 · 청산이 없던 전략 {}개(보유도 없음 {}개)", open.len(), quiet.len(), quiet.iter().filter(|q| !q.1).count()));
+    md += &format!("\n## Strategies switched on that closed nothing: {}\n", quiet.len());
+    for (e, holds) in &quiet { md += &format!("- {e}: {}\n", if *holds { "holding" } else { "holds nothing either" }) }
+    brief.push(format!("Coin strategies hold {} · closed nothing: {} strategies ({} hold nothing either)", open.len(), quiet.len(), quiet.iter().filter(|q| !q.1).count()));
 
-    // 판정 — 실패가 절을 조용히 지우지 않는다
-    md += "\n## 전략별 판정 진행 (격리 이후 · 20건/이벤트형 10건 또는 6개월)\n";
+    // verdicts — a failure does not silently drop the section
+    md += "\n## Progress of the verdicts by strategy (since the wallets were separated · 20 trades, 10 for event strategies, or 6 months)\n";
     match engines(root).and_then(|e| progress(&c, &e, now, &root.join("results/parity"))) {
         Ok(rows) => {
-            if rows.is_empty() { md += "- 격리 이후 청산 거래 없음\n" }
+            if rows.is_empty() { md += "- no closed trades since the wallets were separated\n" }
             for r in &rows { md += &format!("{}\n", r.line()) }
-            brief.push(format!("**판정** 진행 중 {}개", rows.iter().filter(|r| r.going()).count()));
+            brief.push(format!("**Verdicts** in progress: {}", rows.iter().filter(|r| r.going()).count()));
             brief.extend(rows.iter().filter(|r| r.is_forward() || !r.going()).map(|r| r.line().replacen("- ", "• ", 1)));
         }
-        Err(e) => { md += &format!("- ⚠️ 판정 계산 실패: {e}\n"); brief.push(format!("⚠️ 판정 계산 실패: {e}")); bad.push(format!("판정: {e}")) }
+        Err(e) => { md += &format!("- ⚠️ computing the verdicts failed: {e}\n"); brief.push(format!("⚠️ computing the verdicts failed: {e}")); bad.push(format!("verdicts: {e}")) }
     }
-    md += "\n## 결산\n";
+    md += "\n## Settlement\n";
     match settlement(root, &today) {
         Ok((b, short)) => { md += &b; brief.extend(short) }
-        Err(e) => { md += &format!("- ⚠️ 결산을 못 읽음: {e}\n"); brief.push(format!("⚠️ 결산을 못 읽음: {e}")); bad.push(format!("결산: {e}")) }
+        Err(e) => { md += &format!("- ⚠️ could not read the settlement: {e}\n"); brief.push(format!("⚠️ could not read the settlement: {e}")); bad.push(format!("settlement: {e}")) }
     }
 
     Ok(Report { path: root.join(format!("reports/evaluation/{period}_{today}.md")), text: md, brief: clip(&brief), bad })

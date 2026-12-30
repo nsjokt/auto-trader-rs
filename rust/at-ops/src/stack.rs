@@ -12,7 +12,7 @@ const TRADE: [&str; 3] = ["rustdesk", "rustbot", "rustguard"];
 const PROJECT: &str = "autotrader-prod";
 /// 코드가 아닌 것 — 커밋 안 됐어도 배포를 막지 않는다.
 const NOT_CODE: [&str; 5] = ["docs/", ".claude/", "ROADMAP", "RESTART_", "HISTORY"];
-/// 로그의 오류 줄. 우리 프로그램은 등급 없이 한국어로 적는다.
+/// Error lines of a log. Our programs write no level.
 const ERR: [&str; 25] = ["오류", "panicked", "실패", "불일치", "못 받음", "잃음", "안 옴", "안 됨", "데이터 공백", "가격 없음", "한 다리만", "상태 파일:", "refused", "failed", "timed out", "does not match",
     "error", "not received", "lost", "did not arrive", "did not work", "data gap", "no price", "one leg only", "state file:"];      // M106: English words one for one with the Korean ones above (both stay while logs of the last day are still Korean). Not "mismatch": marketdata prints `스냅샷 Copied { … mismatch: [] }` every day — 불일치 needs another English word
 /// 알려진 무해한 줄: 바이낸스 권한 응답 · 기동 직후 이름 풀이(스스로 다시 시도).
@@ -40,21 +40,21 @@ impl Seat {
     fn at(&self, owner: &str, state: &str, now: f64) -> bool { self.v["owner"] == owner && self.v["state"] == state && self.age(now).is_some_and(|a| a < 60.0) }
     fn age(&self, now: f64) -> Option<f64> { Some(now - self.v["now"].as_f64()?) }
     fn trouble(&self, now: f64) -> Option<String> {
-        let state = self.v["state"].as_str().unwrap_or("상태 파일 없음");
+        let state = self.v["state"].as_str().unwrap_or("no status file");
         if let Some(f) = self.v["fault"].as_str() { return Some(format!("{}: {f}", self.name)) }
         if state != "running" { return Some(format!("{}: {state}", self.name)) }
-        (!self.at("rust", "running", now)).then(|| format!("{}: {} · {:.0}초 전", self.name, self.v["owner"], self.age(now).unwrap_or(f64::NAN)))
+        (!self.at("rust", "running", now)).then(|| format!("{}: {} · {:.0} s ago", self.name, self.v["owner"], self.age(now).unwrap_or(f64::NAN)))
     }
 }
 pub struct Seats { pub all: Vec<Seat>, pub desk: Value, specs: BTreeMap<String, Value> }
 impl Seats {
     pub fn trouble(&self, now: f64) -> Vec<String> {
         let mut l: Vec<String> = self.all.iter().filter_map(|s| s.trouble(now)).collect();
-        if self.all.is_empty() { l.push("엔진 명세가 하나도 없음".into()) }
+        if self.all.is_empty() { l.push("not one engine spec".into()) }
         let (d, held) = (&self.desk, |k: &str| self.desk["held"].as_array().is_some_and(|h| h.iter().any(|x| x == k)));
-        if d["now"].as_f64().is_none_or(|t| now - t >= 60.0) { l.push("데스크: 상태가 1분 넘게 안 바뀜".into()) }
-        l.extend(["tell", "account", "alive"].iter().filter(|k| !held(k)).map(|k| format!("데스크: {k} 를 안 맡음")));
-        l.extend(d["errors"].as_object().into_iter().flatten().map(|(k, e)| format!("데스크 {k}: {}", e.as_str().unwrap_or("?"))));
+        if d["now"].as_f64().is_none_or(|t| now - t >= 60.0) { l.push("desk: the state has not changed for more than a minute".into()) }
+        l.extend(["tell", "account", "alive"].iter().filter(|k| !held(k)).map(|k| format!("desk: does not hold {k}")));
+        l.extend(d["errors"].as_object().into_iter().flatten().map(|(k, e)| format!("desk {k}: {}", e.as_str().unwrap_or("?"))));
         l
     }
 }
@@ -68,8 +68,8 @@ impl Ops<'_> {
     /// (HTTP 코드, 본문)
     fn http(&self, method: &str, path: &str) -> Res<(u16, String)> {
         let s = run(Command::new(&self.curl).args(["-q", "-sS", "-m", "30", "-X", method, "-w", "\n%{http_code}", &format!("{}{path}", self.web)]))?;
-        let (body, code) = s.rsplit_once('\n').ok_or("화면: 답이 이상함")?;
-        Ok((code.trim().parse().map_err(|_| "화면: 답이 이상함")?, body.into()))
+        let (body, code) = s.rsplit_once('\n').ok_or("screen: odd answer")?;
+        Ok((code.trim().parse().map_err(|_| "screen: odd answer")?, body.into()))
     }
     fn json(&self, path: &str) -> Res<Value> {
         let (code, body) = self.http("GET", path)?;
@@ -80,14 +80,14 @@ impl Ops<'_> {
     // ── 읽기 ──
     fn state(&self, svc: &str) -> Res<State> {
         let s = self.dk(&["inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.StartedAt}}", &container(svc)])?;
-        let [st, h, n, at] = s.split_whitespace().collect::<Vec<_>>()[..] else { return Err(format!("{svc}: docker inspect 답이 이상함: {s}")) };
-        Ok(State { up: st == "running", health: h.into(), restarts: n.parse().map_err(|_| format!("{svc}: 다시 시작 횟수 {n}"))?, started: at.into() })
+        let [st, h, n, at] = s.split_whitespace().collect::<Vec<_>>()[..] else { return Err(format!("{svc}: odd answer of docker inspect: {s}")) };
+        Ok(State { up: st == "running", health: h.into(), restarts: n.parse().map_err(|_| format!("{svc}: restart count {n}"))?, started: at.into() })
     }
     /// 표준 출력과 오류 출력을 함께.
     fn log(&self, name: &str, since: &str) -> Res<String> {
         let o = Command::new(&self.docker).args(["logs", name, "--since", since]).stdin(Stdio::null()).output().map_err(|e| format!("docker: {e}"))?;
         let s = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
-        if o.status.success() { Ok(s) } else { Err(format!("{name} 로그를 못 읽음: {}", s.trim())) }
+        if o.status.success() { Ok(s) } else { Err(format!("could not read the log of {name}: {}", s.trim())) }
     }
     pub fn seats(&self) -> Res<Seats> {
         let (mut specs, mut st, mut desk) = (BTreeMap::new(), BTreeMap::new(), Value::Null);
@@ -96,7 +96,7 @@ impl Ops<'_> {
             if v.get("held").is_some() { desk = v }
             else if let Some(e) = v["engine"].as_str() { st.insert(e.to_string(), v); }
             else if let Some(n) = v["name"].as_str() { specs.insert(n.to_string(), v); }
-            else { return Err(format!("누구 것인지 모르는 상태·명세 파일: {}", v.to_string().chars().take(120).collect::<String>())) }
+            else { return Err(format!("state or spec files of an unknown owner: {}", v.to_string().chars().take(120).collect::<String>())) }
         }
         let all = specs.iter().filter(|(_, s)| s["runtime"].as_str().is_none_or(|r| r == "rust")).map(|(n, _)| Seat { name: n.clone(), v: st.remove(n).unwrap_or(Value::Null) }).collect();
         Ok(Seats { all, desk, specs })
@@ -105,10 +105,10 @@ impl Ops<'_> {
     fn book(&self) -> Res<(f64, Vec<String>)> {
         let (r, h) = (self.json("/api/reconciliation")?, self.json("/api/health/full")?);
         if let Some(e) = r["trades_error"].as_str().or(h["positions_error"].as_str()) { return Err(e.into()) }
-        let mut l: Vec<String> = r["active_positions_db"].as_array().ok_or("원장의 보유를 못 읽음")?.iter().map(|p| Some(format!("{} {} ${:.2}", p["engine"].as_str()?, p["symbol"].as_str()?, p["size_usd"].as_f64()?))).collect::<Option<_>>().ok_or("원장의 보유에 빈 칸이 있음")?;
-        l.extend(h["positions"].as_array().ok_or("보유를 못 읽음")?.iter().map(|p| p["symbol"].as_str().map(String::from).ok_or("보유에 종목이 없음")).collect::<Result<Vec<_>, _>>()?);
+        let mut l: Vec<String> = r["active_positions_db"].as_array().ok_or("could not read the ledger's holdings")?.iter().map(|p| Some(format!("{} {} ${:.2}", p["engine"].as_str()?, p["symbol"].as_str()?, p["size_usd"].as_f64()?))).collect::<Option<_>>().ok_or("a holding of the ledger has an empty field")?;
+        l.extend(h["positions"].as_array().ok_or("could not read the holdings")?.iter().map(|p| p["symbol"].as_str().map(String::from).ok_or("a holding has no symbol")).collect::<Result<Vec<_>, _>>()?);
         l.sort();
-        Ok((r["risk_capital"].as_f64().ok_or("자본을 못 읽음")?, l))
+        Ok((r["risk_capital"].as_f64().ok_or("could not read the capital")?, l))
     }
 
     // ── 배포 ──
@@ -116,7 +116,7 @@ impl Ops<'_> {
         loop {
             let s = wait_s((self.now)(), minutes);
             if s <= 0.0 || crate::stopped() { return }
-            println!("2시간봉 마감을 피해 {s:.0}초 기다림");
+            println!("waiting {s:.0} s to keep clear of the 2-hour bar close");
             (self.sleep)(s);
         }
     }
@@ -125,9 +125,9 @@ impl Ops<'_> {
     pub fn release(&self, names: &[String]) -> Res<Vec<String>> {
         let svcs = plan(names)?;
         let dirty: Vec<String> = self.git(&["status", "--porcelain"])?.lines().filter(|l| !l.get(3..).is_some_and(|p| NOT_CODE.iter().any(|n| p.starts_with(n)))).take(10).map(String::from).collect();
-        if !dirty.is_empty() { return Err(format!("커밋 안 된 코드가 있다 — 배포본은 커밋된 것이어야 한다:\n{}", dirty.join("\n"))) }
+        if !dirty.is_empty() { return Err(format!("there is code that is not committed — only committed code is released:\n{}", dirty.join("\n"))) }
         let sha = self.git(&["rev-parse", "HEAD"])?.trim().to_string();
-        println!("배포 {}: {}", &sha[..8], svcs.join(" → "));
+        println!("release {}: {}", &sha[..8], svcs.join(" → "));
         let built = format!("{}Z", &at_runtime::replay::iso_naive(((self.now)() * 1e6) as i64)[..19]);
         let dc = |a: &[&str]| -> Res<String> {
             run(Command::new(&self.docker).args(["compose", "-p", PROJECT, "--env-file", ".env.prod"]).args(a).current_dir(&self.root).env("GIT_SHA", &sha).env("BUILD_TIME", &built))
@@ -135,32 +135,32 @@ impl Ops<'_> {
         // 되돌릴 이름: 지금 도는 이미지에 :prev 를 붙인다. 빌드 앞이어야 한다 — 새 빌드가 :latest 를 가져가면 이름 잃은 옛 이미지는 그 자리에서 지워진다(containerd 저장소)
         for s in &svcs {
             match self.dk(&["inspect", "-f", "{{.Image}} {{range .Config.Env}}{{.}} {{end}}", &container(s)]) {
-                Ok(x) if x.contains(&format!(" GIT_SHA={sha} ")) => println!("{s}: 이미 이 코드가 돈다 — 앞 이미지 이름표를 그대로 둔다"),      // 옮기면 되돌릴 앞 코드가 사라진다
-                Ok(x) if self.dk(&["image", "inspect", "-f", "{{.Id}}", &failed(s)]).is_ok_and(|id| x.split_whitespace().next() == Some(id.trim())) => println!("{s}: 도는 것은 끝까지 못 간 배포의 이미지다 — :prev 는 그 앞 것 그대로"),      // 표가 없으면 오류로 답한다 = 실패한 배포가 아니다
+                Ok(x) if x.contains(&format!(" GIT_SHA={sha} ")) => println!("{s}: this code runs already — the tag of the previous image stays where it is"),      // moving it would lose the previous code to go back to
+                Ok(x) if self.dk(&["image", "inspect", "-f", "{{.Id}}", &failed(s)]).is_ok_and(|id| x.split_whitespace().next() == Some(id.trim())) => println!("{s}: the running image is of a release that did not finish — :prev stays on the one before"),      // without the tag docker answers with an error = not a failed release
                 Ok(x) if x.starts_with("sha256:") => match self.dk(&["tag", x.split_whitespace().next().unwrap_or_default(), &format!("{PROJECT}-{s}:prev")]) {
-                    Err(e) if e.contains("No such image") => println!("{s}: 도는 이미지가 저장소에 없어 :prev 는 더 앞 것 그대로다 — 되돌리려면 그 커밋에서 다시 빌드"),      // 앞 배포가 빌드 뒤에 멈춘 경우. 막으면 배포할 길이 없다
-                    r => { r.map_err(|e| format!("{s} 앞 이미지에 이름표 — {e}"))?; }
+                    Err(e) if e.contains("No such image") => println!("{s}: the running image is not in the store, :prev stays on an older one — to go back, build that commit again"),      // the last release stopped after the build. Refusing here would leave no way to release
+                    r => { r.map_err(|e| format!("{s} tag on the previous image — {e}"))?; }
                 },
-                Ok(_) => return Err(format!("{s}: 지금 이미지를 못 읽음")),      // 답에 환경변수가 있어 적지 않는다
-                Err(e) if ["no such object", "no such container"].iter().any(|n| e.to_lowercase().contains(n)) => println!("{s}: 도는 것이 없어 앞 이미지 이름표를 못 붙임({e})"),
-                Err(e) => return Err(format!("{s}: 지금 이미지를 못 읽음 — {e}")),
+                Ok(_) => return Err(format!("{s}: could not read the present image")),      // the answer holds environment variables, so it is not written out
+                Err(e) if ["no such object", "no such container"].iter().any(|n| e.to_lowercase().contains(n)) => println!("{s}: nothing is running, so the previous image could not be tagged ({e})"),
+                Err(e) => return Err(format!("{s}: could not read the present image — {e}")),
             }
         }
         let mut a = vec!["build"];
         a.extend(&svcs);
-        dc(&a).map_err(|e| format!("빌드 — {e}"))?;      // 멈추는 시간을 줄이려고 먼저 모두 빌드
+        dc(&a).map_err(|e| format!("build — {e}"))?;      // all are built first, to keep the time down short
         self.wait(8.0);
         let before = self.book();
-        // 새 이미지로 백업한다 — 지금 도는 컨테이너가 옛 배선이어도 된다
-        println!("{}", dc(&["run", "--rm", "--no-deps", "-T", "scheduler", "at-jobs", "backup"]).map_err(|e| format!("원장 백업 — {e}"))?.trim());
+        // the backup is made with the new image — the running container may still have the old wiring
+        println!("{}", dc(&["run", "--rm", "--no-deps", "-T", "scheduler", "at-jobs", "backup"]).map_err(|e| format!("ledger backup — {e}"))?.trim());
         for (i, s) in svcs.iter().enumerate() {
-            let r = dc(&["up", "-d", "--no-deps", s]).map_err(|e| format!("{s} 올리기 — {e}")).and_then(|_| if *s == "rustdesk" { self.specs_written().map_err(|e| format!("엔진 명세 — {e} (나머지는 올리지 않음)")) } else { Ok(()) });
+            let r = dc(&["up", "-d", "--no-deps", s]).map_err(|e| format!("starting {s} — {e}")).and_then(|_| if *s == "rustdesk" { self.specs_written().map_err(|e| format!("engine specs — {e} (the rest is not started)")) } else { Ok(()) });
             let Err(e) = r else { continue };
             // 여기까지 갈린 것은 되돌릴 판이 아니다 → 표를 달아 다음 배포가 :prev 를 그리로 옮기지 않게
             let lost: Vec<String> = svcs[..=i].iter().filter_map(|s| self.dk(&["inspect", "-f", "{{.Image}}", &container(s)]).and_then(|x| self.dk(&["tag", x.trim(), &failed(s)])).err().map(|e| format!("{s}: {e}"))).collect();
-            return Err(if lost.is_empty() { e } else { format!("{e} · 실패한 이미지에 표를 못 닮({}) — 다음 배포 전에 :prev 를 확인", lost.join(" · ")) })
+            return Err(if lost.is_empty() { e } else { format!("{e} · could not tag the failed image ({}) — check :prev before the next release", lost.join(" · ")) })
         }
-        for s in &svcs { if let Err(e) = self.dk(&["rmi", &failed(s)]) { if !e.to_lowercase().contains("no such image") { println!("{s}: 실패 표를 못 뗌 — {e}") } } }
+        for s in &svcs { if let Err(e) = self.dk(&["rmi", &failed(s)]) { if !e.to_lowercase().contains("no such image") { println!("{s}: could not take the tag of the failed release off — {e}") } } }
         if svcs.len() == SERVICES.len() { self.retire()? }      // 배선에서 빠진 옛 서비스는 새것이 다 뜬 뒤에 멈춘다
         let up = (self.now)();
         let mut bad = self.settle_down(180.0);
@@ -169,9 +169,9 @@ impl Ops<'_> {
         bad.extend(self.config_gap());
         bad.extend(self.web_ok());
         match (before, self.book()) {
-            (Ok(a), Ok(b)) if a.1 == b.1 && (a.0 - b.0).abs() < 0.01 => println!("자본 ${:.2} · 보유 {}개 — 앞뒤 같음", b.0, b.1.len()),
-            (Ok(a), Ok(b)) => bad.push(format!("자본·보유가 앞뒤 다름(그 사이 닫히거나 열린 거래인지 확인): ${:.2} {:?} → ${:.2} {:?}", a.0, a.1, b.0, b.1)),
-            (a, b) => bad.push(format!("자본·보유의 앞뒤를 못 견줌: {}", a.err().or(b.err()).unwrap_or_default())),
+            (Ok(a), Ok(b)) if a.1 == b.1 && (a.0 - b.0).abs() < 0.01 => println!("capital ${:.2} · holdings {} — the same before and after", b.0, b.1.len()),
+            (Ok(a), Ok(b)) => bad.push(format!("capital or holdings differ before and after (check whether a trade closed or opened in between): ${:.2} {:?} → ${:.2} {:?}", a.0, a.1, b.0, b.1)),
+            (a, b) => bad.push(format!("could not compare capital and holdings before and after: {}", a.err().or(b.err()).unwrap_or_default())),
         }
         Ok(bad)
     }
@@ -187,9 +187,9 @@ impl Ops<'_> {
         };
         loop {
             let have = match self.seats() { Ok(s) => s.specs, Err(e) if (self.now)() > until => return Err(e), Err(_) => { (self.sleep)(5.0); continue } };      // 막 뜬 데스크 — 시간 안에서 다시 본다
-            let left: Vec<&str> = want.iter().filter_map(|w| { let n = w["name"].as_str().unwrap_or("이름 없는 명세"); (have.get(n) != Some(w)).then_some(n) }).collect();
+            let left: Vec<&str> = want.iter().filter_map(|w| { let n = w["name"].as_str().unwrap_or("a spec without a name"); (have.get(n) != Some(w)).then_some(n) }).collect();
             if left.is_empty() { break }
-            if (self.now)() > until { return Err(format!("안 써짐: {}", left.join(", "))) }
+            if (self.now)() > until { return Err(format!("could not be written: {}", left.join(", "))) }
             (self.sleep)(5.0);
         }
         let log = self.log(&container("rustdesk"), &self.state("rustdesk")?.started)?;
@@ -202,7 +202,7 @@ impl Ops<'_> {
     }
     fn retire(&self) -> Res<()> {
         for n in self.strangers()? {
-            println!("배선에서 빠진 {n} 을 멈추고 지운다(이미지와 볼륨은 남는다)");
+            println!("stopping and removing {n}, which is no longer in the wiring (images and volumes stay)");
             self.dk(&["stop", &n])?;
             self.dk(&["rm", &n])?;
         }
@@ -212,7 +212,7 @@ impl Ops<'_> {
     fn settle_down(&self, secs: f64) -> Vec<String> {
         let until = (self.now)() + secs;
         loop {
-            let bad = match self.seats() { Ok(s) => { let b = s.trouble((self.now)()); if b.is_empty() { println!("엔진 {}개 모두 운영", s.all.len()) } b } Err(e) => vec![e] };
+            let bad = match self.seats() { Ok(s) => { let b = s.trouble((self.now)()); if b.is_empty() { println!("all {} engines running", s.all.len()) } b } Err(e) => vec![e] };
             if bad.is_empty() || (self.now)() > until || crate::stopped() { return bad }
             (self.sleep)(10.0);
         }
@@ -226,21 +226,21 @@ impl Ops<'_> {
         };
         let mut bad = vec![];
         if !s.up || !["healthy", "none"].contains(&s.health.as_str()) { bad.push(format!("{svc}: {}", if s.up { &s.health } else { "stopped" })) }
-        if s.restarts > 0 { bad.push(format!("{svc}: 다시 시작 {}번", s.restarts)) }
+        if s.restarts > 0 { bad.push(format!("{svc}: restarted {} times", s.restarts)) }
         let have = self.inside(svc, "echo $GIT_SHA")?;
-        if have.trim() != sha { bad.push(format!("{svc}: 옛 코드 {}", have.trim())) }
+        if have.trim() != sha { bad.push(format!("{svc}: old code {}", have.trim())) }
         let log = self.log(&container(svc), &s.started)?;
         let e: Vec<&str> = errors(&log).into_iter().filter(|l| !l.contains("marketdata:8090")).collect();      // 같이 올린 시세 서비스가 뜨는 몇 초. 오래가면 엔진 상태로 남는다
-        println!("{svc}: {} · 시작 {} · 오류 줄 {}", s.health, s.started.get(..19).unwrap_or("?"), e.len());
+        println!("{svc}: {} · started {} · error lines {}", s.health, s.started.get(..19).unwrap_or("?"), e.len());
         for l in e.iter().take(5) { println!("    {}", l.chars().take(200).collect::<String>()) }
-        if !e.is_empty() { bad.push(format!("{svc}: 오류 줄 {}", e.len())) }
+        if !e.is_empty() { bad.push(format!("{svc}: error lines {}", e.len())) }
         Ok(bad)
     }
     /// 화면이 뜨고, 토큰 없는 제어는 막히나(200 = 누구나 누른다 · 503 = 서버에 토큰이 없어 정지도 안 듣는다).
     fn web_ok(&self) -> Vec<String> {
         [("GET", "/app/", 200), ("POST", "/api/risk/state?state=x", 401)].iter().filter_map(|(m, p, want)| match self.http(m, p) {
             Ok((c, _)) if c == *want => { println!("{m} {p} = {c}"); None }
-            Ok((c, _)) => Some(format!("{m} {p} = {c}({want} 이어야 함)")),
+            Ok((c, _)) => Some(format!("{m} {p} = {c} (must be {want})")),
             Err(e) => Some(format!("{m} {p}: {e}")),
         }).collect()
     }
@@ -249,16 +249,16 @@ impl Ops<'_> {
     /// rustbot 을 90초 멈춰 rustguard 가 손절·청산을 이어받고 돌려주는지. 신호가 와도 rustbot 은 다시 켠다.
     pub fn drill(&self) -> Res<Vec<String>> {
         self.wait(8.0);
-        if crate::stopped() { return Err("멈춤 신호 — 아무것도 하지 않음".into()) }
+        if crate::stopped() { return Err("stop signal — nothing is done".into()) }
         let coin = |s: &Seats, who: &str, st: &str| -> BTreeSet<String> { s.all.iter().filter(|e| e.v["equity"] != true && e.at(who, st, (self.now)())).map(|e| e.name.clone()).collect() };      // 주식은 하루 한 번 판단이라 이어받을 것이 없다
         let mine = coin(&self.seats()?, "rust", "running");
-        if mine.is_empty() { return Err("rustbot 이 운영 중인 자리가 없다".into()) }
+        if mine.is_empty() { return Err("there is no engine that rustbot is running".into()) }
         let bot = container("rustbot");
         let during = self.dk(&["stop", &bot]).and_then(|_| { (self.sleep)(90.0); self.seats() });
-        self.dk(&["start", &bot]).map_err(|e| format!("rustbot 을 다시 못 켬 — 손으로 `docker start {bot}`: {e}"))?;
+        self.dk(&["start", &bot]).map_err(|e| format!("could not start rustbot again — by hand `docker start {bot}`: {e}"))?;
         let took = coin(&during?, "rustguard", "covering");
-        println!("멈춘 동안 이어받음 {}/{}", took.len(), mine.len());
-        let mut bad: Vec<String> = mine.difference(&took).map(|e| format!("이어받지 않음 {e}")).collect();
+        println!("taken over while it was stopped {}/{}", took.len(), mine.len());
+        let mut bad: Vec<String> = mine.difference(&took).map(|e| format!("not taken over {e}")).collect();
         bad.extend(self.settle_down(180.0));      // 돌아오지 않은 자리는 주인이 rust 가 아니라 여기서 걸린다
         Ok(bad)
     }
@@ -266,26 +266,26 @@ impl Ops<'_> {
     // ── 보기 ──
     pub fn logs(&self, since: &str) -> Res<Vec<String>> {
         let ps = self.dk(&["ps", "--filter", &format!("name={PROJECT}-"), "--format", "{{.Names}}"])?;
-        let mut bad: Vec<String> = SERVICES.iter().filter(|s| !ps.lines().any(|n| n == container(s))).map(|s| format!("{s}: 도는 컨테이너가 없어 로그를 못 봄")).collect();
+        let mut bad: Vec<String> = SERVICES.iter().filter(|s| !ps.lines().any(|n| n == container(s))).map(|s| format!("{s}: no running container, so no log to look at")).collect();
         for n in ps.lines() {
             let log = self.log(n, since)?;
             let mut l: BTreeMap<String, usize> = BTreeMap::new();
             for e in errors(&log) { *l.entry(mask(e)).or_default() += 1 }
             let (sum, svc) = (l.values().sum::<usize>(), n.trim_start_matches(PROJECT).trim_start_matches('-').trim_end_matches("-1"));
-            println!("{svc}: 오류 {sum} · 다시 시작 {}", self.dk(&["inspect", "-f", "{{.RestartCount}}", n])?.trim());
+            println!("{svc}: errors {sum} · restarts {}", self.dk(&["inspect", "-f", "{{.RestartCount}}", n])?.trim());
             let mut l: Vec<_> = l.into_iter().collect();
             l.sort_by_key(|x| std::cmp::Reverse(x.1));
             for (t, k) in l.iter().take(5) { println!("    {k}× {t}") }
-            if sum > 0 { bad.push(format!("{svc} 오류 {sum}")) }
+            if sum > 0 { bad.push(format!("{svc} errors {sum}")) }
         }
         Ok(bad)
     }
     /// 설정은 이미지마다 구워진다 → 매매만 올리면 예약 작업(대조 감시)과 화면은 옛 설정으로 돈다. 반환 = 데스크와 설정이 다른 서비스.
     fn config_gap(&self) -> Vec<String> {
         // config/private.yaml (M107.2) is hashed too when the image has it — `ls` prints nothing in the public shape
-        let sum = |s: &str| self.inside(s, "sha256sum /app/config.yaml $(ls /app/config/private.yaml 2>/dev/null)").and_then(|t| { let h: Vec<&str> = t.lines().filter_map(|l| l.split_whitespace().next()).collect(); if !h.is_empty() && h.iter().all(|h| h.len() == 64) { Ok(h.join(" ")) } else { Err(format!("설정 해시가 이상함: {t:?}")) } });
-        let desk = match sum("rustdesk") { Ok(h) => h, Err(e) => return vec![format!("rustdesk: 설정을 못 봄 — {e}")] };
-        ["rustbot", "rustguard", "scheduler", "dashboard"].iter().filter_map(|s| match sum(s) { Ok(h) if h == desk => None, Ok(_) => Some(format!("{s}: 설정(config.yaml)이 데스크와 다르다 — 함께 올린다")), Err(e) => Some(format!("{s}: 설정을 못 봄 — {e}")) }).collect()
+        let sum = |s: &str| self.inside(s, "sha256sum /app/config.yaml $(ls /app/config/private.yaml 2>/dev/null)").and_then(|t| { let h: Vec<&str> = t.lines().filter_map(|l| l.split_whitespace().next()).collect(); if !h.is_empty() && h.iter().all(|h| h.len() == 64) { Ok(h.join(" ")) } else { Err(format!("odd config hash: {t:?}")) } });
+        let desk = match sum("rustdesk") { Ok(h) => h, Err(e) => return vec![format!("rustdesk: could not look at the config — {e}")] };
+        ["rustbot", "rustguard", "scheduler", "dashboard"].iter().filter_map(|s| match sum(s) { Ok(h) if h == desk => None, Ok(_) => Some(format!("{s}: its config.yaml differs from the desk's — released with it")), Err(e) => Some(format!("{s}: could not look at the config — {e}")) }).collect()
     }
     /// 컨테이너 → 엔진 → 화면의 점검 항목(빨강·노랑). 화면이 죽어도 앞의 둘은 나온다.
     pub fn status(&self) -> Res<Vec<String>> {
@@ -293,55 +293,55 @@ impl Ops<'_> {
         for s in SERVICES {
             match self.state(s) {
                 Ok(x) if x.up && x.health != "unhealthy" => {
-                    println!("{s:<13} {} · 시작 {} · 다시 시작 {}", if x.health == "none" { "도는 중" } else { &x.health }, x.started.get(..16).unwrap_or("?"), x.restarts);
-                    // 횟수는 새로 만들 때까지 남는다 → 하루 안에 죽은 적이 있을 때만 문제로 센다
-                    let age = x.started.get(..19).ok_or_else(|| "모양이 다름".to_string()).and_then(at_runtime::replay::parse_iso).map(|t| now - t as f64 / 1e6);
-                    match age { Err(e) => bad.push(format!("{s}: 시작한 때를 못 읽음 {} — {e}", x.started)), Ok(a) if x.restarts > 0 && a < 86400.0 => bad.push(format!("{s}: 다시 시작 {}번, 마지막 {:.1}시간 전", x.restarts, a / 3600.0)), _ => {} }
+                    println!("{s:<13} {} · started {} · restarts {}", if x.health == "none" { "up" } else { &x.health }, x.started.get(..16).unwrap_or("?"), x.restarts);
+                    // the count stays until it is made anew → a problem only when it died within the last day
+                    let age = x.started.get(..19).ok_or_else(|| "odd shape".to_string()).and_then(at_runtime::replay::parse_iso).map(|t| now - t as f64 / 1e6);
+                    match age { Err(e) => bad.push(format!("{s}: could not read when it started {} — {e}", x.started)), Ok(a) if x.restarts > 0 && a < 86400.0 => bad.push(format!("{s}: restarted {} times, the last {:.1} hours ago", x.restarts, a / 3600.0)), _ => {} }
                 }
                 Ok(x) => bad.push(format!("{s}: {}", if x.up { "unhealthy" } else { "stopped" })),
-                Err(e) => bad.push(format!("{s}: 컨테이너를 못 봄 — {e}")),
+                Err(e) => bad.push(format!("{s}: could not look at the container — {e}")),
             }
         }
         bad.extend(self.config_gap());
-        bad.extend(self.strangers()?.into_iter().map(|n| format!("배선에 없는 컨테이너 {n}")));
+        bad.extend(self.strangers()?.into_iter().map(|n| format!("a container that is not in the wiring {n}")));
         match self.seats() {
             Ok(s) => {
                 for e in &s.all {
                     let v = &e.v;
                     let held: Vec<&str> = v["open"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                    println!("{:<36} {} {:.0}초 전 · ${:.2} · 보유 {}{}", e.name, v["state"].as_str().unwrap_or("?"), e.age(now).unwrap_or(f64::NAN), v["engine_capital"].as_f64().unwrap_or(f64::NAN), if held.is_empty() { "없음".into() } else { held.join(",") }, v["entry_block"].as_str().map_or(String::new(), |b| format!(" · 막힘 {b}")));
+                    println!("{:<36} {} {:.0} s ago · ${:.2} · holdings {}{}", e.name, v["state"].as_str().unwrap_or("?"), e.age(now).unwrap_or(f64::NAN), v["engine_capital"].as_f64().unwrap_or(f64::NAN), if held.is_empty() { "none".into() } else { held.join(",") }, v["entry_block"].as_str().map_or(String::new(), |b| format!(" · blocked {b}")));
                 }
                 bad.extend(s.trouble(now));
             }
             Err(e) => bad.push(e),
         }
         match self.json("/api/v2/ops") {
-            Ok(o) if !o["items"].is_array() => bad.push("화면: 점검 항목을 못 읽음".into()),
+            Ok(o) if !o["items"].is_array() => bad.push("screen: could not read the checks".into()),
             Ok(o) => for i in o["items"].as_array().into_iter().flatten().filter(|i| i["level"] == "red" || i["level"] == "yellow") {
                 let t = format!("{} {} — {}", i["section"].as_str().unwrap_or(""), i["label"].as_str().unwrap_or(""), i["detail"].as_str().unwrap_or(""));
-                if i["level"] == "red" { bad.push(t) } else { println!("주의 {t}") }
+                if i["level"] == "red" { bad.push(t) } else { println!("note {t}") }
             },
-            Err(e) => bad.push(format!("화면: {e}")),
+            Err(e) => bad.push(format!("screen: {e}")),
         }
-        match self.json("/api/health/full") { Ok(h) if !h["trades_today"]["count"].is_number() => bad.push(format!("화면: 닫힌 거래를 못 읽음 {}", h["trades_error"])), Ok(h) => println!("닫힌 거래 24시간 {}건 ${}", h["trades_today"]["count"], h["trades_today"]["pnl_usd"]), Err(e) => bad.push(format!("화면: {e}")) }
+        match self.json("/api/health/full") { Ok(h) if !h["trades_today"]["count"].is_number() => bad.push(format!("screen: could not read the closed trades {}", h["trades_error"])), Ok(h) => println!("closed trades in 24 hours {} ${}", h["trades_today"]["count"], h["trades_today"]["pnl_usd"]), Err(e) => bad.push(format!("screen: {e}")) }
         match run(Command::new("df").args(["-k", "/"])).and_then(|t| free_gb(&t)) {
-            Ok(g) => { println!("맥 디스크 여유 {g:.0}GB"); if g < DISK_GB { bad.push(format!("맥 디스크 여유 {g:.1}GB — {DISK_GB:.0}GB 아래면 도커가 멈출 수 있다. 끝난 작업 폴더의 rust/target 부터 비운다")) } }
-            Err(e) => bad.push(format!("맥 디스크를 못 잼 — {e}")),
+            Ok(g) => { println!("free disk space of the Mac {g:.0}GB"); if g < DISK_GB { bad.push(format!("free disk space of the Mac {g:.1}GB — below {DISK_GB:.0}GB Docker may stop. Empty rust/target of finished working folders first")) } }
+            Err(e) => bad.push(format!("could not measure the Mac's disk — {e}")),
         }
         // 맥이 깬 직후에는 상태가 잠깐 낡아 보인다(안내일 뿐 — 못 읽으면 안내만 빠진다)
         let woke = run(Command::new("sysctl").args(["-n", "kern.waketime"])).ok().and_then(|s| s.split("sec = ").nth(1)?.split(',').next()?.trim().parse::<f64>().ok());
-        if let Some(m) = woke.map(|t| (now - t) / 60.0).filter(|m| (0.0..15.0).contains(m)) { println!("맥이 {m:.0}분 전에 깼다 — 15분은 기다렸다가 다시 본다") }
+        if let Some(m) = woke.map(|t| (now - t) / 60.0).filter(|m| (0.0..15.0).contains(m)) { println!("the Mac woke up {m:.0} minutes ago — wait 15 minutes, then look again") }
         Ok(bad)
     }
 }
 
 /// 이보다 적게 남으면 실패. 12-27: 끝난 작업 폴더들의 빌드 결과물 24GB 로 4GB 까지 내려갔는데 아무도 몰랐다.
 pub const DISK_GB: f64 = 10.0;
-/// `df -k` 답의 남은 용량(GB) — 넷째 칸.
-pub fn free_gb(df: &str) -> Res<f64> { df.lines().nth(1).and_then(|l| l.split_whitespace().nth(3)?.parse::<f64>().ok()).map(|k| k / 1048576.0).ok_or_else(|| format!("df 답을 못 읽음: {df:?}")) }
+/// Free space (GB) in the answer of `df -k` — the fourth field.
+pub fn free_gb(df: &str) -> Res<f64> { df.lines().nth(1).and_then(|l| l.split_whitespace().nth(3)?.parse::<f64>().ok()).map(|k| k / 1048576.0).ok_or_else(|| format!("could not read the answer of df: {df:?}")) }
 
-/// 이어 붙은 JSON 여러 개.
-pub fn stream(s: &str) -> Res<Vec<Value>> { serde_json::Deserializer::from_str(s).into_iter().collect::<Result<_, _>>().map_err(|e| format!("상태·명세 파일: {e}")) }
+/// Several JSON values written one after another.
+pub fn stream(s: &str) -> Res<Vec<Value>> { serde_json::Deserializer::from_str(s).into_iter().collect::<Result<_, _>>().map_err(|e| format!("state or spec file: {e}")) }
 /// 두 자리 넘는 숫자를 # 로 — 시각·가격만 다른 같은 줄을 묶는다.
 fn mask(l: &str) -> String {
     let (mut out, mut c) = (String::new(), l.chars().peekable());
@@ -351,8 +351,8 @@ fn mask(l: &str) -> String {
     out.chars().take(200).collect()
 }
 pub fn plan(names: &[String]) -> Res<Vec<&'static str>> {
-    if names.is_empty() { return Err(format!("서비스 이름을 준다: {} | all", SERVICES.join(" "))) }
-    if let Some(x) = names.iter().find(|n| *n != "all" && !SERVICES.contains(&n.as_str())) { return Err(format!("모르는 서비스 {x} — {} | all", SERVICES.join(" "))) }
+    if names.is_empty() { return Err(format!("a service name is needed: {} | all", SERVICES.join(" "))) }
+    if let Some(x) = names.iter().find(|n| *n != "all" && !SERVICES.contains(&n.as_str())) { return Err(format!("unknown service {x} — {} | all", SERVICES.join(" "))) }
     let has = |s: &str| names.iter().any(|n| n == s || n == "all");
     let trade = TRADE.iter().any(|s| has(s));
     Ok(SERVICES.into_iter().filter(|s| has(s) || (trade && TRADE.contains(s))).collect())
@@ -362,24 +362,24 @@ pub fn plan(names: &[String]) -> Res<Vec<&'static str>> {
 pub fn backup_check(dir: &Path, now: f64, hours: f64) -> Res<String> {
     let mut l: Vec<PathBuf> = crate::ls(dir)?.into_iter().filter(|p| p.to_string_lossy().ends_with(".tar.gz")).collect();
     l.sort();
-    let last = l.last().ok_or_else(|| format!("{}: 백업이 하나도 없음", dir.display()))?;
+    let last = l.last().ok_or_else(|| format!("{}: not one backup", dir.display()))?;
     let name = last.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let at = std::fs::metadata(last).and_then(|m| m.modified()).map_err(|e| format!("{name}: {e}"))?.duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = (now - at) / 3600.0;
-    if age > hours { return Err(format!("마지막 백업 {name} 이 {age:.0}시간 전 — 하루 한 번(scheduler 의 at-jobs backup)이 멈췄다")) }
+    if age > hours { return Err(format!("the last backup {name} is {age:.0} hours old — the daily one (at-jobs backup of the scheduler) has stopped")) }
     let tmp = std::env::temp_dir().join(format!("at_ops_backup_{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let r = run(Command::new("tar").arg("-xzf").arg(last).arg("-C").arg(&tmp)).and_then(|_| {
         ["trades.db", "paper_state.db"].iter().map(|f| {
-            let e = |x: rusqlite::Error| format!("{name} 의 {f}: {x}");
+            let e = |x: rusqlite::Error| format!("{name}, {f}: {x}");
             let c = rusqlite::Connection::open_with_flags(tmp.join(f), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(e)?;
             let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(e)?;
-            if ok != "ok" { return Err(format!("{name} 의 {f} 이 깨짐: {ok}")) }
+            if ok != "ok" { return Err(format!("{name}: {f} is broken: {ok}")) }
             let n: i64 = c.query_row(&format!("SELECT COUNT(*) FROM {}", if *f == "trades.db" { "trades" } else { "paper_state" }), [], |r| r.get(0)).map_err(e)?;
-            if n == 0 { return Err(format!("{name} 의 {f} 에 줄이 하나도 없음")) }
-            Ok(format!("{f} {n}줄"))
+            if n == 0 { return Err(format!("{name}: {f} has not one row")) }
+            Ok(format!("{f} {n} rows"))
         }).collect::<Res<Vec<_>>>()
     });
     std::fs::remove_dir_all(&tmp).ok();      // 임시 폴더 — 남아도 판정은 같다
-    Ok(format!("{name} · {age:.1}시간 전 · {} · 보관 {}개", r?.join(" · "), l.len()))
+    Ok(format!("{name} · {age:.1} hours ago · {} · kept {}", r?.join(" · "), l.len()))
 }

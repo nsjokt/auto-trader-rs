@@ -59,23 +59,23 @@ fn shell(c: &str) -> Option<String> {
     let script = c.split(|x: char| x.is_whitespace() || ";|&".contains(x)).any(|w| { let b = base(w); python(&b) || ["node", "nodejs", "ts-node", "tsx", "bun", "deno", "ruby", "perl"].contains(&b.as_str()) })
         && c.split(|x: char| x.is_whitespace() || "'\"(),;`".contains(x)).any(&cfg)
         && (c.match_indices("write").any(|(i, _)| !c[..i].ends_with(|x: char| x.is_alphanumeric())) || ["'w'", "\"w\"", "'a'", "\"a\"", "'r+'", "\"r+\"", "dump("].iter().any(|w| c.contains(w)));
-    (written || script).then(|| "셸로 config.yaml·.env 를 고침(무엇이 바뀌는지 미리 알 수 없음)".into())
+    (written || script).then(|| "config.yaml or .env changed from the shell (what changes cannot be known beforehand)".into())
 }
 /// 물어야 할 까닭. 없으면 None. 편집은 앞뒤 파일 전체를 견줘 위험한 줄이 달라질 때만(문맥으로 따라온 같은 줄은 지나간다).
 pub fn guard(d: &Value) -> Res<Option<String>> {
-    let (tool, i) = (d["tool_name"].as_str().ok_or("tool_name 없음")?, d["tool_input"].as_object().ok_or("tool_input 이 묶음이 아님")?);
-    let s = |v: &Value, k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("{tool}: {k} 없음"));
+    let (tool, i) = (d["tool_name"].as_str().ok_or("no tool_name")?, d["tool_input"].as_object().ok_or("tool_input is not an object")?);
+    let s = |v: &Value, k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("{tool}: no {k}"));
     let input = &d["tool_input"];
     if tool == "Bash" { return Ok(shell(&s(input, "command")?)) }
     if !["Edit", "MultiEdit", "Write"].contains(&tool) { return Ok(None) }
     let mut old = match i.get("file_path").and_then(Value::as_str).map(std::fs::read) {
         Some(Ok(b)) => String::from_utf8_lossy(&b).into_owned(),
-        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("고칠 파일을 못 읽음: {e}")),
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("could not read the file to edit: {e}")),
         _ => String::new(),      // 새 파일
     };
     let mut new = old.clone();
     if tool == "Write" { new = s(input, "content")? } else {
-        let l = if tool == "MultiEdit" { input["edits"].as_array().cloned().ok_or("edits 없음")? } else { vec![input.clone()] };
+        let l = if tool == "MultiEdit" { input["edits"].as_array().cloned().ok_or("no edits")? } else { vec![input.clone()] };
         for e in &l {
             let (a, b) = (s(e, "old_string")?, s(e, "new_string")?);
             if !a.is_empty() && new.contains(&a) { new = if e["replace_all"] == true { new.replace(&a, &b) } else { new.replacen(&a, &b, 1) } }
@@ -85,7 +85,7 @@ pub fn guard(d: &Value) -> Res<Option<String>> {
     let (a, b) = (lines(&old), lines(&new));
     if a == b { return Ok(None) }
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();      // 처음 달라지는 줄을 보인다
-    let at = |l: &[String]| l.get(same).cloned().unwrap_or("(없음)".into());
+    let at = |l: &[String]| l.get(same).cloned().unwrap_or("(nothing)".into());
     Ok(Some(format!("{} → {}", at(&a), at(&b)).chars().take(200).collect()))
 }
 
@@ -93,45 +93,45 @@ pub fn guard(d: &Value) -> Res<Option<String>> {
 /// 밖의 명령 하나. 매달리면 끊는다 — 훅이 세션을 붙잡지 않게(도커가 멈춘 날).
 fn ask(root: &Path, c: &[&str], s: u64) -> Res<String> {
     let mut p = Command::new(c[0]).args(&c[1..]).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", c[0]))?;
-    let (mut o, mut e) = (p.stdout.take().ok_or("출력 없음")?, p.stderr.take().ok_or("출력 없음")?);
+    let (mut o, mut e) = (p.stdout.take().ok_or("no output")?, p.stderr.take().ok_or("no output")?);
     let err = std::thread::spawn(move || { let mut b = vec![]; e.read_to_end(&mut b).map(|_| b) });
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let mut b = vec![]; let r = o.read_to_end(&mut b).map(|_| b); tx.send(r).ok(); });      // 받는 쪽이 이미 떠났으면 버린다
     let Ok(out) = rx.recv_timeout(Duration::from_secs(s)) else {
-        p.kill().and_then(|_| p.wait()).map_err(|x| format!("{}: {s}초 동안 답이 없는데 끊지도 못함: {x}", c[0]))?;
-        return Err(format!("{}: {s}초 동안 답이 없음", c[0]))
+        p.kill().and_then(|_| p.wait()).map_err(|x| format!("{}: no answer for {s} s and could not be cut off either: {x}", c[0]))?;
+        return Err(format!("{}: no answer for {s} s", c[0]))
     };
     let (st, out) = (p.wait().map_err(|x| x.to_string())?, out.map_err(|x| x.to_string())?);
     if st.success() { return Ok(String::from_utf8_lossy(&out).trim_end().to_string()) }
-    let b = err.join().map_err(|_| "오류 출력을 못 읽음")?.map_err(|x| x.to_string())?;
+    let b = err.join().map_err(|_| "could not read the error output")?.map_err(|x| x.to_string())?;
     Err(format!("{} {st}: {}", c[0], String::from_utf8_lossy(&b).trim().chars().take(200).collect::<String>()))
 }
 fn containers(root: &Path) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let exe = ["/usr/local/bin/docker".to_string(), "/opt/homebrew/bin/docker".into(), format!("{home}/.orbstack/bin/docker"), "/usr/bin/docker".into()].into_iter().find(|p| Path::new(p).exists()).unwrap_or("docker".into());      // 훅의 PATH 는 짧다
     match ask(root, &[&exe, "ps", "-a", "--filter", "label=com.docker.compose.project=autotrader-prod", "--format", "{{.Label \"com.docker.compose.service\"}}: {{.Status}}"], 5) {
-        Err(e) => format!("❔ 컨테이너 상태를 못 읽음 — {e}"),
-        Ok(o) if o.is_empty() => "⚠️ autotrader-prod 컨테이너가 하나도 없음".into(),
+        Err(e) => format!("❔ could not read the state of the containers — {e}"),
+        Ok(o) if o.is_empty() => "⚠️ not one autotrader-prod container".into(),
         Ok(o) => { let mut l: Vec<&str> = o.lines().collect(); l.sort_unstable(); format!("🐳 {}", l.join(" | ")) }
     }
 }
 fn pending(root: &Path) -> String {
     match std::fs::read_to_string(root.join("RESTART_PROTOCOL.md")) {
-        Err(e) => format!("❔ RESTART_PROTOCOL.md 를 못 읽음: {e}"),
-        Ok(t) => { let l: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("## Pending")).take(40).collect(); if l.is_empty() { "❔ RESTART_PROTOCOL.md 에 '## Pending' 이 없음".into() } else { l.join("\n") } }
+        Err(e) => format!("❔ could not read RESTART_PROTOCOL.md: {e}"),
+        Ok(t) => { let l: Vec<&str> = t.lines().skip_while(|l| !l.starts_with("## Pending")).take(40).collect(); if l.is_empty() { "❔ RESTART_PROTOCOL.md has no '## Pending'".into() } else { l.join("\n") } }
     }
 }
 const KEEP: usize = 20;
 fn stamp(now: f64) -> String { at_runtime::replay::iso_naive(((now + 9.0 * 3600.0) * 1e6) as i64) }
 /// 지금의 사실을 .claude/checkpoints/latest.md 에(때를 붙인 사본은 20개까지). 못 읽은 것은 못 읽었다고 적는다.
 pub fn checkpoint(root: &Path, now: f64) -> Res<std::path::PathBuf> {
-    let git = |a: &[&str]| ask(root, &[&["git"], a].concat(), 8).unwrap_or_else(|e| format!("❔ 못 읽음 — {e}"));
+    let git = |a: &[&str]| ask(root, &[&["git"], a].concat(), 8).unwrap_or_else(|e| format!("❔ could not be read — {e}"));
     let status = ask(root, &["git", "status", "--short"], 8);
-    let tree = match &status { Err(e) => format!("❔ 못 읽음 — {e}"), Ok(s) if s.is_empty() => "✅ 깨끗함".into(), Ok(s) => format!("⚠️ 커밋 안 된 것 {}개\n```\n{}\n```", s.lines().count(), s.lines().take(40).collect::<Vec<_>>().join("\n")) };
+    let tree = match &status { Err(e) => format!("❔ could not be read — {e}"), Ok(s) if s.is_empty() => "✅ clean".into(), Ok(s) => format!("⚠️ not committed: {}\n```\n{}\n```", s.lines().count(), s.lines().take(40).collect::<Vec<_>>().join("\n")) };
     let recent = ask(root, &["/usr/bin/find", ".", "(", "-name", ".git", "-o", "-name", "target", "-o", "-name", "node_modules", "-o", "-path", "./data", "-o", "-path", "./.claude/checkpoints", ")", "-prune", "-o", "-type", "f", "(", "-name", "*.rs", "-o", "-name", "*.ts", "-o", "-name", "*.tsx", "-o", "-name", "*.js", "-o", "-name", "*.md", "-o", "-name", "*.yaml", ")", "-mmin", "-180", "-print"], 8)
-        .map_or_else(|e| format!("❔ 못 읽음 — {e}"), |o| if o.is_empty() { "(없음)".into() } else { o.lines().take(25).collect::<Vec<_>>().join("\n") });
+        .map_or_else(|e| format!("❔ could not be read — {e}"), |o| if o.is_empty() { "(nothing)".into() } else { o.lines().take(25).collect::<Vec<_>>().join("\n") });
     let at = stamp(now);
-    let md = format!("# 🔖 세션 체크포인트 — {} KST\n\n> 요약(compact)·재시작 뒤 운영 상태를 바로 되찾는 글. 대화 내용이 아니라 디스크·git·컨테이너의 사실이다.\n\n## 컨테이너 (paper)\n{}\n\n## Git\n- 가지 `{}` · 작업 폴더: {tree}\n- 최근 커밋:\n```\n{}\n```\n\n## 최근 180분에 바뀐 파일\n```\n{recent}\n```\n\n## RESTART_PROTOCOL — Pending\n{}\n\n## 다시 시작할 때\n1. 이 글과 RESTART_PROTOCOL.md 를 읽는다\n2. `rust/target/release/at-ops status` — 마지막 줄 = 판정\n3. 커밋 안 된 것이 있으면 하다 만 일인지 확인한 뒤 잇는다\n",
+    let md = format!("# 🔖 Session checkpoint — {} KST\n\n> To get the state of operation back at once after a compact or a restart. Not the conversation: facts from disk, git and the containers.\n\n## Containers (paper)\n{}\n\n## Git\n- branch `{}` · working folder: {tree}\n- latest commits:\n```\n{}\n```\n\n## Files changed in the last 180 minutes\n```\n{recent}\n```\n\n## RESTART_PROTOCOL — Pending\n{}\n\n## On starting again\n1. Read this and RESTART_PROTOCOL.md\n2. `rust/target/release/at-ops status` — the last line = the verdict\n3. If something is not committed, check whether it is unfinished work before going on\n",
         &at[..16].replace('T', " "), containers(root), git(&["rev-parse", "--abbrev-ref", "HEAD"]), git(&["log", "-10", "--oneline"]), pending(root));
     let d = root.join(".claude/checkpoints");
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -146,9 +146,9 @@ pub fn checkpoint(root: &Path, now: f64) -> Res<std::path::PathBuf> {
 pub fn opening(root: &Path) -> Res<Option<String>> {
     let p = root.join(".claude/checkpoints/latest.md");
     let t = match std::fs::read_to_string(&p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None), Err(e) => return Err(format!("{}: {e}", p.display())) };
-    if t.trim().is_empty() { return Err(format!("{}: 빈 기록", p.display())) }
+    if t.trim().is_empty() { return Err(format!("{}: empty record", p.display())) }
     let l: Vec<&str> = t.lines().collect();
-    Ok(Some(if l.len() > 60 { format!("{}\n... (전체는 .claude/checkpoints/latest.md)", l[..60].join("\n")) } else { t }))
+    Ok(Some(if l.len() > 60 { format!("{}\n... (all of it: .claude/checkpoints/latest.md)", l[..60].join("\n")) } else { t }))
 }
 
 /// 훅 하나. 반환 = 종료 코드. 고장은 1 = 도구를 막지 않되 까닭이 화면에 보인다(12-27 사용자 결정 28).
@@ -159,13 +159,13 @@ pub fn go(root: &Path, what: &str, input: &mut dyn Read) -> i32 {
                 let mut t = String::new();
                 input.read_to_string(&mut t).map_err(|e| e.to_string())?;
                 let d = serde_json::from_str(&t).map_err(|e| e.to_string())?;
-                if let Some(why) = guard(&d)? { println!("{}", json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": format!("live 전환·사이징 값 변경 감지: {why} — live/canary/사이징 = 항상 사용자 결정(CLAUDE.md §0).")}})) }
+                if let Some(why) = guard(&d)? { println!("{}", json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": format!("a switch to live or a changed sizing value: {why} — live, canary and sizing are always the user's decision (CLAUDE.md §0).")}})) }
             }
             "save" => println!("{}", checkpoint(root, crate::now_s())?.display()),
             "open" => if let Some(t) = opening(root)? { println!("{}", json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": t}})) },
-            _ => return Err(format!("모르는 훅 {what} — guard · save · open")),
+            _ => return Err(format!("unknown hook {what} — guard · save · open")),
         }
         Ok(())
     })();
-    match r { Ok(()) => 0, Err(e) if what == "guard" => { eprintln!("live 전환 감시 훅 고장 — 이번 편집·명령은 검사하지 못함: {e}"); 1 } Err(e) => { eprintln!("세션 기록 훅 고장({what}): {e}"); 1 } }
+    match r { Ok(()) => 0, Err(e) if what == "guard" => { eprintln!("the hook that watches for a switch to live is broken — this edit or command was not checked: {e}"); 1 } Err(e) => { eprintln!("the hook that keeps the session record is broken ({what}): {e}"); 1 } }
 }

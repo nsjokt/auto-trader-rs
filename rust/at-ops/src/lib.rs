@@ -28,7 +28,7 @@ pub fn replace(p: &Path, text: &str) -> Res<()> {
 pub fn ls(d: &Path) -> Res<Vec<std::path::PathBuf>> { std::fs::read_dir(d).and_then(|l| l.map(|e| e.map(|e| e.path())).collect()).map_err(|e| format!("{}: {e}", d.display())) }
 /// 이름 목록. 비었거나 글자가 아닌 것이 섞이면 오류.
 pub fn names(v: &serde_json::Value, what: &str) -> Res<Vec<String>> {
-    v.as_array().filter(|a| !a.is_empty()).and_then(|a| a.iter().map(|x| x.as_str().map(String::from)).collect()).ok_or_else(|| format!("{what}: 이름 목록이 아님({v})"))
+    v.as_array().filter(|a| !a.is_empty()).and_then(|a| a.iter().map(|x| x.as_str().map(String::from)).collect()).ok_or_else(|| format!("{what}: not a list of names ({v})"))
 }
 /// 프로그램을 돌려 표준 출력을 돌려준다. 실패하면 오류 출력의 끝을 담은 오류.
 pub fn run(c: &mut Command) -> Res<String> {
@@ -37,7 +37,7 @@ pub fn run(c: &mut Command) -> Res<String> {
     if o.status.success() { return Ok(String::from_utf8_lossy(&o.stdout).into_owned()) }
     let e = String::from_utf8_lossy(&o.stderr).into_owned();
     let last: Vec<&str> = e.lines().rev().take(5).collect();
-    Err(format!("{what} 실패({}): {}", o.status, last.into_iter().rev().collect::<Vec<_>>().join("\n")))
+    Err(format!("{what} failed ({}): {}", o.status, last.into_iter().rev().collect::<Vec<_>>().join("\n")))
 }
 pub fn sh_in(dir: &Path, cmd: &[&str]) -> Res<String> { run(Command::new(cmd[0]).args(&cmd[1..]).current_dir(dir)) }
 pub fn now_s() -> f64 { at_runtime::ledger::now_s() }
@@ -57,5 +57,5 @@ pub fn cargo(root: &Path) -> Command {
 pub fn root(given: Option<&String>) -> Res<std::path::PathBuf> {
     let at = match given { Some(r) => r.into(), None => std::env::current_dir().map_err(|e| e.to_string())? };
     let at = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
-    at.ancestors().find(|d| d.join("config.yaml").exists() && d.join("rust").is_dir()).map(Path::to_path_buf).ok_or_else(|| format!("{}: 저장소가 아님(config.yaml 없음)", at.display()))
+    at.ancestors().find(|d| d.join("config.yaml").exists() && d.join("rust").is_dir()).map(Path::to_path_buf).ok_or_else(|| format!("{}: not the repository (no config.yaml)", at.display()))
 }

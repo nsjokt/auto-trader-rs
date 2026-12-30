@@ -75,8 +75,8 @@ fn indicator_plots_become_trades_by_the_chosen_conditions() {
     // 반대 신호 = 그 시가에 뒤집는다
     let f = go("always<35", "always>35", "", 0).fills.unwrap();
     assert_eq!(f.iter().map(|x| (x.side, x.entry.0, x.exit.map(|e| e.0))).collect::<Vec<_>>(), [(1, 1, Some(4)), (-1, 4, None)]);
-    let e = go("없는 것>1", "", "", 1).stop;
-    assert!(e.contains("없는 것") && e.contains("always"), "{e}");
+    let e = go("nothing_there>1", "", "", 1).stop;
+    assert!(e.contains("nothing_there") && e.contains("always"), "{e}");
 }
 
 /// 상위 주기는 봉을 합쳐 주고, 멈춘 스크립트의 까닭은 그대로 올라온다.
@@ -106,7 +106,7 @@ fn import_writes_a_candidate_or_says_what_is_missing() {
     assert!(e(Ask { long: "RSI<30".into(), ..ask() }, IND).contains("--exit"));
     assert!(e(Ask { long: "MACD<30".into(), hold: 3, ..ask() }, IND).contains("MACD"));
     assert!(texts(&Ask { long: "RSI<30".into(), hold: 3, ..ask() }, IND).unwrap().1.contains("pine::columns(b"));
-    assert!(e(ask(), "//@version=6\nstrategy('t')\nx = ta.nothing(close)\n").contains("3줄"));
+    assert!(e(ask(), "//@version=6\nstrategy('t')\nx = ta.nothing(close)\n").contains("line 3"));
 }
 
 /// 등록할 자리가 지금 두 mod.rs 에 있고, 같은 이름은 두 번 못 넣는다.
@@ -177,7 +177,7 @@ fn fills_are_not_snapped_to_a_grid_guessed_from_the_first_bar() {
     assert_eq!(b.places(), 1e-4);
     let g = orders(&b, &[0.0; 4]);
     let f = g.fills.as_ref().unwrap();
-    assert!((f[0].entry.1 - b.o[f[0].entry.0]).abs() < 1e-9, "시가 {} 인데 {}", b.o[f[0].entry.0], f[0].entry.1);
+    assert!((f[0].entry.1 - b.o[f[0].entry.0]).abs() < 1e-9, "open {} but {}", b.o[f[0].entry.0], f[0].entry.1);
     assert_eq!(g.inside, 0);      // 값이 작아 손절·익절선(−3·+5)에 닿지 않는다 = 모두 시장가
     let mut b = bars(300);
     for k in 0..300 { let o = 100.0 + (k % 3) as f64; (b.o[k], b.h[k], b.l[k], b.c[k]) = (o, o + 9.0, o - 9.0, o) }      // 시가는 선 안쪽, 고저는 선 바깥 = 봉 안에서 닿는다

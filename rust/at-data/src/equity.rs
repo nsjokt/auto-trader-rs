@@ -34,7 +34,7 @@ impl Daily {
     pub fn raw(&self, s: &dyn Stocks, since: i64, now_ms: i64) -> Res<(Vec<Row>, Vec<Action>)> {
         let c = s.calendar();
         let bar = |d: i64| self.days.binary_search_by_key(&d, |x| x.day).is_ok() || self.days.last().is_none_or(|x| x.day < d);
-        if let Some(x) = self.dividends.iter().chain(&self.splits).find(|x| x.0 >= c.day_of(since) && !bar(x.0)) { return Err(format!("배당·분할이 봉 없는 날에 있음: {} {}", cal::iso(x.0), x.1)) }
+        if let Some(x) = self.dividends.iter().chain(&self.splits).find(|x| x.0 >= c.day_of(since) && !bar(x.0)) { return Err(format!("a dividend or split is on a day without a bar: {} {}", cal::iso(x.0), x.1)) }
         let at = |v: &[(i64, f64)], d: i64| v.iter().find(|x| x.0 == d).map_or(0.0, |x| x.1);
         let (mut rows, mut acts, last) = (vec![], vec![], c.last_done(now_ms));
         for d in self.days.iter().filter(|d| d.day <= last) {
@@ -58,10 +58,10 @@ impl Daily {
 /// 엔진 파일 둘을 새 답으로 통째로 바꾼다(섞지 않는다 — 한 파일의 가격은 모두 같은 단위여야 한다). 옛 파일과 이어지지 않으면 아무것도 쓰지 않고 오류. 반환 = 일봉 수.
 pub fn write_files(c: &dyn Calendar, dir: &Path, sym: &str, y: &Daily, now_ms: i64) -> Res<usize> {
     let rows = y.adjusted(c, now_ms);
-    if rows.is_empty() { return Err(format!("{sym}: 확정된 일봉이 없는 답")) }
+    if rows.is_empty() { return Err(format!("{sym}: the answer has no finished daily bar")) }
     let p = dir.join(format!("{sym}_1d.parquet"));
     let old = read_open_close(&p);
-    if let (Err(e), true) = (&old, p.exists()) { eprintln!("{sym}: 옛 일봉 파일을 못 읽어 견주지 않고 새로 바꿈: {e}") }
+    if let (Err(e), true) = (&old, p.exists()) { eprintln!("{sym}: could not read the old daily bar file, replaced without a comparison: {e}") }
     if let Ok((old, unit)) = old {
         let new: HashMap<String, f64> = rows.iter().map(|r| (cal::iso(r.day), r.close)).collect();
         let mut lost: Vec<&String> = old.iter().map(|x| &x.0).filter(|d| !new.contains_key(*d)).collect();
@@ -69,11 +69,11 @@ pub fn write_files(c: &dyn Calendar, dir: &Path, sym: &str, y: &Daily, now_ms: i
             let bad: HashSet<String> = read_candles(&p)?.iter().filter(|r| gate::malformed([r.open, r.high * (1.0 + 1e-9), r.low * (1.0 - 1e-9), r.close], r.volume).is_some()).map(|r| cal::iso(r.t as i64 / 86_400)).collect();
             lost.retain(|d| !bad.contains(*d));
         }
-        if let Some(d) = lost.first() { return Err(format!("{sym}: 받은 자료에 옛 날짜 {}일이 없음({d} 등) — 섞지 않고 옛 파일을 그대로 둠. 계속되면 그 파일을 지우고 새로 받는다", lost.len())) }
+        if let Some(d) = lost.first() { return Err(format!("{sym}: {} old days are missing from the answer ({d} and others) — not mixed, the old file stays as it is. If this goes on, delete the file and fetch it anew", lost.len())) }
         // 가격이 바뀐 배율 = 단위가 바뀐 배율이어야 한다: 분할 기록이 빠진 답이나 가격만 먼저 분할된 답을 쓰면 지갑이 반 토막 난다. 배당 조정은 며칠에 이만큼 바뀌지 않는다
         if let (Some(u), Some((d, (_, c)))) = (unit, old.iter().rev().find(|x| new.contains_key(&x.0))) {
             let gap = c / new[d] / (y.unit() / u);
-            if !(0.87..1.15).contains(&gap) { return Err(format!("{sym}: {d} 종가가 옛 파일과 어긋남({gap:.3}배) — 분할 기록(단위 {u} → {})과 가격이 맞지 않는 답이라 옛 파일을 그대로 둠", y.unit())) }
+            if !(0.87..1.15).contains(&gap) { return Err(format!("{sym}: the close of {d} is off from the old file ({gap:.3}x) — the split record (unit {u} → {}) and the prices of this answer do not fit together, the old file stays as it is", y.unit())) }
         }
     }
     let day = |d: Vec<i64>| -> ArrayRef { Arc::new(TimestampNanosecondArray::from_iter_values(d.into_iter().map(|d| d * DAY_NS))) };
@@ -109,11 +109,11 @@ pub fn store(w: &mut Writer, s: &Series, y: &Daily, seed: i64, now_ms: i64) -> R
     let mut out = w.append(s, rows, 0.01, now_ms)?;
     w.settle(s, now_ms)?;
     out.rejected += left.len();
-    if let (Some(x), true) = (left.first(), out.why.is_empty()) { out.why = format!("관문 결함인 옛 봉 {}개를 빼고 저장({} {} 등)", left.len(), py_naive_str(x.0 * 1000), x.1) }
+    if let (Some(x), true) = (left.first(), out.why.is_empty()) { out.why = format!("saved without {} old bars that did not pass the gate ({} {} and others)", left.len(), py_naive_str(x.0 * 1000), x.1) }
     Ok(out)
 }
 
-fn stocks(s: &Series) -> Res<&'static dyn Stocks> { s.stocks().ok_or_else(|| format!("{}: 주식이 아닌 시리즈", s.key)) }
+fn stocks(s: &Series) -> Res<&'static dyn Stocks> { s.stocks().ok_or_else(|| format!("{}: not a stock series", s.key)) }
 /// 답 하나를 엔진 파일(files = 폴더)과 저장소에 함께 쓴다. 한쪽이 막혀도 다른 쪽은 쓴다 — 저장소의 관문이 막은 봉 때문에 주식 엔진이 멈추지 않게, 그 반대도.
 pub fn keep(w: &mut Writer, s: &Series, files: Option<&Path>, sym: &str, y: &Daily, seed: i64, now_ms: i64) -> (Res<usize>, Res<Added>) {
     (files.map_or(Ok(0), |d| write_files(stocks(s)?.calendar(), d, sym, y, now_ms)), store(w, s, y, seed, now_ms))

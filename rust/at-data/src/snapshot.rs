@@ -26,7 +26,7 @@ pub fn export(root: &Path, dest: &Path, now_ms: i64, full: bool) -> Res<Copied> 
         let raw = std::fs::read(&mf).map_err(at(&mf))?;
         let mut m: Value = serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", mf.display()))?;
         let rel = d.strip_prefix(root).map_err(|e| e.to_string())?;
-        let mut have = m["files"].as_object().cloned().ok_or_else(|| format!("{}: files 가 없음", mf.display()))?;
+        let mut have = m["files"].as_object().cloned().ok_or_else(|| format!("{}: no files", mf.display()))?;
         have.retain(|_, v| v["locked"] == true);
         for (k, v) in have.clone() {
             let to = market.join(rel).join(&k);
@@ -47,7 +47,7 @@ pub fn export(root: &Path, dest: &Path, now_ms: i64, full: bool) -> Res<Copied> 
         put(&keep.join(rel).join("manifest.json"), &raw)?;
         out.series += 1;
     }
-    if out.series == 0 { return Err(format!("{}: 베낄 시리즈가 하나도 없음 — 저장소 폴더 연결을 볼 것", root.display())) }
+    if out.series == 0 { return Err(format!("{}: no series to copy at all — look at the link of the store folder", root.display())) }
     for name in ["corrections.jsonl", "conflicts.jsonl"] {
         let p = root.join(name);
         if !p.exists() { continue }

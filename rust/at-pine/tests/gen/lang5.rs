@@ -1,4 +1,4 @@
-// 생성물 — `at-pine convert lang5.pine` (Pine v5). 고치지 말고 원문을 고쳐 다시 변환한다.
+// Generated — `at-pine convert lang5.pine` (Pine v5). Do not edit: change the source and convert it again.
 #![allow(unused, non_snake_case, non_camel_case_types, unreachable_code, while_true, clippy::all)]
 use at_pine::broker::{Broker, Conf, Fee, Size};
 use at_pine::{rt::*, ta};
@@ -11,7 +11,7 @@ impl Inputs {
     pub fn set(&mut self, k: &str, v: &str) -> Result<(), String> {
         match k {
             "real" => self.real = parse_f64(k, v)?,
-            _ => return Err(format!("모르는 입력 {k}")),
+            _ => return Err(format!("unknown input {k}")),
         }
         Ok(())
     }

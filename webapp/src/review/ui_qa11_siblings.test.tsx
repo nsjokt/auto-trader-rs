@@ -17,7 +17,6 @@ it('exponent only under 1e-6', () => { expect([1e-6, 3.51e-6, 9.99999e-7, 4.5e-7
 it('saved drawings with string / null / missing / bare values do not throw', () => {
   const L = CT.restoreList({ h: ['0.00234567', 61.5, { price: null }, { price: '71500.126' }], hr: [{ t: 1, p: '0.5' }, { t: 1, p: null }, { t: 1 }], f: [{ p1: '1', p2: null }], pos: [{ entry: '1', stop: null, target: '2' }] });
   const nm = (k: string) => L.filter((x: any) => x.key === k).map((x: any, i: number) => CT.TOOLS[k].name(x.data, i));
-  // Korean on purpose: dashboard/chart_tools.js (outside webapp/src) still names its tools in Korean
-  expect(nm('h')).toEqual(['─ 수평 0.00234567', '─ 수평 61.5', '─ 수평 –', '─ 수평 71500.13']); expect(nm('hr')).toEqual(['→ 수평 레이 0.5', '→ 수평 레이 –', '→ 수평 레이 –']);
+  expect(nm('h')).toEqual(['─ Horizontal 0.00234567', '─ Horizontal 61.5', '─ Horizontal –', '─ Horizontal 71500.13']); expect(nm('hr')).toEqual(['→ Horizontal ray 0.5', '→ Horizontal ray –', '→ Horizontal ray –']);
   expect([...nm('f'), ...nm('pos')].every(x => typeof x === 'string')).toBe(true);
 });

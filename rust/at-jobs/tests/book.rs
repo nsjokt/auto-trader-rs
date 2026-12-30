@@ -7,7 +7,7 @@ use std::collections::HashMap;
 const T: f64 = 1_798_279_200.0;      // 2026-12-26 10:00 UTC
 fn book(ts: f64) -> Value { json!({"ts": ((ts * 1e3) as i64).to_string(), "bids": [["99.95", "10", "1"], ["99.6", "20", "1"], ["98", "5", "1"]], "asks": [["100.05", "4", "1"], ["100.4", "6", "1"]]}) }
 fn at(r: &[Cell], name: &str) -> Cell { r[cols().iter().position(|c| c.0 == name).unwrap()].clone() }
-fn near(r: &[Cell], name: &str, want: f64) { let Cell::F(x) = at(r, name) else { panic!("{name} 빈칸") }; assert!((x - want).abs() < 1e-9, "{name} {x}") }
+fn near(r: &[Cell], name: &str, want: f64) { let Cell::F(x) = at(r, name) else { panic!("{name} blank") }; assert!((x - want).abs() < 1e-9, "{name} {x}") }
 
 #[test]
 fn one_book_becomes_one_row() {
@@ -58,7 +58,7 @@ fn one_coin_failing_leaves_the_others() {
     assert_eq!(minute(T + 180.0, "").unwrap(), 10);      // 같은 호가판을 또 받아도 한 줄
     assert_eq!(read(&p, &cols()).unwrap().len(), 39);
     let before = st(&d)["updated"].clone();
-    assert!(minute(T + 240.0, "-SWAP&sz").unwrap_err().contains("하나도 못 받음"));
+    assert!(minute(T + 240.0, "-SWAP&sz").unwrap_err().contains("not one book, all not received"));
     assert_eq!(st(&d)["updated"], before);      // 화면이 '살아 있음'으로 보지 않게
     assert_eq!(std::fs::read_to_string(d.join("alive_20261226.txt")).unwrap(), "10:00\n10:01\n10:03\n");      // 하나도 못 받은 분은 살아 있던 것이 아니다
     let (rows, bad) = snapshot(&HashMap::new(), &|u| u.iter().map(|u| answer(u, T, "")).collect());

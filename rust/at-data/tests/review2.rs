@@ -32,7 +32,7 @@ fn an_empty_funding_window_does_not_refuse_the_next_funding_question() {
     let held = format!("/funding?inst_id={SOL}&start={}&end={T0}", T0 - H);              // 진입 1시간째: 정산 없음
     let two_days = format!("/funding?inst_id={SOL}&start={}&end={T0}", T0 - 2 * D);      // 마지막으로 정산된 요율
     assert_eq!(get(&w, &held), (200, json!({"events": []})));
-    assert_eq!(get(&w, &two_days), (200, json!({"events": [[last, 0.0001]]})), "빈 구간을 물은 직후 같은 종목의 다른 구간이 거절됨");
+    assert_eq!(get(&w, &two_days), (200, json!({"events": [[last, 0.0001]]})), "right after a question for an empty span, another span of the same symbol is rejected");
 }
 
 /// 같은 결함이 풀리지 않고 커진다: 5초마다 두 질문을 1분 동안 — 원본은 24번 모두 200.
@@ -49,7 +49,7 @@ fn a_held_position_keeps_getting_its_funding_answers() {
         at(T0 + i * 5_000);
         for from in [now() - H, now() - 2 * D] { if get(&w, &format!("/funding?inst_id={SOL}&start={from}&end={}", now())).0 != 200 { refused += 1 } }
     }
-    assert_eq!(refused, 0, "24번 가운데 {refused}번이 502(엔진은 그때마다 거래소에 직접 묻는다 — 문의 한도 밖)");
+    assert_eq!(refused, 0, "{refused} of 24 are 502 (each time the engine asks the exchange directly — outside our request limits)");
 }
 
 /// 결함 2 — 일 하나가 패닉하면 그 묶음의 시리즈가 받는 중 표시(busy)에 남아 다시는 수집되지 않는다(재시작 전까지).
@@ -57,14 +57,14 @@ fn a_held_position_keeps_getting_its_funding_answers() {
 #[test]
 fn a_panic_in_one_job_does_not_stop_its_series_for_good() {
     static BOOM: AtomicBool = AtomicBool::new(false);
-    let w = world("panic", &[(BTC, "1h"), (ETH, "1h")], Some(T0), same, |u| { if u.contains("klines") && BOOM.swap(false, Relaxed) { panic!("가짜 패닉") } good(u) });
+    let w = world("panic", &[(BTC, "1h"), (ETH, "1h")], Some(T0), same, |u| { if u.contains("klines") && BOOM.swap(false, Relaxed) { panic!("fake panic") } good(u) });
     w.step();
     at(T0 + H + 8_000);
     BOOM.store(true, Relaxed);
     for j in w.s.plan(now()) { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.s.work(j))); }
-    assert!(!BOOM.load(Relaxed), "패닉이 나지 않았다");
+    assert!(!BOOM.load(Relaxed), "there was no panic");
     w.run(T0 + H + 10 * M);      // 그 뒤 10분
-    assert_eq!([BTC, ETH].map(|i| w.stat(&key(i, "1h"))["last_closed"].as_i64()), [Some(T0), Some(T0)], "패닉 뒤 10분이 지나도 닫힌 봉을 받지 않는다");
+    assert_eq!([BTC, ETH].map(|i| w.stat(&key(i, "1h"))["last_closed"].as_i64()), [Some(T0), Some(T0)], "10 minutes after the panic closed bars are still not fetched");
 }
 
 static SVC: OnceLock<Arc<Svc>> = OnceLock::new();
@@ -90,7 +90,7 @@ fn a_slow_answer_does_not_hold_back_the_retry_of_its_neighbour() {
     for j in s.plan(now()) { s.work(j) }      // 시계
     at(T0 + H + 8_000);
     for j in s.plan(now()) { s.work(j) }
-    assert_eq!(*AGAIN.lock().unwrap(), Some(true), "ETH 의 답을 기다리는 동안 BTC 를 다시 묻지 않는다");
+    assert_eq!(*AGAIN.lock().unwrap(), Some(true), "while the answer for ETH is awaited, BTC is not asked again");
     // 위에서 다시 뽑힌 BTC 는 아직 받는 중이다 — 먼저 묶음이 끝났다고 그 표시까지 지우지 않는다
     at(now() + 5_000);
     let next = s.plan(now());
@@ -109,7 +109,7 @@ fn waiting_for_our_own_turn_is_not_counted_as_a_failed_collection() {
     at(t + D + 8_000);
     w.run(t + D + 4_000);
     let errors: u64 = ids.iter().map(|i| w.stat(&key(i, "1d"))["errors"].as_u64().unwrap()).sum();
-    assert_eq!(errors, 0, "거래소가 한 번도 실패하지 않았는데 수집 실패 {errors}건");
+    assert_eq!(errors, 0, "the exchange never failed, yet collecting failed {errors} times");
 }
 
 /// 대조(통과해야 한다): 패닉이 없으면 같은 흐름에서 두 봉이 들어온다 · 묶음이 끝난 뒤 2.5초면 빈 답을 받은 종목이 다시 뽑힌다.
@@ -131,7 +131,7 @@ fn control_without_the_panic_and_without_the_slow_answer() {
 
 thread_local! { static TRIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) } }
 /// 시계를 읽는 순간 패닉 — 요청 문 바깥(일 자체)에서 나는 패닉을 흉내낸다.
-fn trip() -> i64 { if TRIP.replace(false) { panic!("가짜 시계 패닉") } now() }
+fn trip() -> i64 { if TRIP.replace(false) { panic!("panic of the fake clock") } now() }
 
 #[test]
 fn a_panic_outside_the_door_also_frees_the_work() {
@@ -139,25 +139,25 @@ fn a_panic_outside_the_door_also_frees_the_work() {
     fill(&d.join("market"), &[(BTC, "1h")], T0, 30);
     let door = Door::new(0.4, Box::new(|urls, each| for (i, u) in urls.iter().enumerate() { each(i, good(u)) }), trip);
     let s = Svc::open(Cfg { root: d.join("market"), registry: registry(&d, &[(BTC, "1h")]), ..Default::default() }, Arc::new(door)).unwrap();
-    let go = |bad: bool| s.plan(now()).into_iter().map(|j| { let n = match j { Job::Clock(_) => "시계", Job::Bars(..) => "봉", Job::Again(..) => "재확인", Job::Stock(..) => "주식", Job::Second(..) => unreachable!("no stock here") }; TRIP.set(bad); s.work(j); assert!(!TRIP.replace(false), "패닉이 나지 않았다"); n }).collect::<Vec<_>>();
+    let go = |bad: bool| s.plan(now()).into_iter().map(|j| { let n = match j { Job::Clock(_) => "clock", Job::Bars(..) => "bars", Job::Again(..) => "again", Job::Stock(..) => "stocks", Job::Second(..) => unreachable!("no stock here") }; TRIP.set(bad); s.work(j); assert!(!TRIP.replace(false), "there was no panic"); n }).collect::<Vec<_>>();
     at(T0 + 61_000);
-    assert_eq!(go(true), ["시계"]);
+    assert_eq!(go(true), ["clock"]);
     at(T0 + 122_000);
-    assert_eq!(go(false), ["시계"]);
+    assert_eq!(go(false), ["clock"]);
     at(T0 + 123_000);
-    assert_eq!((go(true), go(false)), (vec!["재확인"], vec!["재확인"]));
+    assert_eq!((go(true), go(false)), (vec!["again"], vec!["again"]));
     at(T0 + H + 8_000);
-    assert_eq!((go(true), go(false)), (vec!["시계", "봉"], vec!["봉"]));
+    assert_eq!((go(true), go(false)), (vec!["clock", "bars"], vec!["bars"]));
     let st = &s.status()[0];
-    assert_eq!((st["errors"].as_u64(), st["last_error"].as_str(), st["last_closed"].as_i64()), (Some(2), Some("패닉"), Some(T0)));
+    assert_eq!((st["errors"].as_u64(), st["last_error"].as_str(), st["last_closed"].as_i64()), (Some(2), Some("panic"), Some(T0)));
 }
 
 /// 답을 다루다 패닉한 질문도 간격을 둔다 — 안 그러면 0.2초마다 거래소에 다시 묻는다.
 #[test]
 fn a_panic_over_an_answer_waits_like_a_failure() {
-    let door = Door::new(0.4, Box::new(|urls, each| for (i, u) in urls.iter().enumerate() { if u.contains("ETHUSDT") { panic!("가짜 패닉") } each(i, ok(json!([1]))) }), now);
+    let door = Door::new(0.4, Box::new(|urls, each| for (i, u) in urls.iter().enumerate() { if u.contains("ETHUSDT") { panic!("fake panic") } each(i, ok(json!([1]))) }), now);
     let ask = |s: &str| Ask::of(format!("https://fapi.binance.com/fapi/v1/klines?symbol={s}&interval=1h&limit=5"));
-    let r = door.ask(&[ask("BTCUSDT"), ask("SOLUSDT"), ask("ETHUSDT")], 0, |i, _| if i == 0 { panic!("가짜 패닉") } else { (true, Ok(i)) });
+    let r = door.ask(&[ask("BTCUSDT"), ask("SOLUSDT"), ask("ETHUSDT")], 0, |i, _| if i == 0 { panic!("fake panic") } else { (true, Ok(i)) });
     assert_eq!((r[0].is_err(), r[1].clone(), r[2].is_err()), (true, Ok(1), true));
     assert_eq!(["BTCUSDT", "SOLUSDT", "ETHUSDT"].map(|s| door.free(&ask(s))), [false, true, false]);
 }
@@ -165,8 +165,8 @@ fn a_panic_over_an_answer_waits_like_a_failure() {
 static SINCE: AtomicI64 = AtomicI64::new(T0);
 static BROKEN: AtomicBool = AtomicBool::new(false);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
-fn wall() -> i64 { if BROKEN.load(Relaxed) { panic!("가짜 시계 패닉") } SINCE.load(Relaxed) }
-fn until(what: &str, f: impl Fn() -> bool) { for _ in 0..200 { if f() { return } std::thread::sleep(Duration::from_millis(50)) } panic!("10초 안에 안 됨: {what}") }
+fn wall() -> i64 { if BROKEN.load(Relaxed) { panic!("panic of the fake clock") } SINCE.load(Relaxed) }
+fn until(what: &str, f: impl Fn() -> bool) { for _ in 0..200 { if f() { return } std::thread::sleep(Duration::from_millis(50)) } panic!("not done within 10 s: {what}") }
 
 /// 실제로 도는 고리: 고리 자체가 패닉하는 동안에도 죽지 않고, 풀리면 다시 묻는다. 뒤에서 도는 일은 패닉을 한 번 알린다.
 #[test]
@@ -176,18 +176,18 @@ fn the_loops_outlive_a_panic() {
     let s = Svc::open(Cfg { root: d.join("market"), registry: registry(&d, &[(BTC, "1h")]), state: Some(d.join("state")), ..Default::default() }, Arc::new(door)).unwrap();
     let n = Arc::new(AtomicUsize::new(0));
     let m = n.clone();
-    s.every("시험", Duration::from_millis(10), move |_| if m.fetch_add(1, Relaxed) < 2 { panic!("가짜 패닉") });
-    until("패닉 뒤에도 되풀이", || n.load(Relaxed) > 5);
+    s.every("test", Duration::from_millis(10), move |_| if m.fetch_add(1, Relaxed) < 2 { panic!("fake panic") });
+    until("repeats after a panic too", || n.load(Relaxed) > 5);
     let t = s.clone();
     std::thread::spawn(move || t.run());
-    until("첫 물음", || ASKED.load(Relaxed) > 0);
+    until("first question", || ASKED.load(Relaxed) > 0);
     BROKEN.store(true, Relaxed);
     std::thread::sleep(Duration::from_millis(700));      // 고리가 세 바퀴쯤 패닉한다
     BROKEN.store(false, Relaxed);
     SINCE.fetch_add(61_000, Relaxed);
     let was = ASKED.load(Relaxed);
-    until("고리가 살아 있음", || ASKED.load(Relaxed) > was && s.idle() == 0);
-    let told: Vec<String> = std::fs::read_dir(d.join("state/alert_outbox")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).filter(|x| x.contains("시험")).collect();
+    until("the loop is alive", || ASKED.load(Relaxed) > was && s.idle() == 0);
+    let told: Vec<String> = std::fs::read_dir(d.join("state/alert_outbox")).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).filter(|x| x.contains("test")).collect();
     assert_eq!(told.len(), 1, "{told:?}");
 }
 
@@ -202,13 +202,13 @@ fn a_stuck_loop_ends_the_process_but_a_long_sleep_does_not() {
     let e = ended.clone();
     s.watch(Duration::from_millis(20), move || { e.fetch_add(1, Relaxed); });      // 30번 = 0.6초
     let v = seen.clone();
-    s.every("세기", Duration::from_millis(20), move |_| { v.fetch_add(1, Relaxed); });
+    s.every("count", Duration::from_millis(20), move |_| { v.fetch_add(1, Relaxed); });
     while seen.load(Relaxed) < 90 { T.fetch_add(8 * H, Relaxed); s.plan(s.now()); std::thread::sleep(Duration::from_millis(5)); }      // 바퀴마다 8시간씩 자고 깬다
     assert_eq!(ended.load(Relaxed), 0);
     let n = seen.load(Relaxed);
-    until("멈춘 고리를 끝냄", || ended.load(Relaxed) == 1);
+    until("a loop that stands still is ended", || ended.load(Relaxed) == 1);
     assert!((25..60).contains(&(seen.load(Relaxed) - n)), "{}", seen.load(Relaxed) - n);
-    let told = std::fs::read_dir(d.join("state/alert_outbox")).unwrap().filter(|f| std::fs::read_to_string(f.as_ref().unwrap().path()).unwrap().contains("5분 넘게 멈춤")).count();
+    let told = std::fs::read_dir(d.join("state/alert_outbox")).unwrap().filter(|f| std::fs::read_to_string(f.as_ref().unwrap().path()).unwrap().contains("stood still for more than 5 minutes")).count();
     assert_eq!(told, 1);
 }
 

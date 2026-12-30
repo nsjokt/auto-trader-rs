@@ -6,7 +6,7 @@ import Lost from '../components/Lost';
 import { kst } from '../lib/time';
 import { blockKo, condValue, cumulate, decimals, extent, poly, press, price, qty, reasonKo, scale, sg, steps, tone, usSession, type Pt } from './lib';
 import { marketQuery, tfKo, tfSec, venueKo } from './pick';
-import { msg, t as tr } from '../i18n';
+import { msg, srv, t as tr } from '../i18n';
 import { Age, AMBER, BLUE, Card, CYAN, GREEN, INK, MUTE, neverGot, RED, Row, usePanel, usePick, VIOLET } from './ui';
 
 const day = (iso: string) => kst(iso).slice(0, 5);
@@ -29,7 +29,7 @@ export function Watch() {
       const [a, b] = extent(w.line.length ? w.line : [0, 1]), y = scale(a, b, 20, 2);
       return <div className={`r watch pick ${i ? '' : 'first'} ${w.coin === pick.coin ? 'sel' : ''} ${edit ? 'ed' : ''}`} key={w.coin} {...press(() => set({ coin: w.coin }))} aria-pressed={w.coin === pick.coin} title={tr('Show {coin} chart, order book and trades', { coin: w.coin })}><b>{w.coin}</b>
         <svg viewBox="0 0 96 22"><polyline points={poly(w.line.map((v, j): Pt => [j * 3, y(v)]))} fill="none" stroke={(w.chg ?? 0) < 0 ? RED : GREEN} strokeWidth={1.3} /></svg>
-        <span className="n" title={w.error}>{w.error ? tr('unreadable') : price(w.px)}</span><span className={`n ${tone(w.chg)}`} style={{ textAlign: 'right' }}>{sg(w.chg, 2, '%')}</span>
+        <span className="n" title={srv(w.error)}>{w.error ? tr('unreadable') : price(w.px)}</span><span className={`n ${tone(w.chg)}`} style={{ textAlign: 'right' }}>{sg(w.chg, 2, '%')}</span>
         {edit && <button className="mini" aria-label={tr('Remove {coin}', { coin: w.coin })} onClick={e => { e.stopPropagation(); set({ watch: list.filter(c => c !== w.coin) }); }}>✕</button>}</div>;
     })}
     {d.watch.length === 0 && <div className="m">{tr('The list is empty. Add symbols under Edit')}</div>}
@@ -43,7 +43,7 @@ export function Heat() {
     return <><div className="heat">{d.heat.map(h =>
       <div key={h.coin} className={`pick ${h.coin === pick.coin ? 'sel' : ''}`} {...press(() => set({ coin: h.coin }))} aria-pressed={h.coin === pick.coin} title={tr('Show {coin} chart, order book and trades', { coin: h.coin })}
         style={{ background: h.chg == null ? '#10151d' : `color-mix(in srgb,${h.chg < 0 ? '#c0303b' : '#1d9a63'} ${Math.min(95, 18 + Math.abs(h.chg) * 16)}%,#10151d)` }}>{h.coin}
-        {edit && <button className="mini x" aria-label={tr('Remove {coin}', { coin: h.coin })} onClick={e => { e.stopPropagation(); set({ heat: list.filter(c => c !== h.coin) }); }}>✕</button>}<span className="n" title={h.error}>{h.error ? tr('unreadable') : sg(h.chg, 2, '%')}</span></div>)}</div>
+        {edit && <button className="mini x" aria-label={tr('Remove {coin}', { coin: h.coin })} onClick={e => { e.stopPropagation(); set({ heat: list.filter(c => c !== h.coin) }); }}>✕</button>}<span className="n" title={srv(h.error)}>{h.error ? tr('unreadable') : sg(h.chg, 2, '%')}</span></div>)}</div>
       {d.heat.length === 0 && <div className="m">{tr('The list is empty. Add symbols under Edit')}</div>}
       {edit ? <ListEdit list={list} onChange={l => set({ heat: l })} /> : <div className="note">{tr('Darker = moved more. Click to switch to that symbol')}</div>}</>;
   }}</Card>;
@@ -82,10 +82,10 @@ export function Chart() {
       <b className="n">{price(mid ?? last?.c)}</b>{c.data && !cDead && <span className="m">{venueKo(c.data.venue)} {tr('perpetual')}</span>}</span>
       <small><Age at={c.dataUpdatedAt} every={15_000} /><span className="seg">{(uni?.tfs ?? [pick.tf]).map(t => <button key={t} className={t === pick.tf ? 'on' : ''} aria-pressed={t === pick.tf} onClick={() => set({ tf: t })}>{tfKo(t)}</button>)}</span></small></h2>
     {c.data && !cDead ? <CandleChart id={`${c.data.coin}|${c.data.tf}`} symbol={c.data.coin} candles={c.data.candles} trades={done} positions={held} selected={null} live={mid} tfSec={tfSec(c.data.tf)} />
-      : <div className={c.isError || cDead ? 'bad' : 'm'}>{c.isError ? `${tr('Could not load')}: ${(c.error as Error).message}` : cDead ? tr('Could not load — retrying…') : tr('Loading…')}</div>}
+      : <div className={c.isError || cDead ? 'bad' : 'm'}>{c.isError ? `${tr('Could not load')}: ${srv((c.error as Error).message)}` : cDead ? tr('Could not load — retrying…') : tr('Loading…')}</div>}
     <div className="note">{tr('The last bar is updated every second from the order-book mid, all bars are refetched every 15 seconds. Arrows and dots = entries and exits of the directional trades of our strategies and of manual orders')}{mk ? ` (${tr('{n} since 11/21', { n: mk.trades.length })})` : ''} — {tr('hedge legs are not drawn')}
       {(b.isError || neverGot(b)) && <span className="warn"> · {tr('Order book not arriving')} — {cDead ? tr('bars not arriving either') : c.isError ? tr('the last bar is the last value received (bars not arriving again either)') : tr('the last bar is also a value fetched every 15 seconds')}</span>}
-      {mFail && <span className="bad" title={(m.error as Error | null)?.message}> · {mk ? tr('Trade and holding markers could not be read again (previous value)') : tr('Trade and holding markers unreadable — no markers does not mean no trades or holdings')}</span>}
+      {mFail && <span className="bad" title={srv((m.error as Error | null)?.message)}> · {mk ? tr('Trade and holding markers could not be read again (previous value)') : tr('Trade and holding markers unreadable — no markers does not mean no trades or holdings')}</span>}
       {mk?.manual_error && <span className="warn"> · {tr('Manual order markers unreadable (strategy markers only)')}</span>}</div>
   </section>;
 }
@@ -105,7 +105,7 @@ export const Sentiment = () => (
     return <><svg viewBox="0 0 300 146" style={{ maxWidth: 300, margin: '0 auto' }}>{([[0, 0.25, RED], [0.25, 0.45, AMBER], [0.45, 0.55, '#5a6678'], [0.55, 0.75, '#8bbf4d'], [0.75, 1, GREEN]] as [number, number, string][]).map(a =>
       <path key={a[0]} d={`M${p(a[0] + 0.006)}A110 110 0 0 1 ${p(a[1] - 0.006)}`} fill="none" stroke={a[2]} strokeWidth={13} />)}
       <line x1={150} y1={122} x2={h[0]} y2={h[1]} stroke="#fff" strokeWidth={3} strokeLinecap="round" /><circle cx={150} cy={122} r={6} fill="#fff" />
-      <text x={150} y={98} textAnchor="middle" style={{ fill: '#fff', fontSize: 34, fontWeight: 700 }}>{d.value}</text><text x={150} y={143} textAnchor="middle" style={{ fontSize: 13 }}>{d.label}</text></svg>
+      <text x={150} y={98} textAnchor="middle" style={{ fill: '#fff', fontSize: 34, fontWeight: 700 }}>{d.value}</text><text x={150} y={143} textAnchor="middle" style={{ fontSize: 13 }}>{srv(d.label)}</text></svg>
       <div className="note">{tr('Not used for trading. Buying on the first day of extreme fear lost money 13 times out of 17.')}</div></>;
   }}</Card>
 );
@@ -115,10 +115,10 @@ export interface WhyE { engine: string; label: string; stale: boolean; note: str
 const mark = (s: number) => <b className={s === 0 ? 'bad' : 'ok'}>{s === 0 ? '✕' : s === 1 ? '▲' : s === -1 ? '▼' : '✓'}</b>;
 export const Why = () => (
   <Card<{ engines: WhyE[] }> w={16} rows={3} k={VIOLET} title={tr('Entry conditions by strategy · why not buying')} sub={tr('Values actually compared in the last decision')} panel="why">{d => <><div className="why">{d.engines.map(e => <div key={e.engine} style={e.stale ? { opacity: 0.45 } : undefined}>
-    <div className="whyh"><b>{e.label}</b><span className={e.note === 'stopped' ? 'bad' : 'm'}>{[e.note, e.judged_at ? tr('decided {at}', { at: kst(e.judged_at) }) : e.note ? null : tr('No decision yet')].filter(Boolean).join(' · ')}</span></div>
-    {e.block && <div className="warn">{tr('No new entries')}: {e.block}</div>}
+    <div className="whyh"><b>{srv(e.label)}</b><span className={e.note === 'stopped' ? 'bad' : 'm'}>{[srv(e.note), e.judged_at ? tr('decided {at}', { at: kst(e.judged_at) }) : e.note ? null : tr('No decision yet')].filter(Boolean).join(' · ')}</span></div>
+    {e.block && <div className="warn">{tr('No new entries')}: {srv(e.block)}</div>}
     {e.items.length === 0 && <div className="m">{e.open > 0 ? tr('Holding, so entries are not checked') : tr('No values compared')}</div>}
-    {e.items.slice(0, e.items[0]?.n > 3 ? 1 : 3).map(i => <div key={i.who}><div className="m">{i.who} <span className="n">{i.met}/{i.n}</span></div>{i.conds.map(c => <div className="cond" key={c.what}><span>{mark(c.side)} {c.what}</span><span className="n">{condValue(c.v)} <span className="m">/ {condValue(c.line)}</span></span></div>)}</div>)}
+    {e.items.slice(0, e.items[0]?.n > 3 ? 1 : 3).map(i => <div key={i.who}><div className="m">{srv(i.who)} <span className="n">{i.met}/{i.n}</span></div>{i.conds.map(c => <div className="cond" key={c.what}><span>{mark(c.side)} {srv(c.what)}</span><span className="n">{condValue(c.v)} <span className="m">/ {condValue(c.line)}</span></span></div>)}</div>)}
     {e.total > 3 && <div className="note">{tr('Only those closest to the conditions, of {n} symbols', { n: e.total })}</div>}</div>)}</div>
     <div className="note">{tr('Value / threshold. ▲ buy side, ▼ sell side, ✓ both met, ✕ not met. Some strategies skip later conditions when an earlier one fails.')}</div></>}</Card>
 );
@@ -129,7 +129,7 @@ export const Flow = () => (
     {d.orders.length === 0 && <div className="m">{tr('No orders yet. From the first order, each step leaves a time.')}</div>}
     {d.orders.map((o, i) => <div className="ordr" key={i}><span><b>{o.symbol}</b> {o.purpose === 'close' ? tr('Exit') : o.purpose === 'open' ? tr('Entry') : o.purpose === 'undo' ? tr('Undo') : tr('Move')} {o.side === 'buy' ? tr('buy') : tr('sell')}</span><span className={!o.trust ? 'm' : o.state === 'filled' ? 'ok' : o.state === 'unknown' || o.state === 'rejected' ? 'bad' : 'warn'}>{o.trust ? (OSTATE[o.state] ? tr(OSTATE[o.state]) : o.state) : tr('Cannot verify')}</span>
       <span className="n m steps4">{[o.decided_at, o.sent_at, o.filled_at, o.saved_at].map((t, j) => <span key={j}>{t ? (j ? sg((Date.parse(t) - Date.parse(o.decided_at)) / 1000, 1, tr('s')) : kst(t)) : '—'}</span>)}</span></div>)}
-    {d.lags.length > 0 ? d.lags.slice(0, 4).map(l => <Row key={l.engine} a={l.label} b={tr('{n}s', { n: l.s.toFixed(1) })} bar={(l.s / Math.max(20, d.lags[0].s)) * 100} cls={l.s > 20 ? 'warn' : ''} />) : <div className="note">{tr('Measured from the next bar close.')}</div>}
+    {d.lags.length > 0 ? d.lags.slice(0, 4).map(l => <Row key={l.engine} a={srv(l.label)} b={tr('{n}s', { n: l.s.toFixed(1) })} bar={(l.s / Math.max(20, d.lags[0].s)) * 100} cls={l.s > 20 ? 'warn' : ''} />) : <div className="note">{tr('Measured from the next bar close.')}</div>}
     <div className="note">{tr('Time from bar close until the decision finished, slowest first')}</div></>}</Card>
 );
 export function Tape() {
@@ -164,7 +164,7 @@ export const Risk = () => (
 interface PosD { equity: { symbol: string; side: string; usd: number | null; pnl: number | null }[]; coin: { symbol: string; engine: string; usd: number }[]; share: Record<'equity' | 'coin' | 'cash', number | null>; unread?: string[]; noted?: string[] }
 export const Positions = () => (
   <Card<PosD> w={6} k={GREEN} title={tr('Holdings and exposure')} panel="positions">{d => <>
-    {d.unread?.map(x => <div className="bad" key={x}>{tr('Unreadable')}: {x}</div>)}{d.noted?.map(x => <div className="note" key={x}>{x}</div>)}
+    {d.unread?.map(x => <div className="bad" key={x}>{tr('Unreadable')}: {srv(x)}</div>)}{d.noted?.map(x => <div className="note" key={x}>{srv(x)}</div>)}
     {d.equity.length + d.coin.length === 0 ? !d.unread?.length && <div className="m">{tr('No holdings')}</div> : <table><tbody>
       {[...d.coin.map(p => ({ ...p, pnl: null as number | null })), ...d.equity].map((p, i) => <tr key={i}><td><b>{p.symbol}</b></td><td className="n">{p.usd == null ? tr('unknown') : `$${p.usd.toFixed(0)}`}</td><td className={`n ${tone(p.pnl)}`}>{sg(p.pnl)}</td></tr>)}</tbody></table>}
     {([[tr('US stocks'), d.share.equity], [tr('Coin'), d.share.coin], [tr('Cash'), d.share.cash]] as [string, number | null][]).map(r => <Row key={r[0]} a={r[0]} b={r[1] == null ? '—' : `${r[1].toFixed(0)}%`} bar={r[1] ?? 0} />)}</>}</Card>
@@ -179,7 +179,7 @@ export const Calendar = () => (
   <Card<{ events: { date: string; title: string; importance: string }[]; macro?: boolean; own_error?: string; macro_error?: string }> w={6} k={AMBER} title={tr('Calendar')} sub={tr('Next 2 weeks')} panel="calendar" every={600_000}>{d => <>
     <Lost what={tr('Saved events')} why={d.own_error} /><Lost what={tr('US economic releases')} why={d.macro_error} />
     {d.events.length === 0 && !d.own_error && <div className="m">{tr('No events registered')}</div>}
-    {d.events.slice(0, 7).map((e, i) => <div className={`r ${i ? '' : 'first'}`} key={i} style={{ gridTemplateColumns: '48px minmax(0,1fr) auto' }}><span className="n m">{e.date.slice(5).replace('-', '/')}</span><span>{e.title}</span><span className={e.importance === 'high' ? 'bad' : 'm'}>{e.importance === 'high' ? tr('Important') : ''}</span></div>)}
+    {d.events.slice(0, 7).map((e, i) => <div className={`r ${i ? '' : 'first'}`} key={i} style={{ gridTemplateColumns: '48px minmax(0,1fr) auto' }}><span className="n m">{e.date.slice(5).replace('-', '/')}</span><span>{srv(e.title)}</span><span className={e.importance === 'high' ? 'bad' : 'm'}>{e.importance === 'high' ? tr('Important') : ''}</span></div>)}
     {d.macro === false && !d.macro_error && <div className="note warn">{tr('US economic releases have no dates at the source (FRED) yet — that does not mean there are no releases.')}</div>}
     <div className="note">{tr('For reference only; it does not block trading.')}</div></>}</Card>
 );
@@ -216,14 +216,14 @@ export const MonteCarlo = () => (
 export const Checklist = () => (
   <Card<{ engine?: string; items: { text: string; ok: boolean | null; detail: string | null }[] }> w={8} k={AMBER} title={tr('Pre-live checklist')} panel="checklist" every={60_000}>{d => <>
     {d.engine && <div className="m">{tr('Engine: {name}', { name: d.engine })}</div>}
-    {d.items.map(i => <Row key={i.text} a={<><b className={i.ok ? 'ok' : i.ok === false ? 'bad' : 'm'}>{i.ok ? '✓' : i.ok === false ? '✕' : '–'}</b>&nbsp; {i.text}</>} b={i.detail && /^\d{4}-/.test(i.detail) ? tr('checked {at}', { at: kst(i.detail) }) : i.detail ?? ''} cls="m" />)}
+    {d.items.map(i => <Row key={i.text} a={<><b className={i.ok ? 'ok' : i.ok === false ? 'bad' : 'm'}>{i.ok ? '✓' : i.ok === false ? '✕' : '–'}</b>&nbsp; {srv(i.text)}</>} b={i.detail && /^\d{4}-/.test(i.detail) ? tr('checked {at}', { at: kst(i.detail) }) : srv(i.detail) ?? ''} cls="m" />)}
     <div className="lock">{tr('Live approval · locked (conditions left: {n}', { n: d.items.filter(i => !i.ok).length })}{d.items.some(i => i.ok == null) ? ` · ${tr('unknown among them: {n}', { n: d.items.filter(i => i.ok == null).length })}` : ''})</div><div className="note">{tr('It cannot be opened before a live connection is built.')}</div></>}</Card>
 );
 export type Item = { text: string; ok: boolean | null; detail: string };
 /** Safeguards (M100.2) — the server reads files and the ledger every 30 seconds and decides. Order: broken → unknown → kept. */
 export const Safety = () => (
   <Card<{ items: Item[] }> w={8} k={GREEN} title={tr('Safeguards')} sub={tr('Result of the latest check')} panel="safety" every={30_000}>{d => <>
-    {[...d.items].sort((a, b) => rank(a) - rank(b)).map(i => <div className="al" key={i.text}><b className={i.ok ? 'ok' : i.ok === false ? 'bad' : 'warn'}>{i.ok ? `✓ ${tr('kept')}` : i.ok === false ? `✕ ${tr('broken')}` : `? ${tr('unknown')}`}</b> <b>{i.text}</b><div className="m">{i.detail}</div></div>)}</>}</Card>
+    {[...d.items].sort((a, b) => rank(a) - rank(b)).map(i => <div className="al" key={i.text}><b className={i.ok ? 'ok' : i.ok === false ? 'bad' : 'warn'}>{i.ok ? `✓ ${tr('kept')}` : i.ok === false ? `✕ ${tr('broken')}` : `? ${tr('unknown')}`}</b> <b>{srv(i.text)}</b><div className="m">{srv(i.detail)}</div></div>)}</>}</Card>
 );
 const rank = (i: Item) => (i.ok === false ? 0 : i.ok == null ? 1 : 2);
 interface BriefD { at: string | null; totals: Record<string, { pnl: number; n: number }> | null; summary: string | null; error: string | null; odd: string[]; look?: string[]; watch?: string[]; skip?: string[] }
@@ -232,11 +232,11 @@ export const Brief = () => (
   <Card<BriefD> w={8} k={AMBER} title={tr('Morning briefing')} sub={tr('Daily 07:00')} panel="brief" every={60_000}>{d => !d.at ? <div className="m">{tr('No briefing made yet.')}</div> : <>
     <div className="m">{tr('Written {at}', { at: kst(d.at) })}{Date.now() - Date.parse(d.at) > 26 * 36e5 && <b className="warn"> · {tr('{n} days old, none made since', { n: Math.floor((Date.now() - Date.parse(d.at)) / 864e5) })}</b>}</div>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', textAlign: 'center' }}>{[['d1', tr('1 day')], ['d7', tr('7 days')], ['d30', tr('30 days')]].map(([k, t]) => <span className="m" key={k}>{t}<br /><b className={`n ${tone(d.totals?.[k]?.pnl)}`} style={{ fontSize: 18 }}>{d.totals?.[k] ? sg(d.totals[k].pnl) : '—'}</b><br />{d.totals?.[k] && tr('{n} trades', { n: d.totals[k].n })}</span>)}</div>
-    {d.look ? ([[tr('To look at'), d.look, 'bad'], [tr('To watch'), d.watch ?? [], 'warn']] as [string, string[], string][]).map(([t, v, c]) => <div className="al" key={t}><b className={v.length ? c : 'm'}>{t} {v.length ? v.length : tr('none')}</b>{v.map(x => <div className="m" key={x}>{x}</div>)}</div>) : null}
+    {d.look ? ([[tr('To look at'), d.look, 'bad'], [tr('To watch'), d.watch ?? [], 'warn']] as [string, string[], string][]).map(([t, v, c]) => <div className="al" key={t}><b className={v.length ? c : 'm'}>{t} {v.length ? v.length : tr('none')}</b>{v.map(x => <div className="m" key={x}>{srv(x)}</div>)}</div>) : null}
     {d.skip && <div className="m">{tr('{n} to skip — safeguards kept', { n: d.skip.length })}</div>}
     {d.summary && <div className="note" style={{ whiteSpace: 'pre-wrap' }}>{d.summary.replace(/\*\*/g, '')}</div>}
     {d.odd.length > 0 && <div className="warn">{tr('{nums} in the summary — numbers not in the data at the time', { nums: d.odd.join(' · ') })}</div>}
-    {d.error ? <div className="m">{tr('Text summary not received')} · {d.error}</div> : !d.summary && <div className="m">{tr('No text summary')}</div>}</>}</Card>
+    {d.error ? <div className="m">{tr('Text summary not received')} · {srv(d.error)}</div> : !d.summary && <div className="m">{tr('No text summary')}</div>}</>}</Card>
 );
 interface UpD { z: number; bin: number; bins: { lo: number | null; hi: number | null; n: number; up: number | null }[]; days: number; up: number | null }
 export const UpProb = () => (
@@ -253,31 +253,31 @@ const JUDGE: Record<string, string> = { live_judge: msg('Coin basic'), live_judg
 interface LlmD { judges: { engine: string; n?: number; pnl?: number; error?: string; fresh?: boolean; failed?: boolean; reasons?: number; odd?: number; odd_error?: string; open?: { coin: string; side: string; entry_px: number; confidence: number | null; reason: string; odd?: string[] | null } | null }[] }
 export const Llm = () => (
   <Card<LlmD> w={8} k={VIOLET} title={tr('LLM decisions (4)')} sub={tr('Virtual ledger, last 90 days')} panel="llm" every={60_000}>{d => <>
-    {d.judges.map(j => <Row key={j.engine} a={<><Link to={`/engines/${j.engine}`} title={tr('See the data seen at each decision')}>{JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine} ›</Link> <span className="m">{j.error ? '' : tr('{n} trades', { n: `${j.n}` })}</span>{j.failed && <span className="warn"> {tr('Last decision failed')}</span>}</>} b={j.error ? `${tr('unreadable')} · ${j.error}` : sg(j.pnl)} cls={j.error ? 'warn' : tone(j.pnl)} />)}
+    {d.judges.map(j => <Row key={j.engine} a={<><Link to={`/engines/${j.engine}`} title={tr('See the data seen at each decision')}>{JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine} ›</Link> <span className="m">{j.error ? '' : tr('{n} trades', { n: `${j.n}` })}</span>{j.failed && <span className="warn"> {tr('Last decision failed')}</span>}</>} b={j.error ? `${tr('unreadable')} · ${srv(j.error)}` : sg(j.pnl)} cls={j.error ? 'warn' : tone(j.pnl)} />)}
     {d.judges.filter(j => j.open).slice(0, 1).map(j => <div className="al" key={j.engine}><b className="vi">{tr(JUDGE[j.engine])} {tr('holding')} · {j.open!.coin} {j.open!.side === 'short' ? tr('short') : tr('long')} {price(j.open!.entry_px)}{j.open!.confidence != null && ` · ${tr('confidence')} ${j.open!.confidence}`}</b><div className="m">{j.open!.reason}</div>
       {!!j.open!.odd?.length && <div className="warn">{tr('{nums} in this reason — numbers not found in the data given at the time', { nums: j.open!.odd.join(' · ') })}</div>}</div>)}
     {d.judges.some(j => j.reasons) && <div className="m" title={tr('Numbers written in decision reasons are compared with the data given at the time. Change rates and stop prices computable from the bars count as matching. Prices the model estimated are included too. Numbers that matched by chance drop out, so invented numbers may be more than this.')}>
       {tr('Reasons with unsupported numbers')} {d.judges.filter(j => j.reasons).map(j => `${JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine} ${j.odd}/${j.reasons}`).join(' · ')}</div>}
-    {d.judges.some(j => !j.error && j.reasons == null) && <div className="warn" title={d.judges.map(j => j.odd_error).filter(Boolean).join(' · ')}>{tr('Could not check the numbers in reasons')} · {d.judges.filter(j => !j.error && j.reasons == null).map(j => (JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine)).join(' · ')}</div>}</>}</Card>
+    {d.judges.some(j => !j.error && j.reasons == null) && <div className="warn" title={d.judges.map(j => srv(j.odd_error)).filter(Boolean).join(' · ')}>{tr('Could not check the numbers in reasons')} · {d.judges.filter(j => !j.error && j.reasons == null).map(j => (JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine)).join(' · ')}</div>}</>}</Card>
 );
 export interface JourD { trades: { at: string; label: string; symbol: string; side: string; reason: string | null; pnl: number }[] }
 export const Journal = () => (
   <Card<JourD> w={8} k={BLUE} title={tr('Trade journal')} sub={tr('Recorded automatically, KST')} panel="journal" every={30_000}>{d => d.trades.length === 0 ? <div className="m">{tr('No trades')}</div> :
-    <div className="tscroll"><table><tbody>{d.trades.slice(0, 8).map((t, i) => <tr key={i}><td className="n m">{kst(t.at)}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{t.label.includes(t.symbol) ? t.label : `${t.label} ${t.symbol}`} <span className="vi">{t.side === 'short' ? tr('short') : t.side === 'long' ? tr('long') : ''}</span></td>
+    <div className="tscroll"><table><tbody>{d.trades.slice(0, 8).map((t, i) => <tr key={i}><td className="n m">{kst(t.at)}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}>{t.label.includes(t.symbol) ? srv(t.label) : `${srv(t.label)} ${t.symbol}`} <span className="vi">{t.side === 'short' ? tr('short') : t.side === 'long' ? tr('long') : ''}</span></td>
       <td><span className={`tag ${tone(t.pnl)}`}>{reasonKo(t.reason)}</span></td><td className={`n ${tone(t.pnl)}`}>{sg(t.pnl)}</td></tr>)}</tbody></table></div>}</Card>
 );
 export const SysLog = () => (
   <Card<{ rows: { at: string; who: string; level: string; text: string; n: number }[] }> w={24} k={CYAN} title={tr('System log')} sub={tr('Recent')} panel="syslog">{d => <div className="log">{d.rows.map((r, i) =>
-    <div key={i}><span className="n m">{kst(r.at)}</span><span style={{ color: r.level === 'error' || r.level === 'critical' ? RED : CYAN }}>{r.who}</span><span>{r.text}{r.n > 1 && <span className="m"> · {tr('{n} times', { n: r.n })}</span>}</span></div>)}</div>}</Card>
+    <div key={i}><span className="n m">{kst(r.at)}</span><span style={{ color: r.level === 'error' || r.level === 'critical' ? RED : CYAN }}>{srv(r.who)}</span><span>{srv(r.text)}{r.n > 1 && <span className="m"> · {tr('{n} times', { n: r.n })}</span>}</span></div>)}</div>}</Card>
 );
 interface DayD { closed: number; opened: number; pnl: number; interest: number; blocked: number; notes: { at: string; engine: string; text: string }[] }
 export const Daily = () => (
   <Card<DayD> w={8} k={VIOLET} title={tr('Daily report · alerts')} sub={tr('Last 24 hours')} panel="daily">{d => <>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', textAlign: 'center' }}>{([[tr('Entry · exit'), `${d.opened} · ${d.closed}`], [tr('P&L'), sg(d.pnl)], [tr('Blocked'), d.blocked], [tr('Interest'), sg(d.interest)]] as [string, string | number][]).map(a => <span className="m" key={a[0]}>{a[0]}<br /><b className="n" style={{ fontSize: 18, color: INK }}>{a[1]}</b></span>)}</div>
-    {d.notes.length === 0 ? <div className="note">{tr('No alerts from strategies.')}</div> : d.notes.map((n, i) => <div className="al" key={i}><b className="vi">{kst(n.at)} · {n.engine}</b><div>{n.text}</div></div>)}</>}</Card>
+    {d.notes.length === 0 ? <div className="note">{tr('No alerts from strategies.')}</div> : d.notes.map((n, i) => <div className="al" key={i}><b className="vi">{kst(n.at)} · {n.engine}</b><div>{srv(n.text)}</div></div>)}</>}</Card>
 );
 export const Programs = () => (
-  <Card<{ programs: { name: string; ok: boolean | null; detail: string }[] }> w={16} k={CYAN} title={tr('Working programs')} panel="programs">{d => <div className="ag two">{d.programs.map(p => <div key={p.name}><b><span style={{ color: p.ok ? GREEN : p.ok === false ? RED : MUTE }}>●</span> {p.name}</b>{p.detail}</div>)}</div>}</Card>
+  <Card<{ programs: { name: string; ok: boolean | null; detail: string }[] }> w={16} k={CYAN} title={tr('Working programs')} panel="programs">{d => <div className="ag two">{d.programs.map(p => <div key={p.name}><b><span style={{ color: p.ok ? GREEN : p.ok === false ? RED : MUTE }}>●</span> {srv(p.name)}</b>{srv(p.detail)}</div>)}</div>}</Card>
 );
 /** Sessions — stock and Europe bands computed from the clock; bars = how much bitcoin moved on average at that hour. */
 export function Sessions() {

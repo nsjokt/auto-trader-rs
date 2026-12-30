@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 pub use at_pine::play::positions;
 pub mod import;
-// 아래로 옮긴 생성물 — at-lab import 가 한 줄씩 적는다
+// generated modules below — at-lab import writes one line each
 
 fn play<A: Script>(b: &Bars, make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> A) -> Result<(A, Vec<f64>), String> {
     let p = Player::new(make, &at_pine::play::tf(b.tf), if b.tick > 0.0 { b.tick } else { b.places() }, &chart(b))?;

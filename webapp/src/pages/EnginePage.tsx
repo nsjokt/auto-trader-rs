@@ -1,4 +1,4 @@
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -23,7 +23,7 @@ import type { WhyE } from '../board/panels';
 import { usePanel } from '../board/ui';
 import Term from '../components/Term';
 import { store } from '../lib/storage';
-import { about, named, words } from '../lib/strategy';
+import { about, words } from '../lib/strategy';
 
 const MORE_KEY = 'at.engine.more';
 
@@ -41,9 +41,9 @@ function NowWhy({ engine, held }: { engine: string; held: number }) {
           <b>{whyLine(e)?.text ?? (e.stale ? t('This strategy is stopped ({why})', { why: e.note ?? t('unknown') }) : e.judged_at ? t('No values compared') : t('No decision yet'))}</b>
           {i && i.n > 0 && <>
             <div className="wbar" role="img" aria-label={t('{met} of {total} conditions met', { met: i.met, total: i.n })}><i style={{ width: `${(100 * i.met) / i.n}%` }} /></div>
-            {i.conds.map(c => <div className="wcond" key={c.what}><span className={c.side === 0 ? 'down' : 'up'}>{c.side === 0 ? '✕' : '✓'} {c.what}</span>
+            {i.conds.map(c => <div className="wcond" key={c.what}><span className={c.side === 0 ? 'down' : 'up'}>{c.side === 0 ? '✕' : '✓'} {srv(c.what)}</span>
               <span>{condValue(c.v)} <span className="muted">/ {condValue(c.line)}</span></span></div>)}
-            {e.total > 1 && <span className="muted">{t('Only those closest to the conditions, of {n} symbols', { n: e.total })} · {i.who}</span>}
+            {e.total > 1 && <span className="muted">{t('Only those closest to the conditions, of {n} symbols', { n: e.total })} · {srv(i.who)}</span>}
             {e.judged_at && <span className="muted">{t('decided {at}', { at: kst(e.judged_at) })} · {t('Value / threshold')}</span>}</>}
         </>}
     </div>
@@ -97,7 +97,7 @@ export default function EnginePage() {
             <span className="muted"> ({t('long')} {usd(b.long_usd).replace('+', '')} · {t('short')} {usd(b.short_usd).replace('+', '')})</span>
           </span>))}
         {!!sm?.exposure?.unknown.n && <span className="muted" title={t('Positions with no leg in the placement list, or with unknown side or amount — not in the totals above')}>{t('{n} unclassified', { n: sm.exposure.unknown.n })}</span>}
-        <span title={list.data?.parity_error}><Term k="parity">{t('Parity to check')}</Term> <b className={bad ? 'down' : ''}>{!list.data ? '—' : list.data.parity_error ? t('unknown') : bad}</b></span>
+        <span title={srv(list.data?.parity_error)}><Term k="parity">{t('Parity to check')}</Term> <b className={bad ? 'down' : ''}>{!list.data ? '—' : list.data.parity_error ? t('unknown') : bad}</b></span>
         <Lost what={t('Capital')} why={list.data?.capital_error} /><Lost what={t('Allocated capital')} why={list.data?.alloc_error} /><Lost what={t('Parity result')} why={list.data?.parity_error} />
         {sm?.pre_isolation && <span className="muted"><Term k="isolation">{t('Includes records before 11-21 (before wallet isolation — for reference)')}</Term></span>}
         <span className="periods"><PeriodPicker value={period} onChange={p => {
@@ -107,18 +107,18 @@ export default function EnginePage() {
         }} /></span>
       </div>
       <div className="layout">
-        {list.isError ? <div className="panel down">{t('Could not load the engine list')} — {(list.error as Error).message}</div>
+        {list.isError ? <div className="panel down">{t('Could not load the engine list')} — {srv((list.error as Error).message)}</div>
           : <EngineList engines={engines} selected={engine} onSelect={goEngine} extras={sm?.extras} />}
         <div className="right">
           <EngineSelect engines={engines} selected={engine} onSelect={goEngine} />
-          {sm && sm.extras.length > 0 && <div className="emobile-x muted">{sm.extras.map(x => `${named(x.label)} ${usd(x.pnl_usd)}`).join(' · ')}</div>}
+          {sm && sm.extras.length > 0 && <div className="emobile-x muted">{sm.extras.map(x => `${srv(x.label)} ${usd(x.pnl_usd)}`).join(' · ')}</div>}
           {view === 'notfound' ? <div className="panel">{t('Engine not found')}: {engine}</div>
-            : view === 'error' ? <div className="panel down">{t('Could not load — retrying in 10 seconds')} ({(detail.error as Error | null)?.message})</div>
+            : view === 'error' ? <div className="panel down">{t('Could not load — retrying in 10 seconds')} ({srv((detail.error as Error | null)?.message)})</div>
             : view === 'loading' || !d ? <div className="panel muted">{t('Loading…')}</div>
             : <>
               {detail.isError && <div className="panel down">{t('Refresh failed — showing the last values received')}</div>}
               <div className="panel head">
-                <b style={{ fontSize: 15 }}>{named(d.label, row)}</b>
+                <b style={{ fontSize: 15 }}>{srv(d.label)}</b>
                 <span className="muted">{d.engine} · {d.judge ? t('Virtual ledger (no real orders)') : `${ko(d.exchange)} ${d.tf}`}</span>
                 <span className="muted asof" title={`${d.as_of} (UTC)`}>{t('As of')} {kst(d.as_of)} KST</span>
                 {row && row.controllable && row.status !== 'off' &&

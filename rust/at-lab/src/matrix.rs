@@ -29,7 +29,7 @@ pub struct Ask {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State { NotFor, Missing, Ran, Failed }
-impl State { pub fn word(self) -> &'static str { match self { State::NotFor => "해당 없음", State::Missing => "데이터 없음", State::Ran => "실행", State::Failed => "실패" } } }
+impl State { pub fn word(self) -> &'static str { match self { State::NotFor => "not applicable", State::Missing => "no data", State::Ran => "ran", State::Failed => "failed" } } }
 
 /// 거래 하나. gain = 칸 전체 자본에 대한 몫, ret = 그 거래의 수익률, mae = 보유 중 최대 역행(모르면 NaN).
 #[derive(Clone, Debug)]
@@ -55,46 +55,46 @@ pub(crate) fn spread<T: Sync, R: Send>(what: &str, workers: usize, jobs: &[T], f
         loop {
             match rx.recv_timeout(Duration::from_secs(30)) {
                 Ok((i, r)) => out[i] = Some(r),
-                Err(mpsc::RecvTimeoutError::Timeout) => { let n = out.iter().flatten().count(); eprintln!("[{what}] {:.1}분 · {n}/{} ({}%)", t0.elapsed().as_secs_f64() / 60.0, jobs.len(), n * 100 / jobs.len()) }
+                Err(mpsc::RecvTimeoutError::Timeout) => { let n = out.iter().flatten().count(); eprintln!("[{what}] {:.1} min · {n}/{} ({}%)", t0.elapsed().as_secs_f64() / 60.0, jobs.len(), n * 100 / jobs.len()) }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
     });
     let n = out.len();
     let out: Vec<R> = out.into_iter().flatten().collect();
-    assert_eq!(out.len(), n, "답 없이 끝난 일");
+    assert_eq!(out.len(), n, "a job that ended without an answer");
     out
 }
 
 /// 칸 전부. 자료가 없는 칸·안 맞는 칸도 까닭과 함께 한 줄이다.
 pub fn run(a: &Ask) -> Res<Vec<Row>> {
     let lab = find(&a.name);
-    if lab.is_none() && !engine::known(&a.name) { return Err(format!("{}: 후보도 운영 전략도 아님(at-lab list){}", a.name, crate::plugins::refused(&a.name))) }
+    if lab.is_none() && !engine::known(&a.name) { return Err(format!("{}: neither a candidate nor an operating strategy (at-lab list){}", a.name, crate::plugins::refused(&a.name))) }
     let sets: Vec<Option<&'static Set>> = match lab { Some(c) => c.sets.iter().filter(|s| a.sets.is_empty() || a.sets.iter().any(|x| x == s.name)).map(Some).collect(), None => vec![None] };
-    if let Some(x) = a.sets.iter().find(|x| !sets.iter().flatten().any(|s| s.name == **x)) { return Err(format!("{}: 매개변수 벌 {x} 없음", a.name)) }
+    if let Some(x) = a.sets.iter().find(|x| !sets.iter().flatten().any(|s| s.name == **x)) { return Err(format!("{}: no parameter set {x}", a.name)) }
     let twice = |l: &[String]| (1..l.len()).any(|i| l[..i].contains(&l[i]));
-    if [&a.venues, &a.markets, &a.targets, &a.tfs].into_iter().any(|l| twice(l)) || a.targets.iter().any(|t| twice(&t.split('+').map(String::from).collect::<Vec<_>>())) { return Err("같은 거래소·시장·종목·주기를 두 번 적었다 — 거래가 두 번 세진다".into()) }
+    if [&a.venues, &a.markets, &a.targets, &a.tfs].into_iter().any(|l| twice(l)) || a.targets.iter().any(|t| twice(&t.split('+').map(String::from).collect::<Vec<_>>())) { return Err("the same exchange, market, symbol and interval is given twice — its trades would count twice".into()) }
     let mut cells: Vec<([String; 4], Option<&'static Set>)> = vec![];
     for v in &a.venues { for m in &a.markets { for t in &a.targets { for tf in &a.tfs {
         crate::data::secs(tf)?;
-        if t.split('+').any(str::is_empty) { return Err(format!("종목 묶음이 비었음: {t:?}")) }
+        if t.split('+').any(str::is_empty) { return Err(format!("empty symbol bundle: {t:?}")) }
         let at = || [v.clone(), m.clone(), t.clone(), tf.clone()];
         let fit: Vec<_> = sets.iter().filter(|s| s.is_none_or(|s| s.tf.is_empty() || s.tf == tf)).collect();
         if fit.is_empty() { cells.push((at(), None)) } else { cells.extend(fit.into_iter().map(|s| (at(), *s))) }
     } } } }
-    if cells.is_empty() { return Err("칸이 없음 — 거래소·시장·종목·주기를 하나 이상".into()) }
+    if cells.is_empty() { return Err("no cells — at least one exchange, market, symbol and interval".into()) }
 
     // 자료는 한 번씩만 읽는다
     let mut keys: Vec<[String; 5]> = cells.iter().filter(|c| c.1.is_some()).flat_map(|(at, s)| at[2].split('+').map(|b| [at[0].clone(), at[1].clone(), b.into(), at[3].clone(), s.map_or("", |s| s.rules.path).into()])).collect();
     keys.sort();
     keys.dedup();
-    let syms: BTreeMap<&[String; 5], Result<Sym, No>> = keys.iter().zip(spread("자료 읽기", a.workers, &keys, |k| load(&a.data, (&k[0], &k[1], &k[2]), &k[3], &k[4], a.now))).collect();
+    let syms: BTreeMap<&[String; 5], Result<Sym, No>> = keys.iter().zip(spread("reading the data", a.workers, &keys, |k| load(&a.data, (&k[0], &k[1], &k[2]), &k[3], &k[4], a.now))).collect();
     let cfg = if lab.is_none() { at_runtime::yaml::config(&a.root.join("config.yaml"))? } else { Value::Null };
 
     let mut todo: Vec<Todo> = cells.into_iter().map(|(at, set)| {
         let bases: Vec<&str> = at[2].split('+').collect();
         let work = if let Some(w) = lab.and_then(|c| c.not_for(&at[1], &at[3])) { Err(No::NotFor(w)) } else { match (lab, set) {
-            (Some(_), None) => Err(No::NotFor("이 주기에 맞는 매개변수 벌이 없음".into())),
+            (Some(_), None) => Err(No::NotFor("no parameter set fits this interval".into())),
             (Some(c), Some(s)) => bases.iter().map(|b| syms[&[at[0].clone(), at[1].clone(), b.to_string(), at[3].clone(), s.rules.path.into()]].clone().map(|y| (b.to_string(), y))).collect::<Result<Vec<_>, _>>().map(|l| {
                 let span = l.iter().fold((f64::MIN, f64::MAX), |x, y| (x.0.max(y.1.span().0), x.1.min(y.1.span().1)));
                 (span, l.iter().map(|y| y.1.print.clone()).collect(), Work::Lab(c, s, l))
@@ -114,9 +114,9 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
     for t in todo.iter_mut().filter(|t| t.work.is_some()) {
         let (x, y) = if a.common { both } else { t.row.span };
         t.row.span = (a.start.map_or(x, |s| s.max(x)), a.end.map_or(y, |e| e.min(y)));
-        if t.row.span.0 >= t.row.span.1 { return Err(format!("겹치는 기간이 없음({} ≥ {}) — --no-common 으로 칸마다 자기 기간", day(t.row.span.0), day(t.row.span.1))) }
+        if t.row.span.0 >= t.row.span.1 { return Err(format!("the spans do not overlap ({} ≥ {}) — --no-common gives each cell its own span", day(t.row.span.0), day(t.row.span.1))) }
     }
-    let done = spread("모의 매매", a.workers, &todo, |t| t.work.as_ref().map(|w| one(a, w, &t.row)));
+    let done = spread("paper trading", a.workers, &todo, |t| t.work.as_ref().map(|w| one(a, w, &t.row)));
     Ok(todo.into_iter().zip(done).map(|(mut t, r)| {
         match r {
             Some(Ok((scores, hold, why))) => { t.row.pass = passes(&scores, a.min_trades, lab.is_some()); (t.row.scores, t.row.hold, t.row.why) = (scores, hold, why) }
@@ -159,7 +159,7 @@ fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
             }).collect::<Res<BTreeMap<_, _>>>()?;
             let mut left = 0;
             let scores = SPREADS.iter().map(|half| { let (rows, open) = engine::run(p, &a.data, *half, start, end)?; left = open; live_score(2.0 * half, &rows, p.cap, &paths, start, end) }).collect::<Res<Vec<_>>>()?;
-            Ok((scores, hold(paths.values(), start, end), if left > 0 { format!("끝에 남은 보유 {left}건의 손익은 빠져 있다") } else { String::new() }))
+            Ok((scores, hold(paths.values(), start, end), if left > 0 { format!("the P&L of {left} holdings left at the end is not in it") } else { String::new() }))
         }
     }
 }
@@ -168,11 +168,11 @@ fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
 pub fn live_score(cost: f64, rows: &[Value], cap: f64, paths: &BTreeMap<String, Sym>, start: f64, end: f64) -> Res<Score> {
     let mut trades = rows.iter().map(|r| {
         let (t, m) = (trade(r)?, &r["metadata"]);
-        let num = |k: &str| m[k].as_f64().filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| format!("거래에 {k} 없음: {r}"));
-        let word = |a: &str, b: &str| m[a].as_str().or(m[b].as_str()).map(String::from).ok_or_else(|| format!("거래에 {a} 없음: {r}"));
-        let (entry, side) = (num("entry_price")?, match word("side", "direction")?.as_str() { "long" => 1, "short" => -1, x => return Err(format!("방향 모름 {x}")) });
+        let num = |k: &str| m[k].as_f64().filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| format!("a trade has no {k}: {r}"));
+        let word = |a: &str, b: &str| m[a].as_str().or(m[b].as_str()).map(String::from).ok_or_else(|| format!("a trade has no {a}: {r}"));
+        let (entry, side) = (num("entry_price")?, match word("side", "direction")?.as_str() { "long" => 1, "short" => -1, x => return Err(format!("unknown direction {x}")) });
         let (opened, closed) = (t.opened as f64 / 1e6, t.closed as f64 / 1e6);
-        let b = &paths.get(&t.symbol).ok_or_else(|| format!("{}: 칸에 없는 종목의 거래", t.symbol))?.path;
+        let b = &paths.get(&t.symbol).ok_or_else(|| format!("{}: a trade of a symbol that is not in the cell", t.symbol))?.path;
         let held = b.t.partition_point(|x| x + b.tf <= opened)..b.t.partition_point(|x| *x < closed - DELAY);
         let mae = held.map(|i| side as f64 * (if side > 0 { b.l[i] } else { b.h[i] } / entry - 1.0)).fold(0.0, f64::min);      // 봉 안의 순서를 모르니 들고 난 봉도 다 센다
         Ok(Done { symbol: t.symbol.clone(), side, opened, closed, entry, exit: num("exit_price")?, reason: word("reason", "exit_reason")?, ret: t.pnl / t.size, gain: t.pnl / cap, mae })
@@ -267,56 +267,56 @@ pub fn trades_csv(rows: &[Row]) -> String {
 
 pub fn counts(rows: &[Row]) -> String {
     let n = |s: State| rows.iter().filter(|r| r.state == s).count();
-    format!("칸 {} · 실행 {} · 통과 {} · 해당 없음 {} · 데이터 없음 {} · 실패 {}", rows.len(), n(State::Ran), rows.iter().filter(|r| r.pass).count(), n(State::NotFor), n(State::Missing), n(State::Failed))
+    format!("cells {} · ran {} · passed {} · not applicable {} · no data {} · failed {}", rows.len(), n(State::Ran), rows.iter().filter(|r| r.pass).count(), n(State::NotFor), n(State::Missing), n(State::Failed))
 }
 
 pub fn summary(a: &Ask, rows: &[Row]) -> String {
     let lab = find(&a.name);
     let top = (if lab.is_some() { COSTS[2] } else { 2.0 * SPREADS[2] }) * 100.0;
-    let mark = |r: &Row| if r.pass { "통과" } else { "불통과" };
+    let mark = |r: &Row| if r.pass { "pass" } else { "fail" };
     let ran: Vec<&Row> = rows.iter().filter(|r| r.state == State::Ran).collect();
-    let mut l = vec![format!("# 후보 시험 {} — {}", a.name, lab.map_or("운영 엔진 재생", |c| c.what)), String::new(),
+    let mut l = vec![format!("# Candidate test {} — {}", a.name, lab.map_or("replay of the operating engine", |c| c.what)), String::new(),
         format!("- {}", counts(rows)),
-        format!("- 기간: {}", match ran.first() { Some(r) if a.common => format!("{} ~ {} (칸 전부가 겹치는 구간)", day(r.span.0), day(r.span.1)), Some(_) => "칸마다 자기 자료 전부".into(), None => "없음".into() }),
-        format!("- 통과 = 거래 {}건 이상, 왕복 비용 {top:.2}% 에서 연 수익 > 0{}. 기각·채택은 사람이 정한다.", a.min_trades, if lab.is_some() { ", 한 봉 늦게 들어가도 > 0" } else { "" }),
-        format!("- 라이브와 다름: {}", match lab {
-            Some(_) => "자본 전액을 한 번에 넣고 불린다(배정 비중·동시 보유 한도 없음) · 체결 = 봉 시가(3초 지연과 호가 없음) · 비용 = 왕복 고정 비율 · 손절·익절은 체결 봉의 고저로 본다(1분봉 아님)",
-            None => "호가 = 합성(편측 스프레드 0 · 0.05 · 0.1%, 수수료는 따로) · 수량 단위와 최소 주문 금액 없음 · 자본 = 설정의 비중대로, 칸 안의 엔진끼리만 나눈다. 종목당 주문 한도는 라이브와 같아서, 자본이 그보다 불어난 칸은 그 뒤로 진입하지 않는다",
+        format!("- Span: {}", match ran.first() { Some(r) if a.common => format!("{} ~ {} (where all cells overlap)", day(r.span.0), day(r.span.1)), Some(_) => "each cell all its own data".into(), None => "none".into() }),
+        format!("- Pass = at least {} trades, and a yearly return > 0 at a round-trip cost of {top:.2}%{}. Rejecting or adopting is up to a person.", a.min_trades, if lab.is_some() { " and also when entering one bar late" } else { "" }),
+        format!("- Differs from live: {}", match lab {
+            Some(_) => "all of the capital goes in at once and compounds (no allocated share, no limit on holdings at a time) · fill = bar open (no 3-second delay, no order book) · cost = fixed round-trip rate · stop and take-profit look at the high and low of the fill bar (not at 1-minute bars)",
+            None => "order book = made up (half spread 0 · 0.05 · 0.1%, fees on top) · no lot size and no smallest order amount · capital = by the config's shares, split only among the engines in the cell. The order limit per symbol is as in live, so a cell whose capital outgrows it does not enter any more",
         }),
-        format!("- 다중 검정: 실행한 칸이 {}개다. 칸 하나가 통과한 것은 채택 근거가 아니다 — 거래소·종목·기간에 걸쳐 고른지 본다.", ran.len()),
-        "- 최악 역행은 판 봉의 고저까지 센다(봉 안의 순서를 모른다) — 손절선보다 깊게 나올 수 있다.".into()];
+        format!("- Multiple testing: {} cells ran. One cell passing is no ground to adopt — look whether it holds across exchanges, symbols and spans.", ran.len()),
+        "- The worst adverse move counts up to the high and low of the exit bar (the order within the bar is unknown) — it can come out deeper than the stop line.".into()];
     let mut low: BTreeMap<&str, f64> = BTreeMap::new();
     for r in &ran { if let Some(s) = r.scores.last() { low.entry(&r.at[0]).and_modify(|x| *x = x.min(s.cagr)).or_insert(s.cagr); } }
-    if !low.is_empty() { l.push(format!("- 거래소별 가장 낮은 연 수익(기대치는 이 값으로): {}", low.iter().map(|(k, v)| format!("{k} {v:+.1}%")).collect::<Vec<_>>().join(", "))) }
-    l.extend([String::new(), format!("## 칸 (왕복 비용 {top:.2}%)"), String::new(), "| 칸 | 상태 | 거래 | 연 수익 | 한 봉 늦게 | 최대 낙폭 | 샤프 | 최악 역행 | 그냥 보유 |".into(), "|---|---|---|---|---|---|---|---|---|".into()]);
+    if !low.is_empty() { l.push(format!("- Lowest yearly return by exchange (expect this one): {}", low.iter().map(|(k, v)| format!("{k} {v:+.1}%")).collect::<Vec<_>>().join(", "))) }
+    l.extend([String::new(), format!("## Cells (round-trip cost {top:.2}%)"), String::new(), "| cell | state | trades | per year | one bar late | max drawdown | Sharpe | worst adverse move | just holding |".into(), "|---|---|---|---|---|---|---|---|---|".into()]);
     let name = |r: &Row| format!("{} {}/{}/{}{}{}", r.at[2], r.at[0], r.at[1], r.at[3], if r.set.is_empty() { "" } else { " " }, r.set);
-    let pc = |x: f64| if x.is_finite() { format!("{x:+.1}%") } else { "모름".into() };
+    let pc = |x: f64| if x.is_finite() { format!("{x:+.1}%") } else { "unknown".into() };
     for r in rows {
         l.push(match r.scores.last() {
-            Some(s) if r.state == State::Ran => format!("| {} | {}{} | {} | {} | {} | {} | {} | {} | {} |", name(r), mark(r), if r.why.is_empty() { String::new() } else { format!(" ({})", r.why) }, s.trades.len(), pc(s.cagr), pc(s.late), pc(s.mdd), if s.sharpe.is_finite() { format!("{:.2}", s.sharpe) } else { "모름".into() },
+            Some(s) if r.state == State::Ran => format!("| {} | {}{} | {} | {} | {} | {} | {} | {} | {} |", name(r), mark(r), if r.why.is_empty() { String::new() } else { format!(" ({})", r.why) }, s.trades.len(), pc(s.cagr), pc(s.late), pc(s.mdd), if s.sharpe.is_finite() { format!("{:.2}", s.sharpe) } else { "unknown".into() },
                 pc(quantile(s.trades.iter().map(|t| t.mae * 100.0).collect(), 0.0)), pc(r.hold)),
             _ => format!("| {} | {}: {} | | | | | | | |", name(r), r.state.word(), r.why.replace(['|', '\n'], " ")),
         })
     }
-    for (title, n, only) in [("## 연도별 % (닫힌 거래, 그해 시작 자본 대비)", 4, false), ("## 달별 % (통과한 칸)", 7, true)] {
+    for (title, n, only) in [("## By year, % (closed trades, on the capital at the start of that year)", 4, false), ("## By month, % (cells that passed)", 7, true)] {
         let t: Vec<(String, &Row, BTreeMap<String, f64>)> = ran.iter().filter(|r| !only || r.pass).filter_map(|r| Some((name(r), *r, by_period(&r.scores.last()?.curve, n)))).collect();
         if t.is_empty() { continue }
         let keys: BTreeSet<&String> = t.iter().flat_map(|x| x.2.keys()).collect();
         let val = |m: &BTreeMap<String, f64>, k: &String| m.get(k).map_or("·".into(), |v| format!("{v:+.1}"));
         l.extend([String::new(), title.into(), String::new()]);
         if only {
-            l.push(format!("| 달 | {} |", t.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(" | ")));
+            l.push(format!("| month | {} |", t.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(" | ")));
             l.push(format!("|---|{}", "---|".repeat(t.len())));
             for k in keys { l.push(format!("| {k} | {} |", t.iter().map(|x| val(&x.2, k)).collect::<Vec<_>>().join(" | "))) }
-            l.push(format!("| 번 달 | {} |", t.iter().map(|x| format!("{}/{}", x.2.values().filter(|v| **v > 0.0).count(), x.2.len())).collect::<Vec<_>>().join(" | ")));
-            l.push(format!("| 가장 좋은 달의 몫 | {} |", t.iter().map(|x| { let s: f64 = x.2.values().sum(); if s > 0.0 { format!("{:.0}%", 100.0 * x.2.values().fold(0.0, |m: f64, v| m.max(*v)) / s) } else { "—".into() } }).collect::<Vec<_>>().join(" | ")));
+            l.push(format!("| winning months | {} |", t.iter().map(|x| format!("{}/{}", x.2.values().filter(|v| **v > 0.0).count(), x.2.len())).collect::<Vec<_>>().join(" | ")));
+            l.push(format!("| share of the best month | {} |", t.iter().map(|x| { let s: f64 = x.2.values().sum(); if s > 0.0 { format!("{:.0}%", 100.0 * x.2.values().fold(0.0, |m: f64, v| m.max(*v)) / s) } else { "—".into() } }).collect::<Vec<_>>().join(" | ")));
         } else {
-            l.push(format!("| 칸 | {} | 번 해 | 판정 |", keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" | ")));
+            l.push(format!("| cell | {} | winning years | verdict |", keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" | ")));
             l.push(format!("|---|{}---|---|", "---|".repeat(keys.len())));
             for (who, r, m) in &t { l.push(format!("| {who} | {} | {}/{} | {} |", keys.iter().map(|k| val(m, k)).collect::<Vec<_>>().join(" | "), m.values().filter(|v| **v > 0.0).count(), m.len(), mark(r))) }
         }
     }
-    l.extend([String::new(), "## 자료".into(), String::new(), format!("폴더 {}", a.data.display()), String::new()]);
+    l.extend([String::new(), "## Data".into(), String::new(), format!("folder {}", a.data.display()), String::new()]);
     l.extend(rows.iter().flat_map(|r| &r.print).collect::<BTreeSet<_>>().into_iter().map(|p| format!("- {p}")));
     l.join("\n") + "\n"
 }
@@ -328,6 +328,6 @@ pub fn save(out: &Path, a: &Ask, rows: &[Row]) -> Res<()> {
     at_ops::replace(&f, &cells_csv(rows))?;
     at_ops::replace(&out.join("summary.md"), &summary(a, rows))?;
     let back = csv(&std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?);
-    if back.len() != rows.len() + 1 || back.iter().any(|r| r.len() != back[0].len()) { return Err(format!("{}: 쓴 줄이 칸 수와 다름({} 대 {})", f.display(), back.len(), rows.len() + 1)) }
+    if back.len() != rows.len() + 1 || back.iter().any(|r| r.len() != back[0].len()) { return Err(format!("{}: the written lines differ from the number of cells ({} against {})", f.display(), back.len(), rows.len() + 1)) }
     Ok(())
 }

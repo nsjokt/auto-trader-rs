@@ -49,7 +49,7 @@ pub const JOBS: &[Job] = &[
 pub enum When { Every(f64), Cron([u64; 5]) }      // 크론 = 칸마다 허용값의 비트
 
 pub fn when(s: &str) -> Res<When> {
-    let bad = || format!("시각표 모양 아님: {s}");
+    let bad = || format!("not a timetable: {s}");
     if let Some(n) = s.strip_prefix("every ") { return n.parse().ok().filter(|n| *n > 0.0).map(When::Every).ok_or_else(bad) }
     let f: Vec<&str> = s.split(' ').collect();
     let mut c = [0u64; 5];
@@ -107,7 +107,7 @@ impl Sched {
                 When::Cron(c) => (self.seen + 1..=minute).any(|m| hits(c, m)),
             };
             if !due { continue }
-            if it.run.is_some() { say("WARNING", now, &format!("skip {}: 앞의 것이 아직 돈다", it.job.label)); continue }
+            if it.run.is_some() { say("WARNING", now, &format!("skip {}: the one before is still running", it.job.label)); continue }
             say("INFO", now, &format!("run {}: {}", it.job.label, it.job.cmd));
             let job = it.job;
             match self.start(&job) {
@@ -127,15 +127,15 @@ impl Sched {
                 Ok(None) => {
                     unsafe { kill(-(r.child.id() as i32), 9); }      // 묶음째 — 작업이 띄운 자식(LLM 명령 등)이 남아 다음 차례와 겹치지 않게
                     let _ = r.child.wait();      // 방금 죽인 것을 거둘 뿐 — 알릴 것은 시간 초과다
-                    Err(format!("제한 시간 {}초를 넘겨 끝냄", self.limit.as_secs()))
+                    Err(format!("ended after the time limit of {} s", self.limit.as_secs()))
                 }
                 Ok(Some(st)) => Ok(st.code().unwrap_or_else(|| -st.signal().unwrap_or(1))),
                 Err(e) => Err(e.to_string()),
             };
             let from = r.from;
             self.items[i].run = None;
-            // 아무것도 안 찍는 작업도 돈 때가 남게 — 화면이 이 시각으로 낡았는지 본다
-            if let Err(e) = File::options().append(true).open(self.log(&self.items[i].job)).and_then(|f| f.set_modified(SystemTime::now())) { say("WARNING", now, &format!("{} 의 돈 시각을 못 적음: {e}", self.items[i].job.label)) }
+            // a job that prints nothing leaves the time it ran too — the screen reads from it how old it is
+            if let Err(e) = File::options().append(true).open(self.log(&self.items[i].job)).and_then(|f| f.set_modified(SystemTime::now())) { say("WARNING", now, &format!("could not write the time {} ran: {e}", self.items[i].job.label)) }
             match end {
                 Ok(0) => say("INFO", now, &format!("done {} rc=0", self.items[i].job.label)),
                 Ok(rc) => { let why = self.said(i, from); self.failed(i, now, &rc.to_string(), &why) }
@@ -150,7 +150,7 @@ impl Sched {
     fn said(&self, i: usize, from: u64) -> String {
         let p = self.log(&self.items[i].job);
         let read = || -> std::io::Result<Vec<u8>> { let (mut f, mut b) = (File::open(&p)?, vec![]); let end = f.metadata()?.len(); f.seek(SeekFrom::Start(from.max(end.saturating_sub(4096))))?; f.read_to_end(&mut b)?; Ok(b) };
-        read().map_or_else(|e| format!("기록을 못 읽음: {e}"), |b| crate::brief::tail(String::from_utf8_lossy(&b).trim()))
+        read().map_or_else(|e| format!("could not read the log: {e}"), |b| crate::brief::tail(String::from_utf8_lossy(&b).trim()))
     }
 
     fn start(&self, j: &Job) -> Res<(Child, u64)> {
@@ -161,7 +161,7 @@ impl Sched {
         let out = File::options().append(true).create(true).open(&log).map_err(e)?;
         let from = out.metadata().map_err(e)?.len();
         let mut w = j.cmd.split_whitespace();
-        let prog = w.next().ok_or("명령이 비었음")?;
+        let prog = w.next().ok_or("the command is empty")?;
         Command::new(if prog == "at-jobs" { self.me.as_os_str() } else { prog.as_ref() }).args(w).current_dir(&self.root)
             .stdin(Stdio::null()).stdout(out.try_clone().map_err(e)?).stderr(out).process_group(0).spawn().map(|c| (c, from)).map_err(|x| format!("{prog}: {x}"))
     }
@@ -172,7 +172,7 @@ impl Sched {
         let detail = if detail.is_empty() { String::new() } else { format!(" — {detail}") };
         say("ERROR", now, &format!("JOB FAILED {} rc={rc}{detail}", it.job.label));
         if now - it.told.0 < if it.told.1 == detail { QUIET_S } else { NEWS_S } { return }
-        match alerts::put(&self.outbox, now, "scheduler", "error", &format!("잡 `{}` 실패 (rc={rc}){detail}", it.job.label)) {
+        match alerts::put(&self.outbox, now, "scheduler", "error", &format!("job `{}` failed (rc={rc}){detail}", it.job.label)) {
             Ok(()) => it.told = (now, detail),
             Err(e) => say("ERROR", now, &e),
         }

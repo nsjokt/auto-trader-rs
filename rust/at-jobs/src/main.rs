@@ -28,7 +28,7 @@ fn run() -> Result<(), String> {
     let (root, me) = (std::env::current_dir().map_err(|e| e.to_string())?, std::env::current_exe().map_err(|e| e.to_string())?);
     let mut s = sched::Sched::new(sched::JOBS, root, me, alerts::outbox(), now_s())?;
     catch_signals();
-    eprintln!("예약 실행기 시작: 작업 {}개", sched::JOBS.len());
+    eprintln!("scheduler starts: {} jobs", sched::JOBS.len());
     while !STOP.load(Ordering::SeqCst) {
         s.step(now_s());
         std::thread::sleep(Duration::from_millis(500));
@@ -36,13 +36,13 @@ fn run() -> Result<(), String> {
     // 새로 띄우지 않고 도는 것을 기다린다(도커의 종료 유예 10초 안) — 알림을 보내고 아직 안 지운 때 죽으면 두 번 간다
     let end = Instant::now() + Duration::from_secs(8);
     while s.running() > 0 && Instant::now() < end { s.reap(now_s()); std::thread::sleep(Duration::from_millis(50)) }
-    eprintln!("예약 실행기 종료: 아직 도는 작업 {}개", s.running());
+    eprintln!("scheduler ends: {} jobs still running", s.running());
     Ok(())
 }
 
 fn flush() -> Result<(), String> {
     let d = alerts::Discord::from_env();
-    if d.is_none() { eprintln!("디스코드 웹훅이 설정되지 않음 — 알림을 보관함에 둔다") }
+    if d.is_none() { eprintln!("no Discord webhook is set — alerts stay in the box") }
     let post = |user: &str, level: &str, text: &str| d.as_ref().map(|d| d.say(user, level, text)).unwrap_or_default();
     let r = alerts::flush(&alerts::outbox(), now_s(), d.is_some().then_some(&post as alerts::Post))?;
     println!("{{\"sent\": {}, \"left\": {}, \"dropped\": {}, \"busy\": {}}}", r.sent, r.left, r.dropped, r.busy);
@@ -53,29 +53,30 @@ fn write_report(period: &str, send: bool) -> Result<(), String> {
     while period == "daily" && report::wait(Path::new("."), now_s())? { std::thread::sleep(Duration::from_secs(2)) }
     let r = report::make(Path::new("."), period, now_s())?;
     std::fs::create_dir_all(r.path.parent().unwrap()).and_then(|_| std::fs::write(&r.path, &r.text)).map_err(|e| format!("{}: {e}", r.path.display()))?;
-    println!("저장: {}\n{}", r.path.display(), r.brief);
+    println!("saved: {}\n{}", r.path.display(), r.brief);
     let mut bad = r.bad.clone();
     match (send, alerts::Discord::from_env()) {
         (false, _) => {}
-        (true, None) => bad.push("보내라고 했는데 디스코드 웹훅이 설정되지 않음".into()),
+        (true, None) => bad.push("asked to send, but no Discord webhook is set".into()),
         (true, Some(d)) => {
             let a = d.file("auto_trader", &r.brief, &r.path);
-            if a.ok() { println!("보냄") }
+            if a.ok() { println!("sent") }
             else {      // 보관함은 글만 담는다 — 요약과 파일 자리를 남겨 다시 보낸다
-                eprintln!("첨부 못 감: HTTP {} {}", a.code, a.body);
-                alerts::put(&alerts::outbox(), now_s(), "evaluation_report", "info", &format!("{}\n(첨부 못 감 — 파일: {})", r.brief, r.path.display()))?;
-                println!("요약 글을 보관함에 남김");
+                eprintln!("the attachment was not sent: HTTP {} {}", a.code, a.body);
+                alerts::put(&alerts::outbox(), now_s(), "evaluation_report", "info", &format!("{}\n(the attachment was not sent — file: {})", r.brief, r.path.display()))?;
+                println!("the summary was left in the alert box");
             }
         }
     }
-    if bad.is_empty() { Ok(()) } else { Err(format!("보고를 다 못 함 — {}", bad.join(" · "))) }
+    if bad.is_empty() { Ok(()) } else { Err(format!("the report is not complete — {}", bad.join(" · "))) }
 }
 
 fn env(k: &str, or: &str) -> String { std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| or.into()) }
 
 fn write_brief() -> Result<(), String> {
     let model = env("LLM_MODEL", "");
-    let ask = |p: &str| brief::claude("claude", &model, p, Duration::from_secs(120));
+    let lang = env("LLM_LANG", "English");      // no language pack translates what the model writes
+    let ask = |p: &str| brief::claude("claude", &model, &format!("Write the summary in {lang}.\n\n{p}"), Duration::from_secs(120));
     brief::run(Path::new("."), &env("DASHBOARD_BASE", "http://dashboard:8000"), now_s(), &web::get, (!model.is_empty()).then_some(&ask as brief::Ask)).map(|s| println!("{s}"))
 }
 
@@ -97,7 +98,7 @@ fn main() {
         ["parity"] => parity::main(None, now_s()),
         ["parity", strategy] => parity::main(Some(strategy), now_s()),
         ["replaydata", strategy, start] => replay_data::main(strategy, start, now_s()),
-        ["ledger", which] => ledger::main(which, Path::new("data")).and_then(|j| { println!("{}", j.dumps()); j.some("error").map_or(Ok(()), |e| Err(format!("{which} 장부가 이번 회차를 못 씀 — {}", e.s().unwrap_or("까닭 없음")))) }),
+        ["ledger", which] => ledger::main(which, Path::new("data")).and_then(|j| { println!("{}", j.dumps()); j.some("error").map_or(Ok(()), |e| Err(format!("the {which} ledger could not write this round — {}", e.s().unwrap_or("no reason")))) }),
         ["judgewatch"] => {
             let (now, data) = ((now_s() * 1e6) as i64, Path::new("data"));
             let told = ledger::watch::tell_replaced(now, data, Path::new("logs/judge_fallback_told.txt"), &alerts::outbox());
@@ -117,7 +118,7 @@ fn main() {
         ["liq"] => liq::run(Path::new("data/liquidations")),
         ["report", period] => write_report(period, false),
         ["report", period, "--send"] => write_report(period, true),
-        _ => Err("쓰는 법: at-jobs run|flush|backup|cleanup|listing|parity [전략]|replaydata <전략> <시작>|ledger coin/pos/sns/us|judgewatch|tiers|basis|bithumb|appranks|topn|brief|pricealert|discord|liq|book|report daily|weekly|monthly [--send]".into()),
+        _ => Err("usage: at-jobs run|flush|backup|cleanup|listing|parity [strategy]|replaydata <strategy> <start>|ledger coin/pos/sns/us|judgewatch|tiers|basis|bithumb|appranks|topn|brief|pricealert|discord|liq|book|report daily|weekly|monthly [--send]".into()),
     };
-    if let Err(e) = r { eprintln!("오류: {e}"); std::process::exit(1) }
+    if let Err(e) = r { eprintln!("error: {e}"); std::process::exit(1) }
 }

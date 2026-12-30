@@ -20,7 +20,7 @@ impl Market for UsStocks {
 }
 impl Stocks for UsStocks {
     fn calendar(&self) -> &'static dyn Calendar { NY }
-    fn country(&self) -> &'static str { "미국" }
+    fn country(&self) -> &'static str { "US" }
     fn currency(&self) -> &'static str { "USD" }
     fn zone(&self) -> &'static str { "America/New_York" }
     /// 야후 반영이 늦다

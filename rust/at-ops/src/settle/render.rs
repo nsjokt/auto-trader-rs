@@ -23,12 +23,12 @@ fn or_dash(v: &Value) -> String { v.as_f64().filter(|x| *x != 0.0).map_or("–".
 /// '그냥 보유' · '예금' 연환산 두 칸.
 fn versus(r: &Value) -> String {
     let (h, c) = (&r["bench"]["hold"], &r["bench"]["cash"]);
-    let tip = format!(" title=\"{} 누적 {:+.1}% · 최대 낙폭 {:.1}%\"", html(text(&h["name"])), f(&h["total_pct"]), f(&h["mdd_pct"]));
+    let tip = format!(" title=\"{} total {:+.1}% · max drawdown {:.1}%\"", html(text(&h["name"])), f(&h["total_pct"]), f(&h["mdd_pct"]));
     (if h.is_object() { signed(&h["cagr_pct"], "%", &tip) } else { "<td>–</td>".into() }) + &pn(&c["cagr_pct"], "%")
 }
 fn record(s: &Value, k: &str) -> String {
     let r = &s["records"][k];
-    if r.is_object() { format!("<a href=\"{}\">거래 CSV</a> · <a href=\"{}\">차트</a>", html(text(&r["csv"])), html(text(&r["png"]))) } else { "–".into() }
+    if r.is_object() { format!("<a href=\"{}\">trades CSV</a> · <a href=\"{}\">chart</a>", html(text(&r["csv"])), html(text(&r["png"]))) } else { "–".into() }
 }
 
 /// hist = 이력 가운데 전체 합계 줄(새 날짜부터): 날짜 · 커밋 · 설정 · 최종 · 순손익 · 연환산 · 낙폭 · Sharpe.
@@ -39,12 +39,12 @@ pub fn page(s: &Value, wallets: &[String], records: &[String], hist: &[Vec<Strin
     let (lo, hi) = (pts.iter().map(|p| p.1).fold(f64::MAX, f64::min), pts.iter().map(|p| p.1).fold(f64::MIN, f64::max));
     let xy: Vec<String> = pts.iter().enumerate().map(|(i, p)| format!("{:.1},{:.1}", i as f64 / (pts.len().max(2) - 1) as f64 * 1000.0, 260.0 - (p.1 - lo) / (hi - lo).max(1.0) * 240.0)).collect();
     let b = &t["bench"];
-    let line = if b.is_object() { format!("<br>같은 기간 {} 보유 연 {:+.1}%(낙폭 {:.0}%) · 예금 연 {:+.1}%", html(text(&b["hold"]["name"])), f(&b["hold"]["cagr_pct"]), f(&b["hold"]["mdd_pct"]), f(&b["cash"]["cagr_pct"])) } else { String::new() };
+    let line = if b.is_object() { format!("<br>holding {} over the same span {:+.1}% a year (drawdown {:.0}%) · deposit {:+.1}% a year", html(text(&b["hold"]["name"])), f(&b["hold"]["cagr_pct"]), f(&b["hold"]["mdd_pct"]), f(&b["cash"]["cagr_pct"])) } else { String::new() };
     let cards: String = [
-        ("최종 자본", usd(&t["final_usd"]), format!("시작 {} · {} ~ {}", usd(&t["begin_usd"]), text(&t["start"]), text(&t["end"]))),
-        ("순손익", usd(&t["pnl_usd"]), format!("누적 {:+.1}% · 연환산 {:+.1}%{line}", f(&t["total_pct"]), f(&t["cagr_pct"]))),
-        ("최대 낙폭", format!("{:.1}%", f(&t["mdd_pct"])), format!("바닥 {} · 회복까지 최장 {}일", text(&t["mdd_bottom"]), t["longest_underwater_days"])),
-        ("Sharpe / Calmar", format!("{} / {}", raw(&t["sharpe"]), raw(&t["calmar"])), format!("양수인 달 {}/{} · 최악 월 {} ({})", t["pos_months"], t["months"], usd(&t["worst_month_usd"]), text(&t["worst_month"]))),
+        ("Final capital", usd(&t["final_usd"]), format!("start {} · {} ~ {}", usd(&t["begin_usd"]), text(&t["start"]), text(&t["end"]))),
+        ("Net P&L", usd(&t["pnl_usd"]), format!("total {:+.1}% · per year {:+.1}%", f(&t["total_pct"]), f(&t["cagr_pct"])) + &line),
+        ("Max drawdown", format!("{:.1}%", f(&t["mdd_pct"])), format!("bottom {} · longest recovery {} days", text(&t["mdd_bottom"]), t["longest_underwater_days"])),
+        ("Sharpe / Calmar", format!("{} / {}", raw(&t["sharpe"]), raw(&t["calmar"])), format!("positive months {}/{} · worst month {} ({})", t["pos_months"], t["months"], usd(&t["worst_month_usd"]), text(&t["worst_month"]))),
     ].iter().map(|(k, v, sub)| format!("<div class=\"card\"><div class=\"k\">{k}</div><div class=\"v\">{v}</div><div class=\"s\">{sub}</div></div>")).collect();
     let yr: String = list("yearly").map(|y| format!("<tr><td>{}</td>{}{}{}{}</tr>", y["year"], pn(&y["crypto"], "$"), wallets.iter().map(|k| pn(&y[k], "$")).collect::<String>(), pn(&y["total"], "$"), pn(&y["total_pct"], "%"))).collect();
     let years: BTreeSet<&String> = list("engines").flat_map(|r| r["yearly"].as_object().into_iter().flat_map(|m| m.keys())).collect();
@@ -54,13 +54,13 @@ pub fn page(s: &Value, wallets: &[String], records: &[String], hist: &[Vec<Strin
         label(e), text(&r["first"]), r["trades"], r["win_pct"], pn(&r["pnl_usd"], "$"), or_dash(&r["pf"]), pn(&r["avg_pct"], "%"), pn(&r["median_pct"], "%"), pn(&r["avg_win_pct"], "%"), pn(&r["avg_loss_pct"], "%"), or_dash(&r["payoff"]),
         pn(&r["worst_pct"], "%"), pn(&r["cagr_pct"], "%"), versus(r), pn(&r["max_dd_usd"], "$"), r["max_consec_loss"], raw(&r["avg_hold_days"]), record(s, e)) }).collect();
     let engy: String = list("engines").map(|r| format!("<tr><td>{}</td>{}</tr>", label(text(&r["engine"])), years.iter().map(|y| pn(&r["yearly"][*y], "$")).collect::<String>())).collect();
-    let coin = "코인 엔진(실현 손익 기준)".to_string();
+    let coin = "Coin engines (realised P&L)".to_string();
     let wal: String = std::iter::once((&coin, c)).chain(wallets.iter().map(|k| (k, &s["equity"][k]))).map(|(k, v)| format!(
         "<tr><td>{}</td><td>{} ~ {}</td><td>{}</td>{}{}{}{}<td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
         label(k), text(&v["start"]), text(&v["end"]), usd(&v["final_usd"]), pn(&v["pnl_usd"], "$"), pn(&v["cagr_pct"], "%"), versus(v), pn(&v["mdd_pct"], "%"), raw(&v["sharpe"]), v["trades"], usd(&v["interest_usd"]), record(s, k))).collect();
     let val = |x: &str| x.parse::<f64>().map_or(Value::Null, Value::from);
     let hrows: String = hist.iter().map(|r| format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>{}{}{}<td>{}</td></tr>", r[0], html(&r[1]), html(&r[2]), usd(&val(&r[3])), pn(&val(&r[4]), "$"), pn(&val(&r[5]), "%"), pn(&val(&r[6]), "%"), r[7])).collect();
-    let gallery: String = records.iter().map(|k| { let p = html(text(&s["records"][k]["png"])); format!("<a href=\"{p}\"><img src=\"{p}\" alt=\"{} 차트\" style=\"width:100%;border-radius:8px;background:#fff\"></a>", label(k)) }).collect();
+    let gallery: String = records.iter().map(|k| { let p = html(text(&s["records"][k]["png"])); format!("<a href=\"{p}\"><img src=\"{p}\" alt=\"{} chart\" style=\"width:100%;border-radius:8px;background:#fff\"></a>", label(k)) }).collect();
     let mut out = include_str!("page.html").replace("@notes@", NOTES);
     for (k, v) in [("date", text(&s["date"]).into()), ("commit", html(text(&s["commit"]))), ("config", html(text(&s["config_hash"]))), ("cards", cards), ("xy", xy.join(" ")), ("hi", usd(&hi.into())), ("lo", usd(&lo.into())),
                    ("from", pts.first().map_or("", |p| p.0).into()), ("to", pts.last().map_or("", |p| p.0).into()), ("wallets", wallets.iter().map(|k| format!("{} {}", label(k), usd(&s["equity"][k]["wallet_usd"]))).collect::<Vec<_>>().join(" · ")), ("start", text(&t["start"]).into()),
@@ -88,8 +88,8 @@ pub fn chart(title: &str, ylab: &str, c: &[(i64, f64)], base: f64, years: &[(Str
     let dd: Vec<f64> = c.iter().map(|p| { top = top.max(p.1 + base); ((p.1 + base) / top - 1.0) * 100.0 }).collect();
     let zero = if base == 0.0 { c[0].1 } else { 0.0 };
     let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"990\" height=\"506\" viewBox=\"0 0 990 506\" font-family=\"AppleGothic, sans-serif\" font-size=\"14\"><rect width=\"990\" height=\"506\" fill=\"#fff\"/><text x=\"521\" y=\"30\" text-anchor=\"middle\" font-size=\"15\">{}</text>", html(title));
-    for (vals, name, y0, y1, n) in [(c.iter().map(|p| p.1).collect::<Vec<_>>(), ylab, 39.0, 337.0, 5.0), (dd, "낙폭 %", 361.0, 460.0, 3.0)] {
-        let low = name == "낙폭 %";
+    for (vals, name, y0, y1, n) in [(c.iter().map(|p| p.1).collect::<Vec<_>>(), ylab, 39.0, 337.0, 5.0), (dd, "drawdown %", 361.0, 460.0, 3.0)] {
+        let low = name == "drawdown %";
         let (mut lo, mut hi) = vals.iter().fold(if low { (0.0, 0.0) } else { (zero, zero) }, |(a, b): (f64, f64), v| (a.min(*v), b.max(*v)));
         let pad = ((hi - lo) * 0.05).max(1e-6);
         (lo, hi) = (lo - pad, hi + pad);
@@ -108,7 +108,7 @@ pub fn chart(title: &str, ylab: &str, c: &[(i64, f64)], base: f64, years: &[(Str
     out + "</svg>"
 }
 
-/// Notes about the private strategies at the end of "읽을 때 주의" — none without the private part.
+/// Notes about the private strategies at the end of "When reading this" — none without the private part.
 #[cfg(private)]
 use crate::private::SETTLE_NOTES as NOTES;
 #[cfg(not(private))]

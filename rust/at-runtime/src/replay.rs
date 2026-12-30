@@ -188,7 +188,7 @@ impl Ctx {
         let (held, gone) = (w.ids(), w.liquidated_ids());                                                        // 강제 청산된 것은 엔진이 다음 점검에서 원장을 닫는다
         let lost: Vec<&String> = want.iter().filter(|x| !held.contains(x) && !gone.contains(x)).collect();
         let odd: Vec<&String> = held.iter().filter(|x| !want.contains(x)).collect();
-        let say = |what: &str, v: Vec<&String>| (!v.is_empty()).then(|| format!("{what} {v:?}"));
+        let say = |what: &str, v: Vec<&String>| (!v.is_empty()).then(|| format!("{what}: {v:?}"));
         let all: Vec<String> = [say("not in the wallet", lost), say("only in the wallet", odd), say("the ledger lacks the wallet's position id", blank)].into_iter().flatten().collect();
         (!all.is_empty()).then(|| format!("start-up reconciliation does not match: {}", all.join("; ")))
     }

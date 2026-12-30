@@ -55,7 +55,7 @@ fn column(f: &Field, tcol: &str, r: &Rows) -> Res<ArrayRef> {
             DataType::Timestamp(TimeUnit::Nanosecond, z) => Arc::new(TimestampNanosecondArray::from_iter_values(t.iter().map(|x| x * 1_000_000)).with_timezone_opt(z.clone())),
             DataType::Timestamp(TimeUnit::Microsecond, z) => Arc::new(TimestampMicrosecondArray::from_iter_values(t.iter().map(|x| x * 1000)).with_timezone_opt(z.clone())),
             DataType::Timestamp(TimeUnit::Millisecond, z) => Arc::new(TimestampMillisecondArray::from(t.to_vec()).with_timezone_opt(z.clone())),
-            d => return Err(format!("시각 열 {} 형식 {d:?} 모름", f.name())),
+            d => return Err(format!("time column {} of unknown type {d:?}", f.name())),
         })
     };
     if f.name() == tcol { return at(&r.t) }
@@ -67,7 +67,7 @@ fn column(f: &Field, tcol: &str, r: &Rows) -> Res<ArrayRef> {
         DataType::Int64 => Arc::new(v.iter().map(|x| Some(*x as i64)).collect::<Int64Array>()),
         DataType::Int32 => Arc::new(v.iter().map(|x| Some(*x as i32)).collect::<Int32Array>()),
         DataType::Timestamp(..) => return at(&v.iter().map(|x| *x as i64).collect::<Vec<_>>()),
-        d => return Err(format!("열 {} 형식 {d:?} 모름", f.name())),
+        d => return Err(format!("column {} of unknown type {d:?}", f.name())),
     })
 }
 
@@ -109,14 +109,14 @@ pub fn merge(p: &Path, tcol: &str, new: &Rows, utc: bool) -> Res<usize> {
 fn sane(what: &str, r: Rows, step: i64) -> Res<Rows> {
     let v = |i: usize, k: usize| r.cols[k].1[i];
     let ok = |i: usize| r.t[i] % step == 0 && (0..4).all(|k| v(i, k).is_finite() && v(i, k) > 0.0) && v(i, 1) >= v(i, 0).max(v(i, 3)) && v(i, 2) <= v(i, 0).min(v(i, 3)) && v(i, 4) >= 0.0;
-    match (0..r.t.len()).find(|i| !ok(*i)) { Some(i) => Err(format!("{what}: 이상한 봉 {} {:?}", stamp(r.t[i]), (0..5).map(|k| v(i, k)).collect::<Vec<_>>())), None => Ok(r) }
+    match (0..r.t.len()).find(|i| !ok(*i)) { Some(i) => Err(format!("{what}: odd bar {} {:?}", stamp(r.t[i]), (0..5).map(|k| v(i, k)).collect::<Vec<_>>())), None => Ok(r) }
 }
 fn stamp(ms: i64) -> String { iso_naive(ms * 1000)[..16].replace('T', " ") }
 /// 받은 뒤의 검사 — 파일의 마지막 시각이 want 까지 왔나. 답이 200 이어도 비었거나 짧으면 여기서 걸린다.
 fn reached(p: &Path, tcol: &str, want: i64) -> Res<()> {
     match times(p, tcol)?.last() {
-        None => Err("한 줄도 없음".into()),
-        Some(t) if *t < want => Err(format!("{} 에서 멈춤({} 까지 있어야 함)", stamp(*t), stamp(want))),
+        None => Err("not one row".into()),
+        Some(t) if *t < want => Err(format!("stopped at {} (should reach {})", stamp(*t), stamp(want))),
         _ => Ok(()),
     }
 }
@@ -141,15 +141,15 @@ impl Src<'_> {
         let mut cur = a;
         while cur < b {
             let v = self.ask(&format!("{api}/klines?symbol={sym}&interval={iv}&startTime={cur}&endTime={}&limit=1000", b - 1))?;
-            let rows = v.as_array().ok_or_else(|| format!("{sym} {iv}: 답 모양 {v}"))?;
+            let rows = v.as_array().ok_or_else(|| format!("{sym} {iv}: shape of the answer {v}"))?;
             for k in rows {
-                let x = (0..=10).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("{sym} {iv}: 봉 모양 {k}"))?;
+                let x = (0..=10).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("{sym} {iv}: shape of a bar {k}"))?;
                 r.push(x[0] as i64, &x[1..]);
             }
             let Some(last) = r.t.last().filter(|_| !rows.is_empty()) else { break };
             cur = last + step;
         }
-        sane(&format!("바이낸스 {sym} {iv}"), r, step)
+        sane(&format!("Binance {sym} {iv}"), r, step)
     }
     /// 업비트 unit 분봉(1440 = 일봉)을 to(ms, 빼고)에서 뒤로 a(ms)까지.
     fn upbit(&self, coin: &str, unit: i64, a: i64, mut to: i64) -> Res<Rows> {
@@ -160,14 +160,14 @@ impl Src<'_> {
             let rows = v.as_array().filter(|x| !x.is_empty());
             let Some(rows) = rows else { break };
             for k in rows {
-                let x = ["opening_price", "high_price", "low_price", "trade_price", "candle_acc_trade_volume"].iter().map(|n| num(&k[*n])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("업비트 {coin}: 봉 모양 {k}"))?;
+                let x = ["opening_price", "high_price", "low_price", "trade_price", "candle_acc_trade_volume"].iter().map(|n| num(&k[*n])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("Upbit {coin}: shape of a bar {k}"))?;
                 r.push(parse_iso(k["candle_date_time_utc"].as_str().unwrap_or(""))? / 1000, &x);
             }
             let old = *r.t.last().unwrap();
             if old >= to { break }
             to = old;
         }
-        sane(&format!("업비트 {coin} {unit}분"), r, unit * MIN)
+        sane(&format!("Upbit {coin} {unit}m"), r, unit * MIN)
     }
     /// OKX 무기한 봉을 뒤에서부터 a(ms)까지. 거래량 = 계약 수(파일이 그렇다).
     fn okx(&self, coin: &str, bar: &str, step: i64, a: i64) -> Res<Rows> {
@@ -178,7 +178,7 @@ impl Src<'_> {
             let v = self.ask(&format!("https://www.okx.com/api/v5/market/{path}?instId={coin}-USDT-SWAP&bar={bar}&limit=100{after}"))?;
             let rows = okx_data(coin, &v)?;
             for k in rows {
-                let x = (0..=5).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("OKX {coin}: 봉 모양 {k}"))?;
+                let x = (0..=5).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("OKX {coin}: shape of a bar {k}"))?;
                 r.push(x[0] as i64, &[x[1], x[2], x[3], x[4], x[5], x[0] + step as f64]);
             }
             match r.t.last() { Some(old) if !rows.is_empty() && *old < to => to = *old, _ => break }
@@ -193,7 +193,7 @@ impl Src<'_> {
             let v = self.ask(&format!("https://api.bybit.com/v5/market/kline?category=linear&symbol={coin}USDT&interval={iv}&start={a}&end={to}&limit=1000"))?;
             let rows = bybit_list(coin, &v)?;
             for k in rows {
-                let x = (0..=6).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("Bybit {coin}: 봉 모양 {k}"))?;
+                let x = (0..=6).map(|i| num(&k[i])).collect::<Option<Vec<f64>>>().ok_or_else(|| format!("Bybit {coin}: shape of a bar {k}"))?;
                 r.push(x[0] as i64, &[&x[1..], &[x[0] + step as f64]].concat());
             }
             match r.t.last() { Some(old) if !rows.is_empty() && *old <= to => to = *old - 1, _ => break }
@@ -206,10 +206,10 @@ impl Src<'_> {
         while to > last {
             let v = self.ask(&format!("https://api.bybit.com/v5/market/funding/history?category=linear&symbol={coin}USDT&endTime={to}&limit=200"))?;
             let rows = bybit_list(coin, &v)?;
-            for x in rows { r.push(num(&x["fundingRateTimestamp"]).ok_or("펀딩 시각 없음")? as i64, &[num(&x["fundingRate"]).ok_or("펀딩 값 없음")?]) }
+            for x in rows { r.push(num(&x["fundingRateTimestamp"]).ok_or("no funding time")? as i64, &[num(&x["fundingRate"]).ok_or("no funding value")?]) }
             match r.t.last() { Some(t) if !rows.is_empty() && *t <= to => to = *t - 1, _ => break }
         }
-        if last > 0 && r.t.iter().min().is_none_or(|t| *t > last) { return Err(format!("Bybit {coin} 펀딩: 저장된 끝({})까지 안 닿음", stamp(last))) }      // 가운데 쪽의 빈 답
+        if last > 0 && r.t.iter().min().is_none_or(|t| *t > last) { return Err(format!("Bybit {coin} funding: does not reach back to the saved end ({})", stamp(last))) }      // an empty answer for a page in the middle
         r.only(|t| t > last);      // 한 번에 200개라 앞이 넘친다
         merge(p, "timestamp", &r, false)?;
         self.paid(p)
@@ -218,17 +218,17 @@ impl Src<'_> {
     /// 후보 시험(at-lab)이 읽는 파일 하나를 지금까지 — 이름이 거래소·종목·주기를 말한다(at-lab/src/data.rs file). 있는 파일만 잇는다. 닫힌 봉만 저장한다.
     /// 반환 = 이미 저장돼 있던 봉 가운데 거래소 값과 달라 바꾼 것(시각 ms, 마지막 봉은 덜 찬 채 저장되던 자리라 뺀다). 수집 때의 덜 찬 봉이 굳어 있던 일이 있었다(11-22 OKX 461개).
     pub fn file(&self, f: &str) -> Res<Vec<i64>> {
-        let (p, stem) = (self.data.join(f), f.strip_suffix(".parquet").ok_or_else(|| format!("{f}: 봉 파일이 아님"))?);
-        if !p.exists() { return Err(format!("{f}: 없는 파일은 잇지 않는다")) }
+        let (p, stem) = (self.data.join(f), f.strip_suffix(".parquet").ok_or_else(|| format!("{f}: not a bar file"))?);
+        if !p.exists() { return Err(format!("{f}: a file that does not exist is not extended")) }
         let x: Vec<&str> = stem.split(['/', '_']).collect();
-        let base = |s: &'_ str| s.strip_suffix("USDT").filter(|b| !b.is_empty()).map(String::from).ok_or_else(|| format!("{f}: 종목을 모름"));
+        let base = |s: &'_ str| s.strip_suffix("USDT").filter(|b| !b.is_empty()).map(String::from).ok_or_else(|| format!("{f}: unknown symbol"));
         match x[..] {
             ["futures", "OKX", s, "funding"] => return self.okx_funding(&base(s)?).map(|_| vec![]),
             ["futures", "BYBIT", s, "funding"] => return self.bybit_funding(&p, &base(s)?).map(|_| vec![]),
             ["futures", s, "funding", "full"] => return self.funding(&p, &base(s)?, 0).and_then(|_| self.paid(&p)).map(|_| vec![]),
             _ => {}
         }
-        let of = |tf: &str| Ok(match tf.to_lowercase().as_str() { "1h" => HOUR, "2h" => 2 * HOUR, "4h" => 4 * HOUR, "8h" => 8 * HOUR, "1d" => DAY, _ => return Err(format!("{f}: 주기를 모름")) });
+        let of = |tf: &str| Ok(match tf.to_lowercase().as_str() { "1h" => HOUR, "2h" => 2 * HOUR, "4h" => 4 * HOUR, "8h" => 8 * HOUR, "1d" => DAY, _ => return Err(format!("{f}: unknown interval")) });
         let shut = |step: i64| self.now.div_euclid(step) * step;
         let (step, get): (i64, Box<dyn Fn(i64) -> Res<Rows>>) = match x[..] {
             ["futures", s, tf, "fut"] => { let (s, k) = (s.to_string(), of(tf)?); (k, Box::new(move |a| self.binance(PERP, &s, tf, k, a, shut(k)))) }
@@ -236,16 +236,16 @@ impl Src<'_> {
             ["ohlcv", "BYBIT", s, tf] if of(tf)? != 8 * HOUR => { let (c, k) = (base(s)?, of(tf)?); let iv = if k == DAY { "D".to_string() } else { (k / MIN).to_string() }; (k, Box::new(move |a| self.bybit(&c, &iv, k, a, shut(k)))) }
             ["ohlcv", c, "KRW", tf, "upbit"] if ![2 * HOUR, 8 * HOUR].contains(&of(tf)?) => { let k = of(tf)?; (k, Box::new(move |a| self.upbit(c, k / MIN, a, shut(k)))) }
             ["ohlcv", s, tf] => { base(s)?; let k = of(tf)?; (k, Box::new(move |a| self.binance(SPOT, s, tf, k, a, shut(k)))) }
-            _ => return Err(format!("{f}: 받는 곳을 모름 — 짧은 봉에서 만들거나 받기를 더한다")),
+            _ => return Err(format!("{f}: unknown source — make it from shorter bars or add a way to fetch it")),
         };
         let old = ohlc(&p)?;
         let last = old.last().map(|x| x.0);
         self.bars(&p, step, 0, &|a| { let mut r = get(a)?;
-            // 뒤에서부터 받는 거래소가 가운데 쪽에서 빈 답(200)을 주면 '자료 끝'으로 읽힌다 — 저장된 끝까지 안 닿으면 구멍이 남으므로 적지 않는다
-            if r.t.iter().min() > last.as_ref() || r.t.is_empty() { return Err(format!("{f}: 저장된 끝({})까지 안 닿음 — 다시 받는다", last.map_or("없음".into(), stamp))) }
+            // when an exchange that is read backwards gives an empty answer (200) for a page in the middle, it reads like the 'end of the data' — without reaching the saved end a hole would stay, so nothing is written
+            if r.t.iter().min() > last.as_ref() || r.t.is_empty() { return Err(format!("{f}: does not reach back to the saved end ({}) — fetched again next time", last.map_or("none".into(), stamp))) }
             r.only(|t| (a..shut(step)).contains(&t)); Ok(r) })?;
         let new: BTreeMap<i64, [f64; 4]> = ohlc(&p)?.into_iter().collect();
-        if new.len() < old.len() { return Err(format!("{f}: 받은 뒤 봉이 줄었음 {} → {}", old.len(), new.len())) }
+        if new.len() < old.len() { return Err(format!("{f}: fewer bars after the fetch {} → {}", old.len(), new.len())) }
         Ok(old.into_iter().filter(|(t, x)| Some(*t) != last && new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect())
     }
 
@@ -264,7 +264,7 @@ impl Src<'_> {
     /// 재생은 안 읽지만 화면이 읽는 바이낸스 현물 봉(거래 화면의 장세 = 1d · 메신저 !ask = 2h). 있는 파일만 잇는다.
     fn shown(&self, bad: &mut Vec<String>, coin: &str, iv: &str, step: i64) {
         if !self.data.join(format!("ohlcv/{coin}USDT_{iv}.parquet")).exists() { return }
-        match self.spot(coin, iv, step, 0) { Err(e) if self.gone(coin, &e) => eprintln!("{coin} {iv}: 현물에서 내려간 코인 — 더 받을 봉이 없다({e})"), r => note(bad, &format!("{coin} {iv}"), r) }
+        match self.spot(coin, iv, step, 0) { Err(e) if self.gone(coin, &e) => eprintln!("{coin} {iv}: a coin delisted from spot — there are no more bars to fetch ({e})"), r => note(bad, &format!("{coin} {iv}"), r) }
     }
     /// 현물에서 내려간 코인인가 — 바이낸스는 없는 종목이면 -1121, 거래를 끝낸 종목이면 200 과 빈 목록(XMR, 2024-02)을 준다. 못 물었으면 아니라고 본다(= 실패로 남는다).
     fn gone(&self, coin: &str, why: &str) -> bool {
@@ -277,8 +277,8 @@ impl Src<'_> {
         r.sym = format!("{coin}USDT");
         while cur < self.now {
             let v = self.ask(&format!("{PERP}/fundingRate?symbol={coin}USDT&startTime={cur}&limit=1000"))?;
-            let rows = v.as_array().ok_or_else(|| format!("{coin} 펀딩: {v}"))?;
-            for x in rows { r.push(x["fundingTime"].as_i64().ok_or("펀딩 시각 없음")?, &[num(&x["fundingRate"]).ok_or("펀딩 값 없음")?]) }
+            let rows = v.as_array().ok_or_else(|| format!("{coin} funding: {v}"))?;
+            for x in rows { r.push(x["fundingTime"].as_i64().ok_or("no funding time")?, &[num(&x["fundingRate"]).ok_or("no funding value")?]) }
             match r.t.last() { Some(t) if !rows.is_empty() => cur = t + 1, _ => break }
         }
         merge(p, "timestamp", &r, false).map(|_| ())
@@ -292,7 +292,7 @@ impl Src<'_> {
         loop {
             let v = self.ask(&format!("https://www.okx.com/api/v5/public/funding-rate-history?instId={coin}-USDT-SWAP&limit=100{after}"))?;
             let rows = okx_data(coin, &v)?;
-            for x in rows { r.push(num(&x["fundingTime"]).ok_or("펀딩 시각 없음")? as i64, &[num(&x["realizedRate"]).or_else(|| num(&x["fundingRate"])).ok_or("펀딩 값 없음")?]) }
+            for x in rows { r.push(num(&x["fundingTime"]).ok_or("no funding time")? as i64, &[num(&x["realizedRate"]).or_else(|| num(&x["fundingRate"])).ok_or("no funding value")?]) }
             match r.t.last() { Some(t) if !rows.is_empty() && *t > last => after = format!("&after={t}"), _ => break }
         }
         merge(&p, "timestamp", &r, false)?;
@@ -320,9 +320,9 @@ impl Src<'_> {
         let edge = edges()?;
         for (k, w) in edge.windows(2).enumerate().filter(|(_, w)| w[1] - w[0] - MIN > HOLE) {
             let (first, last) = (k == 0, k + 2 == edge.len());
-            let say = format!("{}~{} {}", stamp(w[0] + MIN), stamp(w[1]), if last { "뒤가 빔" } else if first { "앞이 빔" } else { "사이가 빔" });
+            let say = format!("{}~{} {}", stamp(w[0] + MIN), stamp(w[1]), if last { "missing at the end" } else if first { "missing at the start" } else { "missing in between" });
             if last || first && whole { return Err(say) }
-            if w[1] >= self.now - HOLE_BACK { eprintln!("{sym} 1분봉 {say} — 거래소에 없는 구간") }
+            if w[1] >= self.now - HOLE_BACK { eprintln!("{sym} 1-minute bars {say} — a span the exchange does not have") }
         }
         Ok(())
     }
@@ -333,8 +333,8 @@ impl Src<'_> {
         if self.young(&p) { return at_engines::spec::read_json(&p) }
         let v = self.ask(&format!("{PERP}/exchangeInfo"))?;
         let m: serde_json::Map<String, Value> = v["symbols"].as_array().into_iter().flatten().filter(|x| x["quoteAsset"] == "USDT" && x["contractType"] == "PERPETUAL")
-            .map(|x| Some((x["symbol"].as_str()?.to_string(), serde_json::json!({"onboard_ms": x["onboardDate"].as_i64()?, "status": x["status"].as_str()?})))).collect::<Option<_>>().ok_or("무기한 상장 목록에 이름·상장일·상태가 없는 줄")?;
-        if m.is_empty() { return Err("무기한 상장 목록이 빈 답".into()) }
+            .map(|x| Some((x["symbol"].as_str()?.to_string(), serde_json::json!({"onboard_ms": x["onboardDate"].as_i64()?, "status": x["status"].as_str()?})))).collect::<Option<_>>().ok_or("the list of perpetual listings has a row without name, listing day or status")?;
+        if m.is_empty() { return Err("empty answer for the list of perpetual listings".into()) }
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         crate::replace(&p, &Value::Object(m.clone()).to_string())?;
         Ok(m.into())
@@ -352,7 +352,7 @@ impl Src<'_> {
             let Some(rows) = v.as_array().filter(|x| !x.is_empty()) else { break };
             for x in rows {
                 let (d, c) = (x["localTradedAt"].as_str().and_then(|d| d.get(..10)), x["closePrice"].as_str().and_then(|c| c.replace(',', "").parse().ok()));
-                r.push(parse_iso(&format!("{}T00:00:00", d.ok_or("환율 날짜 없음")?))? / 1000, &[c.ok_or("환율 값 없음")?]);
+                r.push(parse_iso(&format!("{}T00:00:00", d.ok_or("no exchange rate day")?))? / 1000, &[c.ok_or("no exchange rate value")?]);
             }
             if r.t.last().is_some_and(|t| *t <= since) { break }
         }
@@ -366,7 +366,7 @@ impl Src<'_> {
         let feed = st.and_then(|x| x.feed);
         let (mut bad, s) = (vec![], &cfg[st.map_or(strategy, |x| x.section())]);
         let coins = strs(&s[st.map_or("coins", |x| x.coins)]);
-        if coins.is_empty() && !feed.is_some_and(Feed::listings) { return vec![format!("{strategy}: 설정에 종목이 없음")] }      // 받은 것이 없는데 '다 받음'이 되지 않게
+        if coins.is_empty() && !feed.is_some_and(Feed::listings) { return vec![format!("{strategy}: the config has no symbols")] }      // so that nothing fetched does not become 'everything fetched'
         let path = |x: String| -> PathBuf { self.data.join(x) };
         match feed {
             Some(Feed::Spot { hourly }) => {
@@ -375,37 +375,37 @@ impl Src<'_> {
                     note(&mut bad, &format!("{c} 1d"), self.spot(c, "1d", DAY, 1500));
                     if hourly { note(&mut bad, &format!("{c} 1h"), self.spot(c, "1h", HOUR, 1500)) }
                 }
-                for c in &coins { note(&mut bad, &format!("{c} 1분봉"), self.minutes(false, c, start, self.now, false)) }
+                for c in &coins { note(&mut bad, &format!("{c} 1-minute bars"), self.minutes(false, c, start, self.now, false)) }
             }
             // shortcut: OKX 2시간봉만(지금 켜진 엔진 넷) — 다른 거래소·주기를 켜면 여기에 더한다
             Some(Feed::Okx) => for c in coins {
                 note(&mut bad, &format!("{c} OKX 2h"), self.bars(&path(format!("ohlcv/OKX_{c}_USDT_SWAP_2H.parquet")), 2 * HOUR, 1500, &|a| self.okx(&c, "2H", 2 * HOUR, a)));
-                note(&mut bad, &format!("{c} OKX 펀딩"), self.okx_funding(&c));
+                note(&mut bad, &format!("{c} OKX funding"), self.okx_funding(&c));
                 self.shown(&mut bad, &c, "2h", 2 * HOUR);
                 let small = path(format!("ohlcv/OKX_{c}_USDT_SWAP_5m.parquet"));      // 화면의 봉 돋보기
                 if small.exists() { note(&mut bad, &format!("{c} OKX 5m"), self.bars(&small, 5 * MIN, 0, &|a| self.okx(&c, "5m", 5 * MIN, a))) }
-                if !path(format!("futures/{c}USDT_funding_full.parquet")).exists() { note(&mut bad, &format!("{c} 펀딩"), { let p = path(format!("futures/{c}USDT_funding_full.parquet")); self.funding(&p, &c, 2500).and_then(|_| self.paid(&p)) }) }      // OKX 이력이 시작하기 전 구간
+                if !path(format!("futures/{c}USDT_funding_full.parquet")).exists() { note(&mut bad, &format!("{c} funding"), { let p = path(format!("futures/{c}USDT_funding_full.parquet")); self.funding(&p, &c, 2500).and_then(|_| self.paid(&p)) }) }      // the span before OKX's history begins
             },
             Some(Feed::Perp) => for c in &coins {
                 let (sym, days) = (format!("{c}USDT"), (self.now - start) / DAY + 40);
                 let closed = self.now.div_euclid(HOUR) * HOUR;
-                note(&mut bad, &format!("{c} 무기한 1h"), self.bars(&path(format!("futures/{sym}_1h_fut.parquet")), HOUR, days, &|a| self.binance(PERP, &sym, "1h", HOUR, a, closed)));
-                note(&mut bad, &format!("{c} 펀딩"), { let p = path(format!("futures/{sym}_funding_full.parquet")); self.funding(&p, c, days).and_then(|_| self.paid(&p)) });
-                note(&mut bad, &format!("{c} 1분봉"), self.minutes(true, c, start, self.now, false));
+                note(&mut bad, &format!("{c} perpetual 1h"), self.bars(&path(format!("futures/{sym}_1h_fut.parquet")), HOUR, days, &|a| self.binance(PERP, &sym, "1h", HOUR, a, closed)));
+                note(&mut bad, &format!("{c} funding"), { let p = path(format!("futures/{sym}_funding_full.parquet")); self.funding(&p, c, days).and_then(|_| self.paid(&p)) });
+                note(&mut bad, &format!("{c} 1-minute bars"), self.minutes(true, c, start, self.now, false));
                 self.shown(&mut bad, c, "1d", DAY);
             },
             #[cfg(private)]
-            Some(Feed::Listings) => { let r = self.listing(s, start, &mut bad); note(&mut bad, "신규 상장", r) }
+            Some(Feed::Listings) => { let r = self.listing(s, start, &mut bad); note(&mut bad, "new listings", r) }
             Some(Feed::KrwPair) => {
-                note(&mut bad, "네이버 환율", self.naver_fx());
+                note(&mut bad, "Naver exchange rate", self.naver_fx());
                 for c in &coins {
-                    note(&mut bad, &format!("{c} 업비트 1h"), self.bars(&path(format!("ohlcv/{c}_KRW_1h_upbit.parquet")), HOUR, 1500, &|a| self.upbit(c, 60, a, self.now)));
+                    note(&mut bad, &format!("{c} Upbit 1h"), self.bars(&path(format!("ohlcv/{c}_KRW_1h_upbit.parquet")), HOUR, 1500, &|a| self.upbit(c, 60, a, self.now)));
                     note(&mut bad, &format!("{c} 1h"), self.spot(c, "1h", HOUR, 1500));
-                    note(&mut bad, &format!("{c} 펀딩"), { let p = path(format!("funding/{c}USDT_funding.parquet")); self.funding(&p, c, 1500).and_then(|_| self.paid(&p)) });
+                    note(&mut bad, &format!("{c} funding"), { let p = path(format!("funding/{c}USDT_funding.parquet")); self.funding(&p, c, 1500).and_then(|_| self.paid(&p)) });
                     self.shown(&mut bad, c, "1d", DAY);
                 }
             }
-            None => bad.push(format!("{strategy}: 재생 자료를 모르는 전략")),
+            None => bad.push(format!("{strategy}: a strategy whose replay data are unknown")),
         }
         bad
     }
@@ -415,13 +415,13 @@ impl Src<'_> {
         for w in list.split(',') {
             let x: Vec<&str> = w.split(':').collect();
             let at = |i: usize| x.get(i).and_then(|v| v.parse::<i64>().ok()).map(|v| v * 1000);
-            let (Some(a), Some(b), true) = (at(1), at(2), x.len() == 3 && !x[0].is_empty() && x[0].bytes().all(|c| c.is_ascii_alphanumeric())) else { return Err(format!("구간 모양은 코인:시작초:끝초 — {w}")) };
-            if a >= b { return Err(format!("시작이 끝보다 늦음 — {w}")) }
+            let (Some(a), Some(b), true) = (at(1), at(2), x.len() == 3 && !x[0].is_empty() && x[0].bytes().all(|c| c.is_ascii_alphanumeric())) else { return Err(format!("a span is written coin:startsecond:endsecond — {w}")) };
+            if a >= b { return Err(format!("the start is later than the end — {w}")) }
             let (c, b) = (x[0], b.min(self.now.div_euclid(MIN) * MIN));      // 닫힌 분까지
             for (name, mut r) in [(format!("{c}_KRW_1m_upbit"), self.upbit(c, 1, a, b)?), (format!("{c}USDT_1m"), self.binance(SPOT, &format!("{c}USDT"), "1m", MIN, a, b)?)] {
                 r.only(|t| (a..b).contains(&t));      // 업비트는 200개씩이라 앞이 넘친다
                 r.cols.truncate(4);
-                if merge(&self.data.join(format!("ohlcv_kimp_1m/{name}.parquet")), "open_time", &r, false)? == 0 { eprintln!("{name} {w}: 1분봉 없음") } else if (r.t.len() as i64) < (b - a) / MIN { eprintln!("{name} {w}: 1분봉 {}개뿐 — 빈 분은 1시간봉으로 돈다", r.t.len()) }
+                if merge(&self.data.join(format!("ohlcv_kimp_1m/{name}.parquet")), "open_time", &r, false)? == 0 { eprintln!("{name} {w}: no 1-minute bars") } else if (r.t.len() as i64) < (b - a) / MIN { eprintln!("{name} {w}: only {} 1-minute bars — empty minutes run on the 1-hour bar", r.t.len()) }
             }
         }
         Ok(())
@@ -450,5 +450,5 @@ pub fn main(strategy: &str, start: &str, now: f64) -> Res<()> {
     let src = Src { data: &data, now: (now * 1000.0) as i64, get: &crate::web::get, pause: Duration::from_millis(250) };
     if strategy == "kimp-windows" { return src.kimp_windows(start) }
     let bad = src.ready(&at_runtime::yaml::config(Path::new("config.yaml"))?, strategy, parse_iso(&format!("{start}T00:00:00"))? / 1000);
-    if bad.is_empty() { println!("{strategy}: 재생 자료를 지금까지 받음"); Ok(()) } else { Err(format!("{strategy}: 못 받은 것 — {}", bad.join(" · "))) }
+    if bad.is_empty() { println!("{strategy}: replay data fetched up to now"); Ok(()) } else { Err(format!("{strategy}: not fetched — {}", bad.join(" · "))) }
 }

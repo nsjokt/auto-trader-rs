@@ -20,8 +20,8 @@ fn read(p: &Path) -> Res<Value> { std::fs::read(p).map_err(|e| e.to_string()).an
 /// The symbols whose daily bars a stock engine waits for.
 pub fn needs(v: &Value) -> Vec<&str> { v["symbols"].as_array().into_iter().flatten().chain([&v["equity_symbol"], &v["bond_symbol"]]).filter_map(Value::as_str).collect() }
 /// The market a spec trades in, by its `market`.
-fn market(v: &Value) -> Res<&'static dyn Stocks> { Place::ALL.iter().filter(|p| v["market"] == p.id().venue).find_map(|p| p.stocks()).ok_or_else(|| format!("시장 {} 의 달력이 시세 목록(at-data venue.rs)에 없음", v["market"])) }
-fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("명세에 {k} 없음")) }
+fn market(v: &Value) -> Res<&'static dyn Stocks> { Place::ALL.iter().filter(|p| v["market"] == p.id().venue).find_map(|p| p.stocks()).ok_or_else(|| format!("the calendar of market {} is not in the market list (at-data venue.rs)", v["market"])) }
+fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("spec has no {k}")) }
 
 impl Days {
     pub fn new(state: PathBuf, logs: Option<PathBuf>) -> Self { Days { state, logs, told: BTreeMap::new(), beat: BTreeMap::new() } }
@@ -38,28 +38,28 @@ impl Days {
         let any = Place::ALL.iter().find_map(|p| p.stocks()).map_or(now.div_euclid(cal::DAY_MS), |s| s.calendar().last_done(now));
         let mut out = vec![];
         for p in specs {
-            let name = p.as_ref().map_or("명세 폴더".into(), |p| p.file_name().unwrap_or_default().to_string_lossy().replace(".spec.json", ""));
+            let name = p.as_ref().map_or("spec folder".into(), |p| p.file_name().unwrap_or_default().to_string_lossy().replace(".spec.json", ""));
             let mut day = cal::iso(any);
             let bad = match p.and_then(|p| read(&p)) {
                 Ok(v) if v["market"].is_null() || v["runtime"] != "rust" => None,
-                Ok(v) => market(&v).and_then(|m| { day = cal::iso(m.calendar().last_done(now)); self.one(&name, &v, m, &day, now) }).unwrap_or_else(|e| Some(("오류", e))),
-                Err(e) => Some(("명세", e)),
+                Ok(v) => market(&v).and_then(|m| { day = cal::iso(m.calendar().last_done(now)); self.one(&name, &v, m, &day, now) }).unwrap_or_else(|e| Some(("error", e))),
+                Err(e) => Some(("spec", e)),
             };
             let Some((what, why)) = bad else { continue };
             let told = self.told.entry(name.clone()).or_default();
             told.retain(|x| x.0 == day);
             if told.iter().any(|x| x.1 == what) { continue }
             told.push((day.clone(), what));
-            out.push(format!("[주식] {name}: {day} 진행 못 함 — {why}"));
+            out.push(format!("[stocks] {name}: {day} cannot go on — {why}"));
         }
         out
     }
 
-    fn at(&self, v: &Value, k: &str) -> Res<PathBuf> { Ok(self.state.join(text(v, k)?.strip_prefix("data/").ok_or_else(|| format!("{k} 는 data/ 아래여야 한다"))?)) }
+    fn at(&self, v: &Value, k: &str) -> Res<PathBuf> { Ok(self.state.join(text(v, k)?.strip_prefix("data/").ok_or_else(|| format!("{k} must be under data/"))?)) }
 
     fn one(&mut self, name: &str, v: &Value, m: &dyn Stocks, day: &str, now: i64) -> Res<Option<(&'static str, String)>> {
         let w = read(&self.at(v, "state_path")?)?;
-        let end = w["equity_curve"].as_array().ok_or("지갑에 equity_curve 없음")?.last().and_then(|x| x[0].as_str()).unwrap_or("").to_string();
+        let end = w["equity_curve"].as_array().ok_or("the wallet has no equity_curve")?.last().and_then(|x| x[0].as_str()).unwrap_or("").to_string();
         if end.as_str() >= day {
             let seen = (end, now.div_euclid(cal::DAY_MS));
             if self.beat.get(name) == Some(&seen) { return Ok(None) }
@@ -71,27 +71,27 @@ impl Days {
         let (dir, last_done) = (self.at(v, "data_dir")?, |t| m.calendar().last_done(t));
         let want = last_done(now);
         let mut need = needs(v);
-        if need.is_empty() { return Err("명세에 종목이 없음".into()) }
+        if need.is_empty() { return Err("the spec has no symbols".into()) }
         need.retain(|s| files_day(&dir.join(format!("{s}_1d.parquet"))) < want);
-        if !need.is_empty() { return Ok((last_done(now - HOUR) == want).then(|| ("일봉", format!("일봉이 늦음: {} — 오면 저절로 이어진다. 계속되면 시세 등록부({}:종목.{} 1d)와 시세 서비스 로그를 볼 것", need.join(", "), m.id().venue, m.id().market)))) }
+        if !need.is_empty() { return Ok((last_done(now - HOUR) == want).then(|| ("daily bars", format!("daily bars are late: {} — once they come it goes on by itself. If this goes on, look at the market data registry ({}:<symbol>.{} 1d) and the log of the market data service", need.join(", "), m.id().venue, m.id().market)))) }
         let ready = self.state.join(format!("rust/{name}.ready.json"));
         let (old, s) = (read(&ready).unwrap_or_default(), now as f64 / 1000.0);      // 없음·깨짐 = 아직 신호를 안 줌 → 바로 아래에서 새로 쓴다
         if old["until"] != day {
             put(&ready, json!({"until": day, "at": s}).to_string().as_bytes())?;
-            println!("{name}: {day} 까지 일봉 준비됨");
+            println!("{name}: daily bars ready up to {day}");
             return Ok(None)
         }
         let waited = s - old["at"].as_f64().unwrap_or(0.0);
         if waited < WAIT_S { return Ok(None) }
         let st = read(&self.state.join(format!("rust/{name}.status.json"))).unwrap_or_default();      // 없음·깨짐 = 아래의 '멈춤'으로 알린다
-        Ok(if let Some(f) = st["fault"].as_str() { Some(("엔진", f.to_string())) }
-           else if s - st["now"].as_f64().unwrap_or(0.0) > WAIT_S { Some(("멈춤", "rustbot 이 돌지 않음".into())) }
-           else { (waited > 3600.0).then(|| ("진행", "일봉이 다 있는데 한 시간 넘게 진행하지 않음".into())) })
+        Ok(if let Some(f) = st["fault"].as_str() { Some(("engine", f.to_string())) }
+           else if s - st["now"].as_f64().unwrap_or(0.0) > WAIT_S { Some(("stopped", "rustbot is not running".into())) }
+           else { (waited > 3600.0).then(|| ("progress", "all daily bars are there, but no progress for more than an hour".into())) })
     }
 
     /// 지갑의 체결을 원장 fills 에(core/exec/equity_venue._sync_fills 와 같은 줄). 이미 있는 줄은 그대로 — 지갑 파일이 사라졌을 때 새 지갑으로 시작하는 것을 막는 근거다(at-engines/boot.rs).
     fn fills(&self, account: &str, currency: &str, w: &Value) -> Res<()> {
-        let trades = w["trades"].as_array().ok_or("지갑에 trades 없음")?;
+        let trades = w["trades"].as_array().ok_or("the wallet has no trades")?;
         if trades.is_empty() { return Ok(()) }
         let p = self.state.join("trades.db");
         let e = |x: rusqlite::Error| format!("{}: {x}", p.display());
@@ -101,7 +101,7 @@ impl Days {
         t.execute_batch("CREATE TABLE IF NOT EXISTS fills (account TEXT NOT NULL, seq INTEGER NOT NULL, filled_on TEXT NOT NULL, instrument_id TEXT NOT NULL, asset_class TEXT NOT NULL, venue TEXT NOT NULL, currency TEXT NOT NULL,
                          symbol TEXT NOT NULL, side TEXT NOT NULL, quantity REAL NOT NULL, price REAL NOT NULL, notional REAL NOT NULL, cost REAL NOT NULL, PRIMARY KEY (account, seq))").map_err(e)?;
         for (i, x) in trades.iter().enumerate() {
-            let (Some(day), Some(sym), Some(side), Some(px), Some((usd, cost))) = (x["date"].as_str(), x["ticker"].as_str(), x["side"].as_str(), x["price"].as_f64().filter(|p| *p > 0.0), x["delta_usd"].as_f64().zip(x["cost_usd"].as_f64())) else { return Err(format!("지갑의 체결 {i} 모양 이상: {x}")) };
+            let (Some(day), Some(sym), Some(side), Some(px), Some((usd, cost))) = (x["date"].as_str(), x["ticker"].as_str(), x["side"].as_str(), x["price"].as_f64().filter(|p| *p > 0.0), x["delta_usd"].as_f64().zip(x["cost_usd"].as_f64())) else { return Err(format!("odd shape of trade {i} of the wallet: {x}")) };
             t.execute("INSERT OR IGNORE INTO fills VALUES (?, ?, ?, ?, 'equity', ?, ?, ?, ?, ?, ?, ?, ?)",
                       params![account, i as i64, day, format!("{}:{sym}.EQ", account.to_uppercase()), account, currency, sym, side, usd.abs() / px, px, usd.abs(), cost]).map_err(e)?;
         }
@@ -111,7 +111,7 @@ impl Days {
     /// 하루에 한 줄 남기는 기록. 이 줄이 끊겨도 알리는 것은 없다 — 주식 일봉이 늦는 것은 화면의 신선도 표가 본다.
     fn line(&self, v: &Value, w: &Value, now: i64) -> Res<()> {
         let (Some(d), Some(f)) = (&self.logs, v["heartbeat_path"].as_str()) else { return Ok(()) };      // 생존 줄을 남기지 않는 설정
-        let p = d.join(f.strip_prefix("logs/").ok_or("heartbeat_path 는 logs/ 아래여야 한다")?);
+        let p = d.join(f.strip_prefix("logs/").ok_or("heartbeat_path must be under logs/")?);
         let last = &w["equity_curve"].as_array().and_then(|a| a.last()).cloned().unwrap_or_default();
         let held: Vec<String> = w["shares"].as_object().into_iter().flatten().filter(|x| x.1.as_f64().is_some_and(|q| q > 0.0)).map(|x| format!("'{}'", x.0)).collect();
         std::fs::OpenOptions::new().create(true).append(true).open(&p)

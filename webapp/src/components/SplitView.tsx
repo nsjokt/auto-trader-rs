@@ -7,7 +7,7 @@ type O = { t: string; o: number; h: number; l: number; c: number };
 type K = { t: string; kimp: number };
 import { chartData } from '../chart/data';
 import { signed } from '../lib/format';
-import { t as tr } from '../i18n';
+import { srv, t as tr } from '../i18n';
 const cd = (o: O[]) => o.map(x => ({ time: utcSec(x.t), open: x.o, high: x.h, low: x.l, close: x.c }));
 /** Kimp pane header — if kimp could not be computed for lack of bars at the same time, it says so instead of 0 (one exchange's bars failed, 12-24 review O6). */
 export const kimpLabel = (ks: K[], fx: number | null, nUp: number, nBn: number) => {
@@ -95,7 +95,7 @@ export default function SplitView({ strat, coin, iv, onStatus }: { strat: string
     <div className="split">
       <div className="muted">{tr('Upbit (KRW)')}</div><div ref={up} className="spane" />
       <div className="muted">{tr('Binance (USDT)')}</div><div ref={bn} className="spane" />
-      <div className="muted">{tr('Kimp %')} — {label}{fxErr && <span className="down"> · {fxErr}</span>}</div><div ref={kp} className="spane small" />
+      <div className="muted">{tr('Kimp %')} — {label}{fxErr && <span className="down"> · {srv(fxErr)}</span>}</div><div ref={kp} className="spane small" />
     </div>
   );
 }

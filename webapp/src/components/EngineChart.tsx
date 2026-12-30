@@ -8,7 +8,7 @@ import { getCandles, type Candle, type Position, type Trade } from '../api';
 import { tradeRange } from '../lib/selection';
 import { dayOnly, kst } from '../lib/time';
 import { fmtPrice } from '../lib/format';
-import { t as tr } from '../i18n';
+import { srv, t as tr } from '../i18n';
 import { buildMarkers, buildPriceLines, buildTradeLines, DOWN, initialRange, liveBar, liveFrom, pricePrecision, UP, type Ohlc, type PriceLine } from './chartModel';
 
 const kstOf = (t: Time) => kst(new Date((t as number) * 1000).toISOString());
@@ -108,5 +108,5 @@ export default function EngineChart({ engine, symbol, trades, positions, selecte
   const candles = q.data?.candles ?? [];
   return <CandleChart id={`${engine}|${symbol}`} symbol={symbol} candles={candles} trades={trades} positions={positions} selected={selected}
     dateOnly={q.data?.exchange === 'equity' && !/[mh]$/.test(q.data.tf)}
-    note={q.isError || (q.errorUpdateCount > 0 && !q.data) ? tr('Could not load bars — retrying in 10 seconds') + (q.error ? ` (${q.error.message})` : '') : q.isSuccess && !candles.length ? tr('No bars for this symbol') : null} />;
+    note={q.isError || (q.errorUpdateCount > 0 && !q.data) ? tr('Could not load bars — retrying in 10 seconds') + (q.error ? ` (${srv(q.error.message)})` : '') : q.isSuccess && !candles.length ? tr('No bars for this symbol') : null} />;
 }

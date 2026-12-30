@@ -71,7 +71,7 @@ fn macros(cx: &Ctx) -> Res<Value> {
         signal(&d?).ok_or("not one usable value".into())
     });
     // 하나라도 못 받으면 점수를 내지 않는다 — 빠진 신호를 0 으로 센 점수는 잰 값처럼 보인다
-    let lost: Vec<String> = SIGNALS.iter().zip(&got).filter_map(|((id, _), g)| Some(format!("{id} {}", g.as_ref().err()?))).collect();
+    let lost: Vec<String> = SIGNALS.iter().zip(&got).filter_map(|((id, _), g)| Some(format!("{id}: {}", g.as_ref().err()?))).collect();
     if !lost.is_empty() { return Err(lost.join(", ")) }
     // 한 달에 5% 움직이면 그 신호는 최대. 한 달 전 값이 아직 없는 자료(월간)는 변화를 셈하지 않는다
     let parts: Vec<f64> = SIGNALS.iter().zip(&got).filter_map(|((_, w), g)| Some(w * (g.as_ref().ok()?.1? / 0.05).clamp(-1.0, 1.0))).collect();

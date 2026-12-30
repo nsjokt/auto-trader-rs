@@ -23,16 +23,16 @@ fn names(d: &std::path::Path) -> Vec<String> {
 #[test]
 fn sends_in_order_and_only_once() {
     let d = dir("order");
-    letter(&d, "0000000000002_1_000000.json", T - 60.0, "info", "둘째");
-    letter(&d, "0000000000001_1_000000.json", T - 120.0, "error", "첫째");
-    letter(&d, "0000000000003_desk1_000000.json", T - 60.0, "warning", "데스크");
-    letter(&d, "0000000000004_desk1_000000.json", T - 700.0, "warning", "늦은 데스크");
+    letter(&d, "0000000000002_1_000000.json", T - 60.0, "info", "second");
+    letter(&d, "0000000000001_1_000000.json", T - 120.0, "error", "first");
+    letter(&d, "0000000000003_desk1_000000.json", T - 60.0, "warning", "desk");
+    letter(&d, "0000000000004_desk1_000000.json", T - 700.0, "warning", "late desk");
     let sent = RefCell::new(vec![]);
     let post = |user: &str, level: &str, text: &str| { sent.borrow_mut().push(format!("{user}|{level}|{text}")); code(204) };
     let r = flush(&d, T, Some(&post)).unwrap();
     assert_eq!((r.sent, r.left, r.dropped, r.busy), (4, 0, 0, false));
-    assert_eq!(*sent.borrow(), ["auto_trader|error|⏪ 늦게 전달(원래 12-26 08:58 KST) 첫째", "auto_trader|info|⏪ 늦게 전달(원래 12-26 08:59 KST) 둘째",
-                                "auto_trader|warning|데스크", "auto_trader|warning|⏪ 늦게 전달(원래 12-26 08:48 KST) 늦은 데스크"]);      // 데스크의 알림은 10분 안이면 제때다
+    assert_eq!(*sent.borrow(), ["auto_trader|error|⏪ delivered late (written 12-26 08:58 KST) first", "auto_trader|info|⏪ delivered late (written 12-26 08:59 KST) second",
+                                "auto_trader|warning|desk", "auto_trader|warning|⏪ delivered late (written 12-26 08:48 KST) late desk"]);      // 데스크의 알림은 10분 안이면 제때다
     assert_eq!(flush(&d, T, Some(&post)).unwrap().sent, 0);
     assert_eq!(sent.borrow().len(), 4);
 }
@@ -80,16 +80,16 @@ fn outage_stops_but_one_bad_letter_does_not() {
 fn broken_and_old_letters_do_not_block() {
     let d = dir("bad");
     std::fs::write(d.join("1.json"), "{\"t\": 1").unwrap();                                   // 반쯤 쓰임
-    letter(&d, "2.json", T, "nope", "수준 이상");
-    letter(&d, "3.json", 1e17, "info", "시각 이상");
-    std::fs::write(d.join("4.json"), json!({"t": T, "level": "info", "text": "보낸 곳 이상", "source": 3}).to_string()).unwrap();
-    letter(&d, "5.json", T - 48.0 * 3600.0 - 1.0, "error", "이틀 지남");
-    letter(&d, "6.json", T - 48.0 * 3600.0, "error", "딱 이틀");
-    std::fs::write(d.join("7.tmp"), "쓰는 중").unwrap();
+    letter(&d, "2.json", T, "nope", "odd level");
+    letter(&d, "3.json", 1e17, "info", "odd time");
+    std::fs::write(d.join("4.json"), json!({"t": T, "level": "info", "text": "odd sender", "source": 3}).to_string()).unwrap();
+    letter(&d, "5.json", T - 48.0 * 3600.0 - 1.0, "error", "two days old");
+    letter(&d, "6.json", T - 48.0 * 3600.0, "error", "exactly two days");
+    std::fs::write(d.join("7.tmp"), "being written").unwrap();
     let sent = RefCell::new(vec![]);
     let r = flush(&d, T, Some(&|_: &str, _: &str, t: &str| { sent.borrow_mut().push(t.to_string()); code(204) })).unwrap();
     assert_eq!((r.sent, r.left, r.dropped), (1, 0, 5));
-    assert!(sent.borrow()[0].ends_with("딱 이틀"));
+    assert!(sent.borrow()[0].ends_with("exactly two days"));
     assert_eq!(names(&d), ["1.bad", "2.bad", "3.bad", "4.bad", "7.tmp"]);
 }
 
@@ -99,29 +99,29 @@ fn locked_box_is_left_alone_and_no_channel_keeps_letters() {
     letter(&d, "1.json", T, "info", "a");
     let held = std::fs::File::options().append(true).create(true).open(d.join(".lock")).unwrap();
     held.lock().unwrap();
-    let never = |_: &str, _: &str, _: &str| -> Reply { panic!("보내면 안 된다") };
+    let never = |_: &str, _: &str, _: &str| -> Reply { panic!("must not be sent") };
     let r = flush(&d, T, Some(&never)).unwrap();
     assert_eq!((r.busy, r.left), (true, 1));
     held.unlock().unwrap();
     let r = flush(&d, T, None).unwrap();
     assert_eq!((r.busy, r.sent, r.left), (false, 0, 1));
-    assert_eq!(flush(&d.join("없음"), T, None).unwrap().left, 0);
+    assert_eq!(flush(&d.join("none"), T, None).unwrap().left, 0);
 }
 
 #[test]
 fn put_keeps_the_python_format_and_the_limit() {
     let d = dir("put").join("box");
-    put(&d, T + 0.5, "scheduler", "error", "잡 `x` 실패").unwrap();
-    put(&d, T + 0.5, "scheduler", "error", "같은 밀리초").unwrap();
+    put(&d, T + 0.5, "scheduler", "error", "job `x` failed").unwrap();
+    put(&d, T + 0.5, "scheduler", "error", "the same millisecond").unwrap();
     let n = names(&d);
     assert!(n.len() == 2 && n[0].starts_with("1766707200500_jobs") && n[0].ends_with(".json"), "{n:?}");
     let v: Value = serde_json::from_slice(&std::fs::read(d.join(&n[0])).unwrap()).unwrap();
-    assert_eq!(v, json!({"t": T + 0.5, "level": "error", "text": "잡 `x` 실패", "source": "scheduler"}));      // 남긴 순서 = 이름 순서
+    assert_eq!(v, json!({"t": T + 0.5, "level": "error", "text": "job `x` failed", "source": "scheduler"}));      // 남긴 순서 = 이름 순서
     let sent = RefCell::new(vec![]);
     flush(&d, T + 60.0, Some(&|u: &str, _: &str, t: &str| { sent.borrow_mut().push(format!("{u}|{t}")); code(204) })).unwrap();
-    assert_eq!(*sent.borrow(), ["scheduler|잡 `x` 실패", "scheduler|같은 밀리초"]);      // 실행기의 알림은 이 길 하나뿐이다 = 늦은 것이 아니다
+    assert_eq!(*sent.borrow(), ["scheduler|job `x` failed", "scheduler|the same millisecond"]);      // 실행기의 알림은 이 길 하나뿐이다 = 늦은 것이 아니다
     for i in 0..200 { letter(&d, &format!("{i}.json"), T, "info", "") }
-    assert!(put(&d, T, "s", "error", "x").unwrap_err().contains("가득"));
+    assert!(put(&d, T, "s", "error", "x").unwrap_err().contains("full"));
     assert_eq!(names(&d).len(), 200);
 }
 
@@ -130,11 +130,11 @@ fn secrets_are_masked() {
     let u = "https://discord.com/api/webhooks/123/abc-DEF_9";
     assert_eq!(redact(&format!("Cannot connect ({u}) x")), "Cannot connect (…/webhooks/<redacted>) x");
     assert_eq!(redact("https://ptb.discordapp.com/api/webhooks/1/z"), "…/webhooks/<redacted>");
-    assert_eq!(redact("https://hooks.slack.com/services/T/B/x 끝"), "https://hooks.slack.com/<redacted> 끝");
+    assert_eq!(redact("https://hooks.slack.com/services/T/B/x end"), "https://hooks.slack.com/<redacted> end");
     assert_eq!(redact("/bot123:AA-b/get"), "/bot<redacted>/get");
-    assert_eq!(redact(&format!("t 1234567:{} 끝", "a".repeat(30))), "t <redacted-token> 끝");
+    assert_eq!(redact(&format!("t 1234567:{} end", "a".repeat(30))), "t <redacted-token> end");
     assert_eq!(redact("xoxb-1-a xapp-1-b"), "xox?-<redacted> xapp-<redacted>");
-    let plain = "잡 `x` 실패 12:30 bot 1234567:짧음 https://discord.com/channels/1 📊";
+    let plain = "job `x` failed 12:30 bot 1234567:short https://discord.com/channels/1 📊";
     assert_eq!(redact(plain), plain);
 }
 
@@ -160,7 +160,7 @@ fn server(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
 #[test]
 fn request_and_answer_through_curl() {
     let (url, h) = server("HTTP/1.1 429 X\r\nRetry-After: 1.5\r\nContent-Length: 5\r\n\r\n{\"a\"}");
-    let text = format!("따옴표 \" 역슬래시 \\ 줄\n바꿈 {}", "가".repeat(3900));
+    let text = format!("quote \" backslash \\ line\nbreak {}", "가".repeat(3900));
     let r = Discord { url }.say("scheduler", "error", &text);
     assert_eq!((r.code, r.wait.as_deref(), r.body.as_str()), (429, Some("1.5"), "{\"a\"}"));
     let req = h.join().unwrap();
@@ -168,7 +168,7 @@ fn request_and_answer_through_curl() {
     assert!(head.starts_with("POST /api/webhooks/1/sec") && head.contains("Content-Type: application/json"), "{head}");
     let v: Value = serde_json::from_str(body).unwrap();
     let desc = v["embeds"][0]["description"].as_str().unwrap();
-    assert!(desc.starts_with("❌ [ERROR] 따옴표 \" 역슬래시 \\ 줄\n바꿈 가") && desc.ends_with("가 …(잘림)"));
+    assert!(desc.starts_with("❌ [ERROR] quote \" backslash \\ line\nbreak 가") && desc.ends_with("가 …(cut)"));
     assert_eq!((desc.chars().count(), &v["username"], &v["embeds"][0]["color"]), (3900, &json!("scheduler"), &json!(0xE74C3C)));
 }
 
@@ -177,12 +177,12 @@ fn file_goes_with_its_text() {
     let (url, h) = server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
     let f = dir("file").join("보고.md");
     std::fs::write(&f, "# 본문\n\"표\"; 끝").unwrap();
-    assert!(Discord { url }.file("auto_trader", "요약 \"a\"; b\\c\n둘째 줄", &f).ok());
+    assert!(Discord { url }.file("auto_trader", "summary \"a\"; b\\c\nsecond line", &f).ok());
     let req = h.join().unwrap();
     let part = req.split("name=\"payload_json\"").nth(1).unwrap();
     assert!(part.starts_with("\r\nContent-Type: application/json\r\n\r\n"), "{part}");
     let v: Value = serde_json::from_str(part.split("\r\n").nth(3).unwrap()).unwrap();
-    assert_eq!(v, json!({"username": "auto_trader", "content": "요약 \"a\"; b\\c\n둘째 줄"}));
+    assert_eq!(v, json!({"username": "auto_trader", "content": "summary \"a\"; b\\c\nsecond line"}));
     assert!(req.contains("name=\"file\"; filename=\"보고.md\"") && req.contains("# 본문\n\"표\"; 끝"), "{req}");
 }
 
@@ -201,7 +201,7 @@ fn one_transient_failure_does_not_swap_the_order() {
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
     let t = 1_766_707_200.0;
-    for (name, text) in [("0000000000001_desk1_000000.json", "엔진 멈춤"), ("0000000000002_desk1_000001.json", "엔진 정상")] {
+    for (name, text) in [("0000000000001_desk1_000000.json", "engine stopped"), ("0000000000002_desk1_000001.json", "engine ok")] {
         std::fs::write(d.join(name), json!({"t": t - 5.0, "level": "warning", "text": text, "source": null}).to_string()).unwrap();
     }
     let (got, calls) = (RefCell::new(Vec::<String>::new()), RefCell::new(0));
@@ -213,5 +213,5 @@ fn one_transient_failure_does_not_swap_the_order() {
     };
     flush(&d, t, Some(&post as Post)).unwrap();
     flush(&d, t + 60.0, Some(&post as Post)).unwrap();
-    assert_eq!(*got.borrow(), ["엔진 멈춤", "엔진 정상"]);
+    assert_eq!(*got.borrow(), ["engine stopped", "engine ok"]);
 }

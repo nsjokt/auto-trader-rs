@@ -1,4 +1,4 @@
-//! tests/pine/*.pine 을 `at-pine convert` 로 바꾼 것 — 고치지 말고 다시 만든다.
+//! tests/pine/*.pine run through `at-pine convert` — do not edit, generate again.
 pub mod higher;
 pub mod lang5;
 pub mod lang6;

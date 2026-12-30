@@ -76,7 +76,7 @@ fn social_rules() {
 fn inputs_and_prompts() {
     let (g, c) = (gold(), gold().get("collect").unwrap().clone());
     let asof = c.int("asof_us").unwrap();
-    let net = |k: &'static str| { let c = c.clone(); move |u: &str| -> Res<Vec<u8>> { c.get(k).unwrap().get(u).map(|b| s(b).as_bytes().to_vec()).ok_or_else(|| "없음".into()) } };
+    let net = |k: &'static str| { let c = c.clone(); move |u: &str| -> Res<Vec<u8>> { c.get(k).unwrap().get(u).map(|b| s(b).as_bytes().to_vec()).ok_or_else(|| "none".into()) } };
     let mut snap = collect::collect(asof, &net("net"), &|| 1_798_257_720_123_456).unwrap();
     let fetched = snap.pop("fetched_at").unwrap();
     assert_eq!((fetched.obj().len(), fetched.str("BTC:4h").unwrap()), (16, "2026-12-26T04:02:00.123+00:00"));
@@ -199,7 +199,7 @@ fn a_short_minute_answer_is_not_a_checked_position() {
     let g = gold();
     let base = js::parse(g.get("collect").unwrap().str("snap").unwrap()).unwrap();
     let script = g.get("script").unwrap().arr();
-    for (n, short) in [("비었음", 0i64), ("끝이 1분 모자람", 1)] {
+    for (n, short) in [("empty", 0i64), ("one minute short at the end", 1)] {
         let root = dir("short");
         for x in &script[..2] { step(&root, &base, x, false).unwrap(); }
         let open = |r: &Path| js::parse(&read(r.join("state.json"))).unwrap().get("positions").unwrap().clone();
@@ -219,7 +219,7 @@ fn a_short_minute_answer_is_not_a_checked_position() {
         let row = lines(&root.join("judgments.jsonl")).unwrap().pop().unwrap();
         assert_eq!(row.get("settle_failed").unwrap().arr().len(), before.obj().len(), "{n}");
         for (c, p) in before.obj() { assert_eq!(open(&root).get(c), Some(p), "{n}") }
-        assert_eq!(asked.get(), 3 * before.obj().len(), "{n}: 한 번 짧다고 바로 버리지 않는다");
+        assert_eq!(asked.get(), 3 * before.obj().len(), "{n}: not dropped at once for being short one time");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -232,7 +232,7 @@ fn a_cycle_that_failed_whole_says_why() {
     let x = &g.get("script").unwrap().arr()[0];
     let all = |k: &str, v: J| { let root = dir("whole"); let r = step(&root, &base, &x.clone().with("bad_bars", J::Arr(vec![])).with("bad_entry", J::Arr(vec![])).with(k, v), false).unwrap(); std::fs::remove_dir_all(root).unwrap(); r };
     let r = all("bad_entry", J::Arr(collect::COINS.iter().map(|c| J::from(*c)).collect()));
-    assert!(r.str("status").unwrap() == "failed" && r.str("error").unwrap().contains("시가를 못 받음") && r.str("error").unwrap().contains("ETH"), "{}", r.dumps());
+    assert!(r.str("status").unwrap() == "failed" && r.str("error").unwrap().contains("entry open price not received") && r.str("error").unwrap().contains("ETH"), "{}", r.dumps());
     let r = all("raw", J::Null);
     assert!(r.str("status").unwrap() == "failed" && r.str("error").unwrap().contains("못 부름"), "{}", r.dumps());
     let r = all("bad_entry", J::Arr(vec!["BTC".into()]));
@@ -271,7 +271,7 @@ fn us_judgment_after_the_open_and_after_a_crash() {
     assert_eq!(go("2027-01-07T23:00:01", 100), "duplicate");
     // 일봉을 못 받은 회차는 모델을 부르지 않고 '자료 없음' 으로 적는다(12-27 사용자 결정 29)
     let now = at_runtime::replay::parse_iso("2027-01-08T22:00:01").unwrap();
-    let r = us::run_session(now, &root, &us::World { clock: &|| now, collect: &|_| Ok(obj! {"bars_missing" => obj! {"TSLA" => "HTTP 500"}}), judge: &|_| panic!("모델을 부름"), bars: &|_, _, _| vec![] }).unwrap();
+    let r = us::run_session(now, &root, &us::World { clock: &|| now, collect: &|_| Ok(obj! {"bars_missing" => obj! {"TSLA" => "HTTP 500"}}), judge: &|_| panic!("the model was called"), bars: &|_, _, _| vec![] }).unwrap();
     assert!(r.str("status").unwrap() == "failed" && r.str("error").unwrap().contains("TSLA"));
     let l = last();
     assert!(l.get("failures").unwrap().str("SPY").unwrap() == "자료 없음" && l.str("error").unwrap().contains("HTTP 500") && l.get("decisions").unwrap().obj().len() == us::SYMBOLS.len() && l.get("decisions").unwrap().obj().iter().all(|d| d.1 == J::Null), "{}", l.dumps());
@@ -346,10 +346,10 @@ fn dying_anywhere_loses_and_repeats_nothing() {
     }
     // 일지와 안 맞는 파일·끝나지 않은 줄에는 이어 쓰지 않는다
     std::fs::write(root.join("commit.json"), &journal).unwrap();
-    std::fs::write(root.join("events.jsonl"), old[1].clone() + "{\"다른\"").unwrap();
-    assert!(step(&root, &base, &script[6], false).unwrap_err().contains("어긋남"));
+    std::fs::write(root.join("events.jsonl"), old[1].clone() + "{\"other\"").unwrap();
+    assert!(step(&root, &base, &script[6], false).unwrap_err().contains("do not fit together"));
     std::fs::remove_file(root.join("commit.json")).unwrap();
-    assert!(step(&root, &base, &script[6], false).unwrap_err().contains("끝나지 않음"));
+    assert!(step(&root, &base, &script[6], false).unwrap_err().contains("has no end"));
     // 도는 중이면 비킨다
     let l = std::fs::File::create(whole.join(".lock")).unwrap();
     l.lock().unwrap();
@@ -497,7 +497,7 @@ fn us_inputs() {
     for r in [&rows[..rows.len() - 2], &rows[rows.len() - 20..]] { assert_eq!(lost(&us::collect(day, &|u| if u.contains("/chart/TSLA") { Ok(chart(r, false).into_bytes()) } else { get(u) }).unwrap()), ["TSLA"]) }      // D 의 봉이 없음 · 20개뿐
     assert!(us::collect(day, &|u| if u.contains("/chart/TSLA") { Ok(chart(&rows, false).into_bytes()) } else { get(u) }).unwrap().get("bars_missing").is_none());
     let first = Cell::new(true);
-    assert!(us::collect(day, &|u| if u.contains("/chart/TSLA") && first.replace(false) { Err("한 번".into()) } else if u.contains("/chart/TSLA") { Ok(chart(&rows, false).into_bytes()) } else { get(u) }).unwrap().get("bars_missing").is_none(), "한 번 실패로 하루를 버리지 않는다");
+    assert!(us::collect(day, &|u| if u.contains("/chart/TSLA") && first.replace(false) { Err("once".into()) } else if u.contains("/chart/TSLA") { Ok(chart(&rows, false).into_bytes()) } else { get(u) }).unwrap().get("bars_missing").is_none(), "one failure does not throw the day away");
     let e = judge::sources(&c).dumps();
     assert!(!e.contains("AAPL") && !e.contains("MSFT") && !e.contains("1d") && e.contains("NVDA:earnings") && e.contains("rss:www.nasdaq.com"), "{e}");
 }
@@ -519,17 +519,17 @@ fn late_books_are_named() {
     let at = |t: &str| at_runtime::replay::parse_iso(t).unwrap();
     let put = |k: &str, c: &str| { let r = d.join(k); std::fs::create_dir_all(&r).unwrap(); let mut t = Txn::default(); t.add(&r, "judgments.jsonl", obj! {"cycle" => c}).unwrap(); t.commit(&r).unwrap() };
     let v = watch::late(at("2026-12-26T04:20:00"), &d).unwrap();
-    assert!(v.len() == 4 && v.iter().all(|x| x.contains("하나도 없음")), "{v:?}");      // 폴더가 안 붙은 컨테이너를 '정상'으로 보지 않는다
+    assert!(v.len() == 4 && v.iter().all(|x| x.contains("no record at all")), "{v:?}");      // 폴더가 안 붙은 컨테이너를 '정상'으로 보지 않는다
     put("live_judge_sns", "2026-12-28T20:02:00+00:00");
     for (k, c) in [("live_judge", "2026-12-26T04:02:00+00:00"), ("live_judge_pos", "2026-12-26T00:02:00+00:00"), ("live_judge_us", "2026-12-24")] { put(k, c) }
     assert_eq!(watch::late(at("2026-12-26T04:11:59"), &d).unwrap(), [""; 0]);      // 여유 10분
     let v = watch::late(at("2026-12-26T04:12:00"), &d).unwrap();
-    assert_eq!(v, ["live_judge_pos: 12-26 04:02 UTC 주기 없음(마지막 12-26T00:02) → at-jobs ledger pos"]);
+    assert_eq!(v, ["live_judge_pos: no cycle 12-26 04:02 UTC (last 12-26T00:02) → at-jobs ledger pos"]);
     assert!(watch::run(at("2026-12-26T04:12:00"), &d).is_err() && watch::run(at("2026-12-26T04:11:00"), &d).is_ok());
     put("live_judge_pos", "2026-12-28T20:02:00+00:00");
     put("live_judge", "2026-12-28T20:02:00+00:00");
     assert_eq!(watch::late(at("2026-12-28T22:09:00"), &d).unwrap(), [""; 0]);      // 25일 휴장·주말 — 24일이 마지막
-    assert_eq!(watch::late(at("2026-12-28T22:10:00"), &d).unwrap(), ["live_judge_us: 2026-12-28 주기 없음(마지막 2026-12-24) → at-jobs ledger us"]);
+    assert_eq!(watch::late(at("2026-12-28T22:10:00"), &d).unwrap(), ["live_judge_us: no cycle 2026-12-28 (last 2026-12-24) → at-jobs ledger us"]);
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -542,17 +542,17 @@ fn a_long_run_of_the_other_model_is_told_once_a_day() {
     let (told, bx) = (d.join("told"), d.join("box"));
     let go = |t: &str| watch::tell_replaced(at(t), &d, &told, &bx).unwrap();
     assert!(!go("2026-12-25T00:00:00"));      // 기록 없음
-    put("live_judge", 0, sonnet("옛"));
-    put("live_judge_pos", 1, obj! {"prompt_sha256" => "x", "raw" => obj! {"llm" => "claude", "fallback_from" => "gemini-4-neon-high: 옛 모델"}});
+    put("live_judge", 0, sonnet("old"));
+    put("live_judge_pos", 1, obj! {"prompt_sha256" => "x", "raw" => obj! {"llm" => "claude", "fallback_from" => "gemini-4-neon-high: old model"}});
     for h in [2, 4] { put("live_judge", h, sonnet("가")) }
-    for h in [3, 5] { put("live_judge_sns", h, sonnet("나")) }
+    for h in [3, 5] { put("live_judge_sns", h, sonnet("b")) }
     put("live_judge", 6, obj! {"status" => "missed"});
-    put("live_judge_us", 7, sonnet("다"));
-    assert!(watch::replaced(&d).unwrap() == (5, "claude-opus-5-6: 다".into()) && !go("2026-12-25T08:00:00"));
-    put("live_judge_pos", 8, obj! {"prompt_sha256" => "x", "raw" => J::Null, "error" => "둘 다 실패"});
+    put("live_judge_us", 7, sonnet("c"));
+    assert!(watch::replaced(&d).unwrap() == (5, "claude-opus-5-6: c".into()) && !go("2026-12-25T08:00:00"));
+    put("live_judge_pos", 8, obj! {"prompt_sha256" => "x", "raw" => J::Null, "error" => "both failed"});
     assert_eq!([go("2026-12-25T08:05:00"), go("2026-12-25T23:59:00"), go("2026-12-26T00:01:00")], [true, false, true]);
     let l: Vec<String> = std::fs::read_dir(&bx).unwrap().map(|f| read(f.unwrap().path())).collect();
-    assert!(l.len() == 2 && l.iter().all(|t| t.contains("Opus 가 6회 연속 답하지 못해 Sonnet 이 대신했습니다 — 마지막 이유: 둘 다 실패") && t.contains("warning")), "{l:?}");
+    assert!(l.len() == 2 && l.iter().all(|t| t.contains("Opus gave no answer 6 times in a row, Sonnet answered instead — last reason: both failed") && t.contains("warning")), "{l:?}");
     put("live_judge", 9, obj! {"prompt_sha256" => "x", "raw" => obj! {"llm" => "claude-opus-5-6"}});
     assert!(!go("2026-12-27T00:01:00"));
     std::fs::remove_dir_all(d).unwrap();
@@ -573,7 +573,7 @@ fn every_stored_cycle_again() {
     let mut bad = 0;
     for name in ["coin", "pos", "sns", "us"] {
         let (src, out) = (root.join(name), twin.as_ref().map_or_else(|| dir(&format!("again_{name}")), |t| t.join(name)));
-        for f in ["snapshots.jsonl", "judgments.jsonl", "events.jsonl", "attempts.jsonl"] { let r = lines(&src.join(f)).unwrap(); println!("{name} {f}: {}줄 사슬 {}", r.len(), broken(&r).map_or("이어짐".into(), |i| format!("끊김 {i}"))); assert!(broken(&r).is_none()) }
+        for f in ["snapshots.jsonl", "judgments.jsonl", "events.jsonl", "attempts.jsonl"] { let r = lines(&src.join(f)).unwrap(); println!("{name} {f}: {} lines, chain {}", r.len(), broken(&r).map_or("whole".into(), |i| format!("broken at {i}"))); assert!(broken(&r).is_none()) }
         let snaps: Vec<(String, J)> = lines(&src.join("snapshots.jsonl")).unwrap().into_iter().map(|r| (r.str("cycle").unwrap().into(), r.get("snapshot").unwrap().clone())).collect();
         let (mut asked, mut odd) = (0, 0);
         let fills: Vec<(String, i64, f64)> = lines(&src.join("events.jsonl")).unwrap().iter().filter_map(|e| match (e.str("type").unwrap(), e.get("reason").and_then(J::s)) {
@@ -617,7 +617,7 @@ fn every_stored_cycle_again() {
                 let filled = |s: &str, d: i64| fills.iter().find(|f| twin.is_none() && f.0 == s && f.1 == d).map(|f| f.2);
                 us::run_session(now, &out, &us::World { clock: &|| now, collect: &|_| Ok(snap.clone().unwrap()), judge: &|s| us::judge_us(s, &run),
                     bars: &|s, a, b| bars_of(snap.as_ref().unwrap().get("market").unwrap().get(s).unwrap().get("bars_1d").unwrap()).into_iter().filter(|r| (a..=b).contains(&(r.0 / 86_400_000)))
-                        .map(|mut r| { if let Some(x) = filled(s, r.0).filter(|x| at_data::calendar::iso(r.0 / 86_400_000) == cycle && *x != r.1[0]) { moved.set(moved.get() + 1); println!("  {cycle} {s}: 시가 {} → 체결에 쓴 값 {x}", r.1[0]); r.1[0] = x } r }).collect() }).unwrap();
+                        .map(|mut r| { if let Some(x) = filled(s, r.0).filter(|x| at_data::calendar::iso(r.0 / 86_400_000) == cycle && *x != r.1[0]) { moved.set(moved.get() + 1); println!("  {cycle} {s}: open {} → value used for the fill {x}", r.1[0]); r.1[0] = x } r }).collect() }).unwrap();
             } else {
                 let calls = Cell::new(0);
                 let of = |c: &str| minutes.iter().find(|m| m.0 == c).unwrap();
@@ -631,7 +631,7 @@ fn every_stored_cycle_again() {
             asked += n.get().0;
             odd += n.get().1;
         }
-        println!("{name}: 프롬프트 {asked}개 다시 만듦, 해시가 다른 것 {odd} · 보여 준 보유 {}줄 가운데 지금 손익만 다른 것 {}", held.get(), moved.get());
+        println!("{name}: {asked} prompts made again, with another hash {odd} · of {} holding lines shown, only the P&L now differs in {}", held.get(), moved.get());
         bad += odd;
         for f in ["snapshots.jsonl", "attempts.jsonl", "events.jsonl", "judgments.jsonl", "state.json"] {
             if !src.join(f).exists() { continue }
@@ -639,8 +639,8 @@ fn every_stored_cycle_again() {
             let (mut diff, mut first) = (0, String::new());
             let bare = |j: &mut J| if let Some(p) = j.get("positions_shown").cloned() { j.set("positions_shown", J::Obj(p.obj().iter().map(|(c, v)| (c.clone(), v.clone().with("unrealized_pct", J::Null))).collect())) };
             let strip = |l: &str| js::parse(l).map(|mut j| { j.pop("prev"); j.pop("hash"); bare(&mut j); j.dumps() }).unwrap_or_else(|_| l.into());      // 한 줄이 다르면 뒤의 해시가 모두 달라진다 — 내용만
-            for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() { if strip(x) != strip(y) { diff += 1; if diff <= 6 { first += &format!("\n  {i}\n   옛 {}\n   새 {}", collect::cut(&strip(x), 420), collect::cut(&strip(y), 420)) } } }
-            println!("{name} {f}: 줄 {} / {}, 파일이 바이트까지 같음 {}, 내용이 다른 줄 {diff}{first}", a.lines().count(), b.lines().count(), a == b);
+            for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() { if strip(x) != strip(y) { diff += 1; if diff <= 6 { first += &format!("\n  {i}\n   old {}\n   new {}", collect::cut(&strip(x), 420), collect::cut(&strip(y), 420)) } } }
+            println!("{name} {f}: lines {} / {}, files the same to the byte {}, lines with another content {diff}{first}", a.lines().count(), b.lines().count(), a == b);
         }
     }
     assert!(bad == 0 || twin.is_some());

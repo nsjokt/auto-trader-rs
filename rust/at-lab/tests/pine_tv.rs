@@ -41,19 +41,19 @@ const CASES: &[Case] = &[
 ];
 
 fn rows(p: &Path) -> Vec<Vec<String>> { at_ops::text::csv(&std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))) }
-fn num(s: &str) -> f64 { if s.is_empty() || s == "NaN" { f64::NAN } else { s.parse().unwrap_or_else(|_| panic!("수가 아님 {s:?}")) } }
+fn num(s: &str) -> f64 { if s.is_empty() || s == "NaN" { f64::NAN } else { s.parse().unwrap_or_else(|_| panic!("not a number {s:?}")) } }
 
 #[test]
-#[ignore = "정답 파일이 저장소 밖에 있다 — PINE_TV 로 폴더를 준다"]
+#[ignore = "the file of right answers is outside the repository — give its folder in PINE_TV"]
 fn ta_equals_tradingview_exports() {
-    let dir = PathBuf::from(std::env::var("PINE_TV").expect("PINE_TV=<정답 csv 폴더>"));
+    let dir = PathBuf::from(std::env::var("PINE_TV").expect("PINE_TV=<folder of the csv with the right answers>"));
     let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let work = std::env::temp_dir().join(format!("pine-tv-{}", std::process::id()));
-    let (mut out, mut bad) = (String::from("파일,식,봉,다른 봉,처음 다른 봉,여기,TradingView\n"), vec![]);
+    let (mut out, mut bad) = (String::from("file,formula,bars,bars that differ,first that differs,here,TradingView\n"), vec![]);
     let mut all = 0;
     for (name, pre, cols) in CASES {
         let csv = rows(&dir.join(format!("{name}.csv")));
-        let at = |c: &str| csv[0].iter().position(|h| h.trim() == c).unwrap_or_else(|| panic!("{name}: 열 {c} 없음 {:?}", csv[0]));
+        let at = |c: &str| csv[0].iter().position(|h| h.trim() == c).unwrap_or_else(|| panic!("{name}: no column {c} {:?}", csv[0]));
         let body: Vec<&Vec<String>> = csv[1..].iter().filter(|r| r.len() == csv[0].len()).collect();
         let v = csv[0].iter().position(|h| h.eq_ignore_ascii_case("volume")).unwrap();
         let bars: Vec<u8> = body.iter().flat_map(|r| [num(&r[0]) * 1000.0, num(&r[1]), num(&r[2]), num(&r[3]), num(&r[4]), num(&r[v])]).flat_map(f64::to_le_bytes).collect();
@@ -72,13 +72,13 @@ fn ta_equals_tradingview_exports() {
             all += 1;      // 상관은 TradingView 의 굴리는 합에 섞인 반올림(1e-8 쯤)까지는 못 따른다
             let first = diff.first().map_or(String::from(",,"), |i| format!("{i},{},{}", got[*i][k + 1], body[*i][c]));
             out += &format!("{name},\"{}\",{},{},{first}\n", h.replace('"', "\"\""), got.len(), diff.len());
-            if !diff.is_empty() { bad.push(format!("{name} {h}: {}/{} 봉 다름, 처음 {first}", diff.len(), got.len())) }
+            if !diff.is_empty() { bad.push(format!("{name} {h}: {}/{} bars differ, first {first}", diff.len(), got.len())) }
         }
     }
     let to = root.join("results/lab/pine/tv_ta.csv");
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
     std::fs::write(&to, out).unwrap();
-    println!("식 {all}개 · 다른 것 {}개\n{}", bad.len(), bad.join("\n"));
+    println!("formulas {all} · differing {}\n{}", bad.len(), bad.join("\n"));
     // 알려진 것: 조건 안에서 부르는 linreg — TradingView 는 안 부른 봉의 자리에 옛 값이 남는다(l6·m2·m3·m5)
     let left: Vec<&String> = bad.iter().filter(|b| !["l6", "m2", "m3", "m5"].iter().any(|k| b.starts_with(&format!("linreg_windows {k}:")))).collect();
     assert!(left.is_empty(), "{left:#?}");

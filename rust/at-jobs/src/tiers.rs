@@ -28,11 +28,11 @@ fn bybit(get: Get, c: &str) -> Res<Option<Rows>> {
 fn venue(get: Get, f: fn(Get, &str) -> Res<Option<Rows>>) -> Res<Value> {
     let mut out = Map::new();
     for c in COINS {
-        let mut r = f(get, c)?.ok_or_else(|| format!("{c} 모양 이상"))?;
+        let mut r = f(get, c)?.ok_or_else(|| format!("{c} odd shape"))?;
         r.sort_by(|a, b| a[1].total_cmp(&b[1]));      // 읽는 쪽은 앞에서부터 상한을 견준다
-        if r.is_empty() || r.iter().any(|x| !(x[2] > 0.0 && x[2] < 1.0 && x[1] > x[0] && x[0] >= 0.0 && x[3] >= 0.0)) { return Err(format!("{c} 값 이상")) }
-        // 단계가 이어지나: 0 에서 시작하고, 앞 단계 끝에 붙고(OKX 는 0.01계약 띄운다), 클수록 비율이 안 내려간다. 빠진 단계가 있으면 청산가가 틀린다
-        if r[0][0] != 0.0 || r.windows(2).any(|w| w[1][0] < w[0][1] || w[1][0] > w[0][1] * 1.01 || w[1][2] < w[0][2]) { return Err(format!("{c} 단계가 이어지지 않음")) }
+        if r.is_empty() || r.iter().any(|x| !(x[2] > 0.0 && x[2] < 1.0 && x[1] > x[0] && x[0] >= 0.0 && x[3] >= 0.0)) { return Err(format!("{c} odd value")) }
+        // Do the tiers join: start at 0, each at the end of the one before (OKX leaves 0.01 contract between), the rate never falls with size. A missing tier makes the liquidation price wrong
+        if r[0][0] != 0.0 || r.windows(2).any(|w| w[1][0] < w[0][1] || w[1][0] > w[0][1] * 1.01 || w[1][2] < w[0][2]) { return Err(format!("{c} the tiers do not join")) }
         out.insert(format!("{c}USDT"), json!(r));
     }
     Ok(out.into())
@@ -40,7 +40,7 @@ fn venue(get: Get, f: fn(Get, &str) -> Res<Option<Rows>>) -> Res<Value> {
 
 pub fn run(path: &Path, now_us: i64, get: Get) -> Res<String> {
     let mut d: Value = match std::fs::read(path) {
-        Ok(b) => serde_json::from_slice(&b).ok().filter(Value::is_object).ok_or_else(|| format!("{}: 깨짐 — 덮으면 못 받는 바이낸스 몫을 잃는다", path.display()))?,
+        Ok(b) => serde_json::from_slice(&b).ok().filter(Value::is_object).ok_or_else(|| format!("{}: broken — writing over it would drop the Binance part, which cannot be fetched", path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
@@ -51,6 +51,6 @@ pub fn run(path: &Path, now_us: i64, get: Get) -> Res<String> {
     }
     if bad.len() < 2 { d["fetched_at"] = now.into(); crate::replace(path, &d.to_string())? }
     let n = |k: &str| d[k].as_object().map_or(0, Map::len);
-    let said = format!("유지증거금 표: binance {}(옛 값) · okx {} · bybit {}", n("binance"), n("okx"), n("bybit"));
-    if bad.is_empty() { Ok(said) } else { Err(format!("{said} · 옛 값으로 둔 곳 — {}", bad.join(" / "))) }
+    let said = format!("maintenance margin table: binance {} (old values) · okx {} · bybit {}", n("binance"), n("okx"), n("bybit"));
+    if bad.is_empty() { Ok(said) } else { Err(format!("{said} · old values kept for — {}", bad.join(" / "))) }
 }

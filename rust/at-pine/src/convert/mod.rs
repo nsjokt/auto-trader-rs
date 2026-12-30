@@ -10,7 +10,7 @@ mod table;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fail { pub line: u32, pub why: String }
 impl Fail { pub fn new(line: u32, why: impl Into<String>) -> Fail { Fail { line, why: why.into() } } }
-impl std::fmt::Display for Fail { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{}줄: {}", self.line, self.why) } }
+impl std::fmt::Display for Fail { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "line {}: {}", self.line, self.why) } }
 
 #[derive(Debug)]
 pub struct Out {
@@ -24,7 +24,7 @@ pub struct Out {
 /// origin = 생성물 머리말에 적을 원문 이름.
 pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
     let (version, toks) = lex::lex(src).map_err(|e| vec![e])?;
-    if !(5..=6).contains(&version) { return Err(vec![Fail::new(1, format!("Pine v{version} — v5·v6 만 옮긴다"))]) }
+    if !(5..=6).contains(&version) { return Err(vec![Fail::new(1, format!("Pine v{version} — only v5 and v6 are converted"))]) }
     let tree = parse::parse(toks).map_err(|e| vec![e])?;
     let l = lower::lower(tree, version).map_err(|e| vec![e])?;
     emit::emit(l, origin)
@@ -44,7 +44,7 @@ pub fn symbols(src: &str) -> Vec<Fail> {
             T::Op("=") => if let Some(c) = open.last_mut() { c.2 = word(i.checked_sub(1)) },
             T::Str(s) => {
                 let place = open.iter().any(|(f, n, key)| (f.starts_with("request.") || f == "input.symbol") && if key.is_empty() { *n == 0 } else { ["symbol", "defval"].contains(key) });
-                if place && !s.is_empty() || ticker(s) { out.push(Fail::new(x.line, format!("종목 {s:?} 을 적음 — 전략 파일은 종목을 적지 않는다(종목은 설정에서)"))) }
+                if place && !s.is_empty() || ticker(s) { out.push(Fail::new(x.line, format!("names the symbol {s:?} — a strategy file names no symbol (symbols come from the config)"))) }
             }
             _ => {}
         }

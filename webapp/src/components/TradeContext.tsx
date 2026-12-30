@@ -1,5 +1,5 @@
 // Trade context panel (12-10) — the selected trade's market at entry, holding path, exit, costs + engine state at entry. Same calculation as the backtest.
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { bodyOf } from '../api';
 import { ctxGroups } from '../lib/tradeContext';
@@ -20,7 +20,7 @@ export default function TradeContext({ engine, openedAt, symbol }: { engine: str
   // a missing trade (404) and an unreadable one (500, connection failure) are not worded the same (12-24 review round 3 P7)
   const why = (q.error as Error | null)?.message;
   if (q.isError || !q.data) return why === '404' ? <div className="panel muted">{t('No trade context (this trade was not found in the ledger)')}</div>
-    : <div className="panel down">{t('Could not read the trade context')} — {why ?? t('empty response')}</div>;
+    : <div className="panel down">{t('Could not read the trade context')} — {srv(why) ?? t('empty response')}</div>;
   const groups = ctxGroups(q.data.context);
   const es = q.data.entry_state;
   return (

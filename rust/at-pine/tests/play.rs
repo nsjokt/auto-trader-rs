@@ -72,17 +72,17 @@ fn price_lines_of_the_whole_position_come_with_it() {
 fn what_the_engine_cannot_do_is_an_error_with_its_bar() {
     let b = bars(&[[10.0, 11.0, 9.0, 10.0]; 6]);
     let cases: Vec<(&str, usize, Make)> = vec![
-        ("더 산다", 3, hand!(Conf { pyramid: 3.0, ..conf() }, |k, b| match k { 0 => long(b), 1 => b.entry("M", true, N, N, N, "", 0.0), _ => {} })),
-        ("일부만", 3, hand!(conf(), |k, b| match k { 0 => long(b), 1 => b.close("L", N, 50.0, false, 0), _ => {} })),
-        ("일부만", 0, hand!(conf(), |k, b| if k == 0 { long(b); b.exit("X", "L", N, 50.0, [N, N, 100.0, N], [N; 3]) })),
-        ("따라가는", 0, hand!(conf(), |k, b| if k == 0 { long(b); b.exit("X", "L", N, N, [N; 4], [N, 500.0, 100.0]) })),
-        ("지정가·손절가로", 2, hand!(conf(), |k, b| if k == 0 { b.entry("L", true, N, N, 10.5, "", 0.0) })),
-        ("강제로", 3, hand!(Conf { margin: [100.0; 2], qty: 100.0, fee_value: 1.0, ..conf() }, |k, b| if k == 1 { short(b) })),
+        ("buys more", 3, hand!(Conf { pyramid: 3.0, ..conf() }, |k, b| match k { 0 => long(b), 1 => b.entry("M", true, N, N, N, "", 0.0), _ => {} })),
+        ("only a part", 3, hand!(conf(), |k, b| match k { 0 => long(b), 1 => b.close("L", N, 50.0, false, 0), _ => {} })),
+        ("only a part", 0, hand!(conf(), |k, b| if k == 0 { long(b); b.exit("X", "L", N, 50.0, [N, N, 100.0, N], [N; 3]) })),
+        ("trails", 0, hand!(conf(), |k, b| if k == 0 { long(b); b.exit("X", "L", N, N, [N; 4], [N, 500.0, 100.0]) })),
+        ("at a limit or stop price", 2, hand!(conf(), |k, b| if k == 0 { b.entry("L", true, N, N, 10.5, "", 0.0) })),
+        ("by force", 3, hand!(Conf { margin: [100.0; 2], qty: 100.0, fee_value: 1.0, ..conf() }, |k, b| if k == 1 { short(b) })),
     ];
     for (i, (why, bar, m)) in cases.into_iter().enumerate() {
         let mut s = Seat::new(m, 3600.0, None);
         let (n, e) = (1..=b.len()).find_map(|n| { s.see(&b[..n]).unwrap(); Some((n, s.want(10.0).err()?)) }).unwrap_or_else(|| panic!("{i}: {why} not refused"));
-        assert!(e.contains(why) && (bar == 0 && n == 1 || e.contains(&format!("({bar}번째 봉)"))), "{i}: {e}");
+        assert!(e.contains(why) && (bar == 0 && n == 1 || e.contains(&format!("bar {bar}: "))), "{i}: {e}");
     }
 }
 
@@ -136,11 +136,11 @@ fn bars_that_changed_or_are_odd_are_never_run_on() {
     assert_eq!((s.spans()[0].from, s.want(100.0).unwrap().side), (4, 1));
     let mut odd = b.clone();
     odd.push(Bar { c: N, t: 60.0 * H, ..b[59] });
-    assert!(s.see(&odd).unwrap_err().contains("수가 아닌 값"));
+    assert!(s.see(&odd).unwrap_err().contains("not a number"));
     let mut back = b.clone();
     back.push(Bar { t: 0.0, ..b[59] });
     s.see(&b).unwrap();
-    assert!(s.see(&back).unwrap_err().contains("차례대로"));
+    assert!(s.see(&back).unwrap_err().contains("not in order"));
     assert!(s.want(N).is_ok_and(|w| w.side == 0));              // nothing was run: nothing to hold
     s.see(&b).unwrap();
     for p in [N, 0.0, -1.0, f64::INFINITY] { assert!(s.want(p).is_err(), "{p}") }
@@ -163,11 +163,11 @@ fn bars_that_changed_or_are_odd_are_never_run_on() {
     let b = walk(60);
     // another symbol than its own: an error, never this coin's bars
     fn other(_: Sym, _: &str, f: Rc<dyn Feed>) -> Box<dyn Script> { f.bars("LAB:OTHER", "60").unwrap(); Box::new(Hand { b: Broker::new(conf()), n: 0.0, f: |_, _| {} }) }
-    assert!(Seat::new(other, 3600.0, None).see(&b).unwrap_err().contains("다른 종목"));
+    assert!(Seat::new(other, 3600.0, None).see(&b).unwrap_err().contains("another symbol"));
     // a script that stops says so, every time
     let mut s = Seat::new(hand!(conf(), |k, _| assert!(k < 20, "over")), 3600.0, None);
     s.see(&b[..20]).unwrap();
-    for _ in 0..2 { let e = s.see(&b).unwrap_err(); assert!(e.contains("20번째 봉에서 멈춤") && e.contains("over"), "{e}") }
+    for _ in 0..2 { let e = s.see(&b).unwrap_err(); assert!(e.contains("stopped at bar 20") && e.contains("over"), "{e}") }
 }
 
 /// The text alone: what is called, whether or not it ever ran.
@@ -177,8 +177,8 @@ fn calls_the_engine_cannot_do_are_found_in_the_text() {
     let s = "strategy('t')\n";
     for ok in ["strategy.entry('a,(', strategy.long, qty = 3)\nstrategy.exit('x', 'a,(', stop = low, limit = math.max(high, 1))\nstrategy.close('a,(')\nstrategy.close_all()", "strategy.exit('x', qty_percent = 100, loss = 10)"] { assert_eq!(of(&format!("{s}{ok}")), [""; 0], "{ok}") }
     for (body, why) in [("strategy.entry('L', strategy.long, stop = high)", "strategy.entry"), ("strategy.entry('L', strategy.long, limit = low)", "strategy.entry"), ("strategy.order('L', strategy.long)", "strategy.order"),
-                        ("strategy.close('L', qty = 1)", "strategy.close"), ("strategy.close('L', qty_percent = 50)", "strategy.close"), ("strategy.exit('x', qty = 1, loss = 5)", "strategy.exit 의 qty"),
-                        ("strategy.exit('x', qty_percent = 30, loss = 5)", "strategy.exit 의 qty"), ("strategy.exit('x', trail_points = 5, trail_offset = 2)", "trail_price"), ("strategy.exit('x', trail_price = high, trail_offset = 2)", "trail_price")] {
+                        ("strategy.close('L', qty = 1)", "strategy.close"), ("strategy.close('L', qty_percent = 50)", "strategy.close"), ("strategy.exit('x', qty = 1, loss = 5)", "strategy.exit with qty"),
+                        ("strategy.exit('x', qty_percent = 30, loss = 5)", "strategy.exit with qty"), ("strategy.exit('x', trail_points = 5, trail_offset = 2)", "trail_price"), ("strategy.exit('x', trail_price = high, trail_offset = 2)", "trail_price")] {
         let l = of(&format!("{s}{body}"));
         assert!(l.len() == 1 && l[0].contains(why), "{body}: {l:?}");
     }

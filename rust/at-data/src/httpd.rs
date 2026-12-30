@@ -49,18 +49,18 @@ pub fn serve(listener: TcpListener, limits: Limits, body_cap: impl Fn(&str, &str
             let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
             let Ok(s) = next else { return };
             let _ = catch_unwind(AssertUnwindSafe(|| one(&s, &job.0, &job.1, &job.2)));      // 스레드가 죽으면 줄이 영영 안 빠진다. 패닉 까닭은 Rust 가 표준 오류에 적는다
-        }).map_err(|e| format!("http 스레드: {e}"))?;
+        }).map_err(|e| format!("http thread: {e}"))?;
     }
     let mut bad = None;      // 같은 까닭은 한 번만 적는다
     for s in listener.incoming() {
         match s {
             Ok(s) => if let Err(mpsc::TrySendError::Full(s)) = tx.try_send(s) {
-                let mut r = Resp::error(503, "요청이 밀려 있음");
+                let mut r = Resp::error(503, "too many requests waiting");
                 r.headers.push(("Retry-After", "1".into()));
                 send(&s, 1, false, r);
                 linger(&s, 50);      // shortcut: 받는 스레드가 직접 거절한다(거절 하나에 최대 0.05초), 바깥에 여는 서버가 되면 거절 스레드를 따로 둔다
             },
-            Err(e) => { if bad.replace(e.kind()) != Some(e.kind()) { eprintln!("연결 받기 실패: {e}") } std::thread::sleep(Duration::from_millis(100)) }      // 열린 파일 수 한도 등 — 쉬지 않고 돌면 CPU 를 다 쓴다
+            Err(e) => { if bad.replace(e.kind()) != Some(e.kind()) { eprintln!("accepting a connection failed: {e}") } std::thread::sleep(Duration::from_millis(100)) }      // limit of open files and the like — looping without a pause would use the whole CPU
         }
     }
     Ok(())
@@ -69,7 +69,7 @@ pub fn serve(listener: TcpListener, limits: Limits, body_cap: impl Fn(&str, &str
 fn one(s: &TcpStream, l: &Limits, body_cap: &impl Fn(&str, &str) -> usize, handle: &impl Fn(Req) -> Resp) {
     let (r, head_only) = match read(s, l, body_cap) {
         Ok(None) => return,      // 아무것도 보내지 않고 닫은 연결
-        Ok(Some(q)) => { let h = q.method == "HEAD"; (catch_unwind(AssertUnwindSafe(|| handle(q))).unwrap_or_else(|_| Resp::error(500, "서버 오류")), h) }
+        Ok(Some(q)) => { let h = q.method == "HEAD"; (catch_unwind(AssertUnwindSafe(|| handle(q))).unwrap_or_else(|_| Resp::error(500, "server error")), h) }
         Err((code, why)) => { let mut r = Resp::error(code, why); if code == 405 { r.headers.push(("Allow", "GET, HEAD, POST, DELETE".into())) } (r, false) }
     };
     send(s, l.write_s, head_only, r);
@@ -82,7 +82,7 @@ type Refuse = (u16, &'static str);
 fn some(mut s: &TcpStream, buf: &mut [u8], until: Instant) -> Result<usize, Refuse> {
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() { return Err((408, "요청을 다 보내지 않음")) }
+        if left.is_zero() { return Err((408, "the request was not sent in full")) }
         let _ = s.set_read_timeout(Some(left));      // 끊긴 연결에서만 실패한다 — 바로 아래 읽기가 알아챈다
         match s.read(buf) {
             Ok(n) => return Ok(n),
@@ -97,23 +97,23 @@ fn read(s: &TcpStream, l: &Limits, body_cap: &impl Fn(&str, &str) -> usize) -> R
     let (mut got, mut buf, until) = (vec![], [0u8; 4096], secs(l.head_s));
     let end = loop {
         let find = got.windows(4).position(|w| w == b"\r\n\r\n");
-        if find.unwrap_or(got.len().saturating_sub(3)) > l.head { return Err((431, "요청 머리말이 너무 큼")) }
+        if find.unwrap_or(got.len().saturating_sub(3)) > l.head { return Err((431, "request header too large")) }
         if let Some(i) = find { break i }
-        match some(s, &mut buf, until)? { 0 if got.is_empty() => return Ok(None), 0 => return Err((400, "요청이 중간에 끊김")), n => got.extend_from_slice(&buf[..n]) }
+        match some(s, &mut buf, until)? { 0 if got.is_empty() => return Ok(None), 0 => return Err((400, "the request broke off in the middle")), n => got.extend_from_slice(&buf[..n]) }
     };
     let mut body = got.split_off(end + 4);
-    let mut q = parse(&got[..end]).ok_or((400, "깨진 요청"))?;
+    let mut q = parse(&got[..end]).ok_or((400, "broken request"))?;
     q.peer = s.peer_addr().map_or(q.peer, |a| a.ip());
-    if !["GET", "HEAD", "POST", "DELETE"].contains(&q.method.as_str()) { return Err((405, "없는 메서드")) }
-    if q.header("transfer-encoding").is_some() { return Err((501, "나눠 보내는 본문은 받지 않음")) }
+    if !["GET", "HEAD", "POST", "DELETE"].contains(&q.method.as_str()) { return Err((405, "no such method")) }
+    if q.header("transfer-encoding").is_some() { return Err((501, "a body sent in chunks is not taken")) }
     let n = match q.header("content-length") {
         Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => v.parse().unwrap_or(usize::MAX),
-        Some(_) => return Err((400, "Content-Length 이상")),
+        Some(_) => return Err((400, "odd Content-Length")),
         None => 0,
     };
-    if n > body_cap(&q.method, &q.path) { return Err((413, "본문이 너무 큼")) }
+    if n > body_cap(&q.method, &q.path) { return Err((413, "body too large")) }
     let until = secs(l.body_s);
-    while body.len() < n { match some(s, &mut buf, until)? { 0 => return Err((400, "본문이 중간에 끊김")), k => body.extend_from_slice(&buf[..k]) } }
+    while body.len() < n { match some(s, &mut buf, until)? { 0 => return Err((400, "the body broke off in the middle")), k => body.extend_from_slice(&buf[..k]) } }
     body.truncate(n);
     q.body = body;
     Ok(Some(q))
@@ -160,7 +160,7 @@ fn unescape(s: &str, plus: bool) -> Option<String> {
 fn send(s: &TcpStream, write_s: u64, head_only: bool, mut r: Resp) {
     let until = Instant::now() + Duration::from_secs(write_s);
     let mut file = None;
-    if let Body::File(p, _) = &r.body { match std::fs::File::open(p) { Ok(f) => file = Some(f), Err(e) if e.kind() == ErrorKind::NotFound => r = Resp::error(404, "없음"), Err(e) => { eprintln!("{}: {e}", p.display()); r = Resp::error(500, "파일을 못 엶") } } }
+    if let Body::File(p, _) = &r.body { match std::fs::File::open(p) { Ok(f) => file = Some(f), Err(e) if e.kind() == ErrorKind::NotFound => r = Resp::error(404, "none"), Err(e) => { eprintln!("{}: {e}", p.display()); r = Resp::error(500, "could not open the file") } } }
     let len = match &r.body { Body::Bytes(b) => b.len() as u64, Body::File(_, n) => *n };
     let mut h = format!("HTTP/1.1 {} {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n", r.status, reason(r.status));
     if ![204, 304].contains(&r.status) { h += &format!("Content-Length: {len}\r\n") }

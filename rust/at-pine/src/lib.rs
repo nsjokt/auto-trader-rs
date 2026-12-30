@@ -48,7 +48,7 @@ impl Hist {
     #[inline] pub fn push(&mut self, x: f64) { self.v[self.n % MAX_BACK] = x; self.n += 1; }
     #[inline] pub fn at(&self, k: f64) -> f64 {
         let k = k as usize;
-        assert!((1..=MAX_BACK).contains(&k), "시리즈 참조 [{k}] 가 1~{MAX_BACK} 밖");
+        assert!((1..=MAX_BACK).contains(&k), "series reference [{k}] outside 1 to {MAX_BACK}");
         if k > self.n { f64::NAN } else { self.v[(self.n - k) % MAX_BACK] }
     }
     /// x[k] — k = 0 이면 지금 값.

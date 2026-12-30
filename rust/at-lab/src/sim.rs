@@ -72,12 +72,12 @@ pub fn one(b: &Bars, out: &[bool], e: usize, side: i8, r: &Rules) -> Option<(usi
 /// 신호 → 체결 봉 자리마다의 (진입 방향, 청산). late = 신호 봉 몇 개 늦게.
 fn place(s: &Sym, g: &Signals, late: usize) -> Res<(Vec<i8>, Vec<bool>)> {
     let n = s.path.t.len();
-    if g.dir.len() != s.sig.t.len() || !(g.exit.is_empty() || g.exit.len() == g.dir.len()) { return Err(format!("신호 {}·청산 {} 개가 봉 {} 개와 다름", g.dir.len(), g.exit.len(), s.sig.t.len())) }
+    if g.dir.len() != s.sig.t.len() || !(g.exit.is_empty() || g.exit.len() == g.dir.len()) { return Err(format!("signals {} and exits {} differ from the {} bars", g.dir.len(), g.exit.len(), s.sig.t.len())) }
     let (mut dir, mut out) = (vec![0; n], vec![false; if g.exit.is_empty() { 0 } else { n }]);
     for (k, x) in s.next.iter().enumerate() {
         let at = x + late * s.per;
         if at >= n { continue }
-        if !(-1..=1).contains(&g.dir[k]) { return Err(format!("신호는 -1·0·1 이어야 한다({})", g.dir[k])) }
+        if !(-1..=1).contains(&g.dir[k]) { return Err(format!("a signal must be -1, 0 or 1 ({})", g.dir[k])) }
         dir[at] = g.dir[k];
         if let Some(x) = g.exit.get(k) { out[at] = *x }
     }
@@ -86,11 +86,11 @@ fn place(s: &Sym, g: &Signals, late: usize) -> Res<(Vec<i8>, Vec<bool>)> {
 
 /// 한 종목을 겹침 없이 차례로. cost = 왕복 비용 비율, start = 이 시각(초)부터 들어간다.
 pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: f64) -> Res<Run> {
-    if !(cost > 0.0 && cost < 1.0) { return Err(format!("비용은 0 보다 커야 한다({cost})")) }
+    if !(cost > 0.0 && cost < 1.0) { return Err(format!("the cost must be above 0 ({cost})")) }
     if !g.stop.is_empty() { return Err(g.stop.clone()) }
     let (b, n) = (&s.path, s.path.t.len());
     let from = b.t.partition_point(|t| *t < start);
-    if n - from < 2 { return Err(format!("시작 뒤 봉이 {}개뿐", n - from)) }
+    if n - from < 2 { return Err(format!("only {} bars after the start", n - from)) }
     let mut cap = INIT;
     let mut run = Run { trades: vec![], equity: vec![(b.t[from], cap)], realized: vec![(b.t[from], cap)], years: ((b.t[n - 1] - b.t[from]) / YEAR).max(1e-6), exposure: 0.0 };
     let mut held = 0usize;
@@ -109,10 +109,10 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         cap
     };
     if let Some(f) = &g.fills {
-        if !r.path.is_empty() || r.hold > 0 || r.stop > 0.0 || r.take > 0.0 || !g.dir.is_empty() || !g.exit.is_empty() { return Err("스스로 체결하는 신호에는 청산 규칙을 덧대지 않는다".into()) }
+        if !r.path.is_empty() || r.hold > 0 || r.stop > 0.0 || r.take > 0.0 || !g.dir.is_empty() || !g.exit.is_empty() { return Err("no exit rules are put on top of a signal that fills by itself".into()) }
         let mut free = 0;
         for f in f {
-            if f.entry.0 < free || f.exit.is_some_and(|x| x.0 < f.entry.0) || f.side.abs() != 1 || !(f.entry.1 > 0.0) { return Err(format!("거래가 겹치거나 뒤집힘: {f:?}")) }
+            if f.entry.0 < free || f.exit.is_some_and(|x| x.0 < f.entry.0) || f.side.abs() != 1 || !(f.entry.1 > 0.0) { return Err(format!("trades overlap or are reversed: {f:?}")) }
             free = f.exit.map_or(n, |x| x.0);
             let i = f.entry.0 + late;
             if i >= n || b.t[i] < start { continue }

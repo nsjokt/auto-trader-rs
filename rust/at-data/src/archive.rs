@@ -28,7 +28,7 @@ const OHLC: [&str; 5] = ["open", "high", "low", "close", "volume"];
 pub fn merge(p: &Path, t: &str, cols: &[&str], utc: bool, new: Rows) -> Res<usize> {
     let names: Vec<&str> = [t].into_iter().chain(cols.iter().copied()).collect();
     let mut old = read_cols(p, &names)?.into_iter();
-    let at = old.next().ok_or("열 없음")?.i()?;
+    let at = old.next().ok_or("no column")?.i()?;
     let vals = old.map(|c| c.f()).collect::<Res<Vec<_>>>()?;
     let mut all: BTreeMap<i64, Vec<f64>> = at.iter().enumerate().map(|(i, t)| (*t, vals.iter().map(|v| v[i]).collect())).collect();
     all.extend(new.into_iter().map(|(t, v)| (t * 1_000_000, v)));
@@ -42,20 +42,20 @@ pub fn merge(p: &Path, t: &str, cols: &[&str], utc: bool, new: Rows) -> Res<usiz
 /// 야후 봉 답 → (시각 초, [시·고·저·종·거래량]). 종가가 없는 줄은 뺀다.
 fn chart(v: &Value, sym: &str, iv: &str) -> Res<Vec<(i64, Vec<f64>)>> {
     let r = &v["chart"]["result"][0];
-    if r["meta"]["symbol"] != sym || r["meta"]["dataGranularity"] != iv { return Err(format!("{sym} {iv}: 다른 답 {} {}", r["meta"]["symbol"], v["chart"]["error"])) }
-    let t = r["timestamp"].as_array().ok_or_else(|| format!("{sym} {iv}: 빈 답"))?;
+    if r["meta"]["symbol"] != sym || r["meta"]["dataGranularity"] != iv { return Err(format!("{sym} {iv}: another answer {} {}", r["meta"]["symbol"], v["chart"]["error"])) }
+    let t = r["timestamp"].as_array().ok_or_else(|| format!("{sym} {iv}: empty answer"))?;
     let q = OHLC.map(|c| r["indicators"]["quote"][0][c].as_array().filter(|a| a.len() == t.len()));
-    let [Some(o), Some(h), Some(l), Some(c), Some(w)] = q else { return Err(format!("{sym} {iv}: 열이 없거나 길이가 다름")) };
+    let [Some(o), Some(h), Some(l), Some(c), Some(w)] = q else { return Err(format!("{sym} {iv}: a column is missing or differs in length")) };
     let f = |x: &Value| x.as_f64().unwrap_or(f64::NAN);      // 야후는 없는 값을 null 로 준다 — 빈 칸으로 저장한다
-    (0..t.len()).filter(|i| f(&c[*i]) > 0.0).map(|i| Ok((t[i].as_i64().ok_or_else(|| format!("{sym} {iv}: 시각 이상 {}", t[i]))?, [o, h, l, c, w].iter().map(|a| f(&a[i])).collect()))).collect()
+    (0..t.len()).filter(|i| f(&c[*i]) > 0.0).map(|i| Ok((t[i].as_i64().ok_or_else(|| format!("{sym} {iv}: odd time {}", t[i]))?, [o, h, l, c, w].iter().map(|a| f(&a[i])).collect()))).collect()
 }
 fn yahoo(d: &Door, sym: &str, iv: &str, days: i64, now: i64) -> Res<Vec<(i64, Vec<f64>)>> {
     let u = format!("https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1={}&period2={}&interval={iv}&includePrePost=false", now / 1000 - days * 86_400, now / 1000);
-    d.ask(&[Ask::of(u)], WAIT_MS, |_, v| { let r = chart(&v, sym, iv); (r.as_ref().is_ok_and(|r| !r.is_empty()), r) }).pop().ok_or("묻지 않음")?
+    d.ask(&[Ask::of(u)], WAIT_MS, |_, v| { let r = chart(&v, sym, iv); (r.as_ref().is_ok_and(|r| !r.is_empty()), r) }).pop().ok_or("not asked")?
 }
 
-/// 받기 전에: 이을 파일이 없으면 묻지도 않는다.
-fn there(p: PathBuf) -> Res<PathBuf> { if p.exists() { Ok(p) } else { Err(format!("{}: 없음 — 옛 파일이 있어야 잇는다(폴더 연결을 볼 것)", p.display())) } }
+/// Before fetching: without the file to extend nothing is asked.
+fn there(p: PathBuf) -> Res<PathBuf> { if p.exists() { Ok(p) } else { Err(format!("{}: missing — the old file is needed to extend it (look at the link of the folder)", p.display())) } }
 
 fn fx(d: &Door, data: &Path, now: i64) -> Res<()> {
     let p = there(data.join("fx/KRW_X_1d.parquet"))?;
@@ -64,10 +64,10 @@ fn fx(d: &Door, data: &Path, now: i64) -> Res<()> {
         v.pop();
         ((day + 3).rem_euclid(7) < 5).then_some((day * cal::DAY_MS, v))      // 주말에는 금요일 값이 지금 시각으로 한 줄 더 온다
     }).collect();
-    if let Some(x) = rows.iter().find(|r| r.1.iter().any(|x| x.is_finite() && !won(*x))) { return Err(format!("달러/원 값 이상 {x:?}")) }
+    if let Some(x) = rows.iter().find(|r| r.1.iter().any(|x| x.is_finite() && !won(*x))) { return Err(format!("odd USD/KRW value {x:?}")) }
     let to = rows.last().map_or(0, |r| r.0);
     merge(&p, "timestamp", &OHLC[..4], false, rows)?;
-    if now - to > 5 * cal::DAY_MS { return Err(format!("달러/원이 {} 에서 멈춤", cal::iso(to / cal::DAY_MS))) }      // 주말 + 휴일 이틀까지는 원래 없다
+    if now - to > 5 * cal::DAY_MS { return Err(format!("USD/KRW stopped at {}", cal::iso(to / cal::DAY_MS))) }      // a weekend plus up to two holidays is normal
     Ok(())
 }
 
@@ -84,36 +84,36 @@ fn funding(d: &Door, data: &Path, coin: &str) -> Res<()> {
         let page: Rows = d.ask(&[Ask::of(u)], WAIT_MS, |_, v| {
             let n = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok());
             let one = |x: &Value| Some((n(&x["fundingTime"])? as i64, vec![n(&x["realizedRate"]).or_else(|| n(&x["fundingRate"])).filter(|r| r.abs() < 1.0 && x["instId"] == id.as_str())?]));      // 막 끝난 정산은 실제 값이 아직 비어 있다
-            let r = v["data"].as_array().filter(|_| v["code"] == "0").and_then(|a| a.iter().map(one).collect::<Option<Rows>>()).ok_or_else(|| format!("{coin} 펀딩: 답 모양 이상"));
+            let r = v["data"].as_array().filter(|_| v["code"] == "0").and_then(|a| a.iter().map(one).collect::<Option<Rows>>()).ok_or_else(|| format!("{coin} funding: odd answer shape"));
             (r.is_ok(), r)
-        }).pop().ok_or("묻지 않음")??;
+        }).pop().ok_or("not asked")??;
         let Some(old) = page.iter().map(|x| x.0).min() else { break };
         out.extend(page);
         if old <= last || old >= seen { break }      // 뒤로 가지 않는 답(같은 쪽 되풀이)도 그만 — 모자라면 아래에서 드러난다
         seen = old;
         after = format!("&after={old}");
     }
-    if out.is_empty() { return Err(format!("{coin} 펀딩: 빈 답")) }
+    if out.is_empty() { return Err(format!("{coin} funding: empty answer")) }
     merge(&p, "timestamp", &["rate"], false, out)?;
     let t = times()?;
     let at = |ms: i64| at_runtime::replay::iso_naive(ms * 1000);
-    if let Some((a, b)) = hole(&t) { return Err(format!("{coin} 펀딩: {} ~ {} 가 빔(받은 것은 저장함)", at(a), at(b))) }
-    match t.last() { Some(x) if now - x <= FUNDING_GAP => Ok(()), x => Err(format!("{coin} 펀딩: 마지막 정산이 낡음 {}", x.map_or("없음".into(), |x| at(*x)))) }
+    if let Some((a, b)) = hole(&t) { return Err(format!("{coin} funding: {} ~ {} is missing (what came is saved)", at(a), at(b))) }
+    match t.last() { Some(x) if now - x <= FUNDING_GAP => Ok(()), x => Err(format!("{coin} funding: the last settlement is old {}", x.map_or("none".into(), |x| at(*x)))) }
 }
 
 fn intraday(d: &Door, data: &Path, sym: &str, (iv, days, step): (&str, i64, i64), now: i64) -> Res<()> {
     let p = there(data.join(format!("us_intraday/{sym}_{iv}.parquet")))?;
     let open = |t: i64| cal::session(cal::ny_day(t)).is_some_and(|(o, c)| (o..c).contains(&t));      // 마감 시각에 종가만 담은 줄이 하나 더 온다
     let rows: Rows = yahoo(d, sym, iv, days, now)?.into_iter().map(|(t, v)| (t * 1000, v)).filter(|(t, _)| open(*t) && t + step <= now).collect();
-    let (o, c) = cal::session(cal::last_done(now)).ok_or("마지막 장을 모름")?;
+    let (o, c) = cal::session(cal::last_done(now)).ok_or("the last session is unknown")?;
     let (want, got, end) = ((c - o + step - 1) / step, rows.iter().filter(|r| (o..c).contains(&r.0)).count() as i64, rows.iter().any(|r| r.0 < c && r.0 + step >= c));
     merge(&p, "open_time", &OHLC, true, rows)?;
-    if !end || got * 20 < want * 19 { return Err(format!("{sym} {iv}: 마지막 장의 봉이 모자람 {got}/{want}(받은 것은 저장함)")) }      // 큰 종목이라 거래 없는 분이 거의 없다
+    if !end || got * 20 < want * 19 { return Err(format!("{sym} {iv}: too few bars of the last session {got}/{want} (what came is saved)")) }      // large symbols, hardly a minute without trades
     Ok(())
 }
 
-/// 날마다 할 셋: (이름, 하루의 시작에서 몇 ms 뒤 — UTC). 장중 봉은 장 마감과 일봉 받기가 끝난 뒤.
-const JOBS: [(&str, i64); 3] = [("달러/원", HOUR / 3), ("OKX 펀딩", HOUR / 6), ("미국 장중 봉", 23 * HOUR)];
+/// Three daily jobs: (name, how many ms after the start of the day — UTC). Intraday bars come after the market close and the daily bars.
+const JOBS: [(&str, i64); 3] = [("USD/KRW", HOUR / 3), ("OKX funding", HOUR / 6), ("US intraday bars", 23 * HOUR)];
 /// done = 일마다 마지막으로 한 날, next = 실패했으면 다시 할 시각
 #[derive(Default)]
 pub struct Archive { pub data: PathBuf, done: [Option<i64>; 3], next: [i64; 3], told: [Option<i64>; 3] }
@@ -132,10 +132,10 @@ impl Archive {
                 1 => FUNDING.iter().map(|c| funding(door, d, c)).collect(),
                 _ => STOCKS.iter().flat_map(|s| INTRADAY.map(|iv| (s, iv))).map(|(s, iv)| intraday(door, d, s, iv, (door.clock)())).collect(),
             }.into_iter().filter_map(Result::err).collect();
-            if bad.is_empty() { self.done[i] = day; println!("{what} 받음"); continue }
+            if bad.is_empty() { self.done[i] = day; println!("{what} fetched"); continue }
             self.next[i] = (door.clock)() + HOUR;
             eprintln!("{what}: {}", bad.join(" · "));
-            if self.told[i] != day { self.told[i] = day; out.push(format!("[marketdata] {what} 받기 실패 {}건(한 시간마다 다시): {}", bad.len(), bad[0])) }
+            if self.told[i] != day { self.told[i] = day; out.push(format!("[marketdata] fetching {what} failed for {} (again every hour): {}", bad.len(), bad[0])) }
         }
         out
     }

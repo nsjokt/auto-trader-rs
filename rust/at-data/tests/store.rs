@@ -139,7 +139,7 @@ fn a_day_stays_open_until_its_last_bar_is_stored() {
     assert_eq!(add(&mut w, &[20 * H]).locked, 1);
     assert!(w.compact_month(&ser(), "1970-01", 0).is_ok());
     add(&mut w, &[32 * D]);
-    assert!(w.compact_month(&ser(), "1970-02", 0).unwrap_err().contains("잠기지 않은"));
+    assert!(w.compact_month(&ser(), "1970-02", 0).unwrap_err().contains("not locked"));
 }
 
 #[test]
@@ -149,14 +149,14 @@ fn the_gate_stores_only_closed_well_formed_bars() {
     add(&mut w, &[0]);
     let bad = |f: fn(&mut Row)| { let mut r = row(H, 100.0); f(&mut r); r };
     for (r, why) in [
-        (bad(|r| r.close = f64::NAN), "빈 값"), (bad(|r| r.base_vol = f64::NAN), "빈 값"), (bad(|r| r.low = 0.0), "0 이하"), (bad(|r| r.high = 99.5), "어긋남"), (bad(|r| r.low = 100.5), "어긋남"),
-        (bad(|r| r.base_vol = -1.0), "음수"), (bad(|r| r.open_time += 1), "시작 시각"), (row(H, 181.0), "급변"), (row(H, 19.0), "급변"),
+        (bad(|r| r.close = f64::NAN), "empty value"), (bad(|r| r.base_vol = f64::NAN), "empty value"), (bad(|r| r.low = 0.0), "0 or less"), (bad(|r| r.high = 99.5), "out of line"), (bad(|r| r.low = 100.5), "out of line"),
+        (bad(|r| r.base_vol = -1.0), "negative"), (bad(|r| r.open_time += 1), "start of a bar"), (row(H, 181.0), "sudden jump"), (row(H, 19.0), "sudden jump"),
     ] {
         let a = w.append(&ser(), vec![r, row(2 * H, 100.0)], 0.01, NOW).unwrap();
         assert!(a.rejected == 2 && a.added == 0 && a.why.contains(why), "{a:?}");
     }
     let a = w.append(&ser(), rows(&[H]), 0.01, 2 * H + 2_999).unwrap();                         // 마감 + 3초 전
-    assert!(a.why.contains("아직"), "{a:?}");
+    assert!(a.why.contains("not closed yet"), "{a:?}");
     assert_eq!(w.append(&ser(), rows(&[H]), 0.01, 2 * H + 8_000).unwrap().added, 1);
     let mut z = row(2 * H, 100.0);
     z.base_vol = 0.0;                                                                           // 거래 없는 봉은 진짜 봉이다
@@ -174,7 +174,7 @@ fn a_real_jump_is_stored_only_after_a_person_approves_that_bar() {
     assert_eq!(w.append(&ser(), two(), 0.01, NOW).unwrap().rejected, 2);
     std::fs::write(d.join("approved_outliers.jsonl"), "{\"series\": \"binance/sp").unwrap();       // 쓰다 끊긴 줄
     assert!(w.approve(&ser(), H + 1, "x").is_err() && w.approve(&ser(), i64::MAX / H * H, "x").is_err());
-    w.approve(&ser(), H, "거래소 원본 확인").unwrap();
+    w.approve(&ser(), H, "checked against the exchange's original").unwrap();
     assert_eq!(w.append(&ser(), two(), 0.01, NOW).unwrap().rejected, 2);                           // 승인 안 한 봉이 섞이면 그대로 격리
     assert_eq!(w.append(&ser(), vec![row(H, 200.0)], 0.01, NOW).unwrap().added, 1);
     assert_eq!(w.last(&ser()).unwrap().unwrap().flag, 1);
@@ -216,14 +216,14 @@ fn a_lost_or_broken_open_day_is_fetched_again() {
         x.append(&ser(), rows(&[2 * D]), 0.01, NOW).unwrap();
         std::fs::read(d.join("x/binance/spot/BTC/1h/day/1970-01-03.parquet")).unwrap()
     };
-    for how in ["없음", "깨짐", "다른 날"] {
+    for how in ["none", "broken", "another day"] {
         let d = dir("lost");
         let mut w = Store { root: d.clone() }.writer().unwrap();
         add(&mut w, &[23 * H, D, D + H]);
         w.lock_days(&ser(), &["1970-01-01".into()]).unwrap();
         let p = day0(&d).with_file_name("1970-01-02.parquet");
-        match how { "없음" => std::fs::remove_file(&p).unwrap(), "깨짐" => std::fs::write(&p, b"PAR1").unwrap(), _ => std::fs::write(&p, other_day(&d)).unwrap() }
-        if how != "다른 날" { assert!(w.read(&ser()).is_err()) }
+        match how { "none" => std::fs::remove_file(&p).unwrap(), "broken" => std::fs::write(&p, b"PAR1").unwrap(), _ => std::fs::write(&p, other_day(&d)).unwrap() }
+        if how != "another day" { assert!(w.read(&ser()).is_err()) }
         assert!(w.lock_days(&ser(), &["1970-01-02".into()]).is_err());
         assert_eq!(w.recover(&ser()).unwrap(), 1);
         assert_eq!(w.last(&ser()).unwrap().unwrap().open_time, 23 * H, "{how}");
@@ -255,14 +255,14 @@ fn corrections_apply_on_read_and_survive_a_torn_line() {
     add(&mut w, &[0, H, 2 * H]);
     let one = |k: &str, v: f64| serde_json::json!({ k: v }).as_object().cloned();
     std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"okx/spot/ETH/1h\", \"open_ti").unwrap();      // 다른 시리즈의 정정을 쓰다 끊긴 줄
-    w.correct(&ser(), H, one("close", 99.0), "거래소 정정", "x").unwrap();
-    w.correct(&ser(), 2 * H, None, "점검 중 가짜 봉", "y").unwrap();
+    w.correct(&ser(), H, one("close", 99.0), "correction by the exchange", "x").unwrap();
+    w.correct(&ser(), 2 * H, None, "fake bar during maintenance", "y").unwrap();
     let r = w.read(&ser()).unwrap();
     assert_eq!((r.len(), r[1].close, r[1].open, r[1].flag, r[0].flag), (2, 99.0, 100.0, CORRECTED, 0));
     assert_eq!(read_file(&day0(&d)).unwrap().len(), 3);                                             // 저장된 것은 그대로
     assert!(w.correct(&ser(), 0, None, "", "z").is_err());
-    w.correct(&ser(), 7 * H, one("close", 99.0), "없던 봉", "z").unwrap();
-    assert!(w.read(&ser()).unwrap_err().contains("open 없음"));                                      // 모르는 값을 지어내지 않는다
+    w.correct(&ser(), 7 * H, one("close", 99.0), "a bar that was not there", "z").unwrap();
+    assert!(w.read(&ser()).unwrap_err().contains("no open"));                                      // 모르는 값을 지어내지 않는다
     std::fs::remove_file(d.join("corrections.jsonl")).unwrap();
     std::fs::create_dir(d.join("corrections.jsonl")).unwrap();
     assert!(w.read(&ser()).is_err());                                // 파일을 못 읽는 것은 정정이 없는 것이 아니다
@@ -275,7 +275,7 @@ fn corrections_apply_on_read_and_survive_a_torn_line() {
 }
 
 #[test]
-#[ignore = "아래 시험이 따로 띄우는 프로세스"]
+#[ignore = "the process the test below starts on its own"]
 fn hold_lock() {
     let _w = Store { root: std::env::var("AT_ROOT").unwrap().into() }.writer().unwrap();
     println!("\nheld");
@@ -293,7 +293,7 @@ fn one_writer_and_a_dead_writer_leaves_no_lock() {
     let busy = s.writer().err();
     c.kill().unwrap();
     c.wait().unwrap();
-    assert!(held && busy.unwrap().contains("쓰는 중"));
+    assert!(held && busy.unwrap().contains("is writing"));
     assert!(d.join(".writer.lock").exists());
     let w = s.writer().unwrap();
     assert!(s.writer().is_err());
@@ -342,7 +342,7 @@ fn series_names_cannot_leave_the_store() {
 
 /// 한 번 대조용(평소엔 안 돈다): AT_SRC = 운영 저장소 사본, AT_DST = 다시 쓸 폴더, AT_SERIES = 쉼표로 이은 시리즈. 매매 봇이 읽는 길로도 두 저장소를 견준다.
 #[test]
-#[ignore = "운영 저장소 사본이 있어야 한다"]
+#[ignore = "needs the copy of the operating store"]
 fn rewrite_a_copy_of_the_live_store() {
     let env = |k: &str| std::env::var(k).unwrap();
     let (src, dst) = (Store { root: env("AT_SRC").into() }, Store { root: env("AT_DST").into() });
@@ -359,13 +359,13 @@ fn rewrite_a_copy_of_the_live_store() {
         let bare = |v: &[Row]| v.iter().map(|r| Row { flag: 0, ..r.clone() }).collect::<Vec<_>>();
         let bars = |r: &Path| BarStore::open(r, k[0], k[1], k[2], k[3]).unwrap().after(-1, NOW);
         let flags = rows.iter().zip(&got).filter(|(a, b)| a.flag != b.flag).count();
-        println!("{key}: 봉 {} · 앞서 있던 것 {had} · 새로 씀 {} · 충돌 {} · 거절 {} · 저장 값 {} · 봇 읽기 {} · flag 다른 봉 {flags}", rows.len(), a.added, a.conflicts, a.rejected, if bare(&rows) == bare(&got) { "같음" } else { "다름" }, if bars(&src.root) == bars(&dst.root) { "같음" } else { "다름" });
+        println!("{key}: bars {} · there before {had} · newly written {} · conflicts {} · rejected {} · saved values {} · read by the bot {} · bars with another flag {flags}", rows.len(), a.added, a.conflicts, a.rejected, if bare(&rows) == bare(&got) { "same" } else { "differs" }, if bars(&src.root) == bars(&dst.root) { "same" } else { "differs" });
     }
 }
 
 /// 진짜로 가득 찬 디스크(평소엔 안 돈다): AT_SMALL = 몇 MB 짜리 볼륨. 쓰기가 실패해도 그때까지 저장된 봉은 모두 읽히고, 자리가 나면 이어서 쓴다.
 #[test]
-#[ignore = "작은 볼륨이 있어야 한다"]
+#[ignore = "needs a small volume"]
 fn a_really_full_disk() {
     let d = PathBuf::from(std::env::var("AT_SMALL").unwrap());
     let mut w = Store { root: d.join("market") }.writer().unwrap();
@@ -377,9 +377,9 @@ fn a_really_full_disk() {
     while size >= 4096 { if std::io::Write::write_all(&mut f, &vec![1u8; size]).is_err() || f.sync_all().is_err() { size /= 2 } }
     let mut k = 1;
     let err = loop { match w.append(&ser(), day(k), 0.0, NOW) { Ok(a) => { assert_eq!(a.added, 24); k += 1 } Err(e) => break e } };
-    println!("{k}일 저장 뒤 실패: {err}");
-    let log = w.correct(&ser(), 0, None, &"까닭".repeat(100_000), "x");
-    println!("긴 줄 적기: {log:?}, 남은 줄 {:?}", w.lines("corrections.jsonl").map(|l| l.len()));
+    println!("failed after saving {k} days: {err}");
+    let log = w.correct(&ser(), 0, None, &"reason".repeat(100_000), "x");
+    println!("writing a long line: {log:?}, lines left {:?}", w.lines("corrections.jsonl").map(|l| l.len()));
     if log.is_err() { assert_eq!(w.read(&ser()).unwrap().len() as i64, k * 24) }
     drop(f);
     std::fs::remove_file(&fill).unwrap();

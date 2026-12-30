@@ -47,13 +47,13 @@ fn tar(args: &[&str]) -> Res<()> {
 
 /// 푼 사본이 온전하고 표마다 줄 수가 원장과 같은가.
 pub fn check(dir: &Path, name: &str, want: &Counts) -> Res<String> {
-    let e = |x: rusqlite::Error| format!("푼 사본 {name}: {x}");
+    let e = |x: rusqlite::Error| format!("unpacked copy {name}: {x}");
     let c = Connection::open_with_flags(dir.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(e)?;
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(e)?;
-    if ok != "ok" { return Err(format!("푼 사본이 깨짐 {name}: {ok}")) }
+    if ok != "ok" { return Err(format!("the unpacked copy is broken {name}: {ok}")) }
     let got = counts(&c).map_err(e)?;
-    if got != *want { return Err(format!("푼 사본의 줄 수가 원장과 다름 {name}: {got:?} / 원장 {want:?}")) }
-    Ok(format!("{name} 표 {}개 {}줄", got.len(), got.iter().map(|x| x.1).sum::<i64>()))
+    if got != *want { return Err(format!("the unpacked copy has another number of rows than the ledger {name}: {got:?} / ledger {want:?}")) }
+    Ok(format!("{name} {} tables {} rows", got.len(), got.iter().map(|x| x.1).sum::<i64>()))
 }
 
 /// 줄 단위로 덧붙이는 기록은 마지막 온전한 줄까지만 — 적는 도중에 떠도 반쪽 줄이 남지 않게.
@@ -72,7 +72,7 @@ pub fn daily(data: &Path, dest: &Path, now: f64) -> Res<String> {
     // 지갑 먼저, 원장 나중: 원장 안의 지갑 사본이 더 새것이라 되살리면 늘 원장과 맞는 지갑이 뽑힌다(ledger.rs state). 거꾸로면 그 사이의 거래가 지갑에만 있다
     let mut dbs = vec![];
     for n in ["paper_state.db", "trades.db"] { dbs.push((n, copy(&data.join(n), &inn.join(n))?)) }
-    if let Some((n, _)) = dbs.iter().find(|d| d.1.is_empty()) { return Err(format!("{n}: 표가 하나도 없음")) }
+    if let Some((n, _)) = dbs.iter().find(|d| d.1.is_empty()) { return Err(format!("{n}: not one table")) }
     let manual = data.join("manual/trades.db");
     if manual.exists() { dbs.push(("manual/trades.db", copy(&manual, &inn.join("manual/trades.db"))?)) }
     let mut files: Vec<String> = dbs.iter().map(|d| d.0.to_string()).collect();
@@ -112,12 +112,12 @@ pub fn daily(data: &Path, dest: &Path, now: f64) -> Res<String> {
     tar(&["-xzf", &p, "-C", &b])?;
     let mut said = vec![];
     for (name, want) in &dbs { said.push(check(&back, name, want)?) }
-    for (name, n) in &kept { let got = fs::metadata(back.join(name)).map_err(io(&back.join(name)))?.len(); if got != *n { return Err(format!("푼 사본의 크기가 다름 {name}: {got} / {n}")) } }
-    if !kept.is_empty() { said.push(format!("판단 장부·상장 기록 파일 {}개", kept.len())) }
-    if !left.is_empty() { said.push(format!("담지 않은 폴더 {}", left.join(", "))) }
+    for (name, n) in &kept { let got = fs::metadata(back.join(name)).map_err(io(&back.join(name)))?.len(); if got != *n { return Err(format!("the unpacked copy differs in size {name}: {got} / {n}")) } }
+    if !kept.is_empty() { said.push(format!("{} files of decision ledgers and listing records", kept.len())) }
+    if !left.is_empty() { said.push(format!("folders left out {}", left.join(", "))) }
     for name in files.iter().filter(|f| f.starts_with("equity_paper/")) {
-        let v: Value = serde_json::from_slice(&fs::read(back.join(name)).map_err(io(&back.join(name)))?).map_err(|e| format!("주식 지갑이 아님: {name} — {e}"))?;
-        if !v.is_object() { return Err(format!("주식 지갑이 아님: {name}")) }
+        let v: Value = serde_json::from_slice(&fs::read(back.join(name)).map_err(io(&back.join(name)))?).map_err(|e| format!("not a stock wallet: {name} — {e}"))?;
+        if !v.is_object() { return Err(format!("not a stock wallet: {name}")) }
         said.push(name.clone());
     }
     if out.exists() {      // 같은 날의 앞 사본은 뜬 시각을 이름에 붙여 남긴다
@@ -132,7 +132,7 @@ pub fn daily(data: &Path, dest: &Path, now: f64) -> Res<String> {
     let here = list(dest)?;
     let (mut days, mut extra): (Vec<&PathBuf>, Vec<&PathBuf>) = (here.iter().filter(|p| day_file(p)).collect(), here.iter().filter(|p| early(p)).collect());
     for l in [&mut days, &mut extra] { l.sort(); for old in &l[..l.len().saturating_sub(KEEP)] { fs::remove_file(old).map_err(io(old))? } }
-    Ok(format!("backup OK → {} ({:.1} MB) · 풀어서 확인: {}", out.display(), fs::metadata(&out).map_err(io(&out))?.len() as f64 / 1e6, said.join(" · ")))
+    Ok(format!("backup OK → {} ({:.1} MB) · unpacked and checked: {}", out.display(), fs::metadata(&out).map_err(io(&out))?.len() as f64 / 1e6, said.join(" · ")))
 }
 
 /// 만들다 만 묶음 파일(제자리로 옮겨졌으면 이미 없다).

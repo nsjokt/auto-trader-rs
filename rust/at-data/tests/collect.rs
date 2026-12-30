@@ -65,7 +65,7 @@ fn whatever_the_exchange_answers_an_hour_stays_under_our_share() {
         let w = open(d.clone(), registry(&d, &series), same, say);
         w.run(T0 + H + 30_000);
         let (n, top) = heavy(&w.sent.lock().unwrap());
-        println!("{what}: 요청 {n}번, 1분 최대 무게 {top}");
+        println!("{what}: {n} requests, highest weight in 1 minute {top}");
         assert!(top <= 960, "{what} {top}");
         match what {
             "429" => { let mut t: Vec<i64> = w.sent.lock().unwrap().iter().filter(|x| x.1.contains("klines")).map(|x| x.0).collect(); t.dedup(); assert!(t.len() <= 61 && t.windows(2).all(|x| x[1] - x[0] >= 60_000), "{t:?}") }      // 한꺼번에 나간 묶음 하나 뒤로는 1분 동안 아무것도
@@ -90,14 +90,14 @@ fn a_wrong_clock_stops_the_venue_after_three_and_three_good_ones_bring_it_back()
     let before = last(&w);
     run(&w, 3);
     assert_eq!(w.s.venues()["binance_perp"]["paused"], true);
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("시계 편차 -5000ms")));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("clock off by -5000ms")));
     let stuck = last(&w);
     run(&w, 2);
     assert!(stuck <= before + 2 * M && last(&w) == stuck);
     OFF.store(0, Relaxed);
     run(&w, 5);
     assert_eq!((w.s.venues()["binance_perp"]["paused"].as_bool(), last(&w)), (Some(false), now() - 2 * M));
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("해제: clock")));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("cleared: clock")));
 }
 
 #[test]
@@ -107,11 +107,11 @@ fn a_jump_is_held_until_a_person_says_it_is_real() {
     w.step();
     at(T0 + M + 8_000);
     w.step();
-    assert!(w.stat(&k)["last_closed"] == T0 - M && w.stat(&k)["last_error"].as_str().unwrap().contains("급변"), "{}", w.stat(&k));
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("거부 누적 1봉")));
-    assert!(w.s.approve(&k, T0 + 1, "확인").is_err());
-    assert_eq!(w.s.approve(&key("BINANCE:XUSDT.PERP", "1m"), T0, "확인").unwrap(), None);
-    assert_eq!(w.s.approve(&k, T0, "진짜 급등").unwrap().unwrap()["approved"], json!([T0]));
+    assert!(w.stat(&k)["last_closed"] == T0 - M && w.stat(&k)["last_error"].as_str().unwrap().contains("sudden jump"), "{}", w.stat(&k));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("1 bars rejected by the gate so far")));
+    assert!(w.s.approve(&k, T0 + 1, "check").is_err());
+    assert_eq!(w.s.approve(&key("BINANCE:XUSDT.PERP", "1m"), T0, "check").unwrap(), None);
+    assert_eq!(w.s.approve(&k, T0, "a real jump").unwrap().unwrap()["approved"], json!([T0]));
     at(now() + 61_000);
     w.step();
     let b = w.bars(&k);
@@ -125,7 +125,7 @@ fn a_value_the_exchange_changed_later_is_only_written_down() {
     at(T0 + 30_000);
     w.step();
     w.step();
-    assert!(w.stat(&k)["reverified"] == 0, "정시 첫 1분은 건너뛴다");
+    assert!(w.stat(&k)["reverified"] == 0, "the first minute after the full hour is skipped");
     at(T0 + 61_000);
     let u = w.step();
     assert!(u.iter().any(|u| u.ends_with(&format!("startTime={}&limit=32", T0 - 30 * H))), "{u:?}");
@@ -148,7 +148,7 @@ fn a_hole_is_filled_by_the_hourly_look_only_if_it_fits_its_neighbours() {
     at(T0 + 61_000);
     for _ in 0..3 { w.step(); }
     let s = w.stat(&k);
-    assert!(s["rejected"] == 1 && s["last_error"].as_str().unwrap().contains("급변") && w.bars(&k).len() == 3, "{s}");
+    assert!(s["rejected"] == 1 && s["last_error"].as_str().unwrap().contains("sudden jump") && w.bars(&k).len() == 3, "{s}");
     BAD.store(false, Relaxed);
     at(T0 + H + 62_000);
     for _ in 0..3 { w.step(); }
@@ -180,7 +180,7 @@ fn new_series_are_checked_filled_kept_across_restarts_and_dropped_when_idle() {
     at(T0 + 10_000);
     for (id, tf) in [("BINANCE:OLDUSDT.PERP", "1h"), ("BINANCE:NOPEUSDT.PERP", "1h"), ("UPBIT:KRW-XRP.SPOT", "1h"), ("OKX:ETHUSDT.PERP", "8h"), ("junk", "1h"), ("BINANCE:NEWUSDT.PERP", "7h")] { assert!(w.s.ensure(id, tf).is_err(), "{id}") }
     assert_eq!(w.sent.lock().unwrap().iter().filter(|x| x.1.ends_with("exchangeInfo")).count(), 1);      // 1.2MB 목록은 한 시간에 한 번
-    for id in ["OKX:NOUSDT.PERP", "BINANCE:NOUSDT.SPOT"] { assert!(w.s.ensure(id, "1h").unwrap_err().contains("없음"), "{id}") }
+    for id in ["OKX:NOUSDT.PERP", "BINANCE:NOUSDT.SPOT"] { assert!(w.s.ensure(id, "1h").unwrap_err().contains("has no"), "{id}") }
     let k = key("BINANCE:NEWUSDT.PERP", "1h");
     assert_eq!(w.s.ensure(&k.0, &k.1), Ok(false));
     for _ in 0..4 { w.step(); }
@@ -206,7 +206,7 @@ fn at_most_twenty_new_series_a_minute() {
     assert_eq!(add(0, 25), 20);
     for m in 1..10 { at(T0 + m * 61_000); add(m as usize * 20, 20); }
     at(T0 + H);
-    assert_eq!((w.s.count(), w.s.ensure("BINANCE:N299USDT.PERP", "1h").unwrap_err()), (201, "자동 등록 상한 200".into()));
+    assert_eq!((w.s.count(), w.s.ensure("BINANCE:N299USDT.PERP", "1h").unwrap_err()), (201, "limit of automatic registrations 200".into()));
 }
 
 /// OKX 는 물은 창만 답한다 — 상장 전 창이 비었다고 멈추지 않는다.
@@ -227,13 +227,13 @@ fn an_exchange_that_blocks_us_is_reported_once_and_when_it_ends() {
     at(T0 + M + 8_000);
     w.step();
     let a = w.s.alerts(now());
-    assert!(a.iter().any(|x| x.contains("binance_perp 거래소가 막음") && x.contains("banned")), "{a:?}");
+    assert!(a.iter().any(|x| x.contains("binance_perp blocked by the exchange") && x.contains("banned")), "{a:?}");
     assert_eq!((w.s.alerts(now() + 1_000), w.s.venues()["binance_perp"]["paused"].as_bool()), (vec![], Some(true)));
     let n = w.sent.lock().unwrap().len();
     w.run(T0 + 3 * M);
     assert_eq!(w.sent.lock().unwrap().len(), n);                     // 시계 재기까지 하나도 안 나간다
     at(T0 + M + 129_000);
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("해제: rest")));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("cleared: rest")));
     w.s.send(&a);
     let f = std::fs::read_dir(w.d.join("alert_outbox")).unwrap().next().unwrap().unwrap().path();
     let v: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
@@ -291,14 +291,14 @@ fn a_bad_registry_does_not_start() {
     let listed = std::fs::read_to_string(&real).unwrap().matches("\n- inst_id: ").count();
     let w = open(dir("real"), real, same, good);
     assert!(listed > 0);
-    assert_eq!(w.s.count(), listed, "등록부에 적힌 종목은 하나도 말없이 빠지지 않는다");
+    assert_eq!(w.s.count(), listed, "not one symbol of the registry is left out silently");
 }
 
 /// 새 봉이 없는 답·관문이 모두 막은 답은 소용없는 답이다 — 0.2초마다가 아니라 벌어지는 간격으로만 다시 묻는다.
 #[test]
 fn an_answer_that_stores_nothing_is_asked_again_more_and_more_slowly() {
     let k = key("BINANCE:BTCUSDT.PERP", "1h");
-    let cases: [(&str, fn(i64, f64) -> Option<f64>); 2] = [("없음", |t, c| (t < T0).then_some(c)), ("급변", |t, c| Some(if t == T0 { c * 9.0 } else { c }))];
+    let cases: [(&str, fn(i64, f64) -> Option<f64>); 2] = [("none", |t, c| (t < T0).then_some(c)), ("sudden jump", |t, c| Some(if t == T0 { c * 9.0 } else { c }))];
     for (what, alter) in cases {
         at(T0);
         let w = world("slower", &[(&k.0, "1h")], Some(T0), same, move |u| if u.contains("klines") { ok(klines(u, &alter)) } else { good(u) });
@@ -307,7 +307,7 @@ fn an_answer_that_stores_nothing_is_asked_again_more_and_more_slowly() {
         let n = w.asked();
         w.run(T0 + H + 5 * M);
         assert_eq!(w.stat(&k)["last_closed"].as_i64(), Some(T0 - H), "{what}");
-        assert!((5..=30).contains(&(w.asked() - n)), "{what} 5분에 {}번", w.asked() - n);
+        assert!((5..=30).contains(&(w.asked() - n)), "{what} {} times in 5 minutes", w.asked() - n);
     }
 }
 

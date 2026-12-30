@@ -21,7 +21,7 @@ pub struct World<'a> { pub bin: &'a str, pub dir: &'a Path, pub cap: usize, pub 
 pub fn todo<'a>(dir: &Path, jobs: &'a [Job]) -> Res<Vec<&'a Job>> {
     let mut out = vec![];
     for j in jobs {
-        match answer(dir, &j.name, j.cycle)? { None => out.push(j), Some(a) if a.str("sha")? == sha256(j.prompt.as_bytes()) => {} Some(_) => return Err(format!("{} {}: 저장된 답의 물음 글이 지금 만든 것과 다르다 — 자료나 변형이 바뀌었다", j.name, iso_ms(j.cycle))) }
+        match answer(dir, &j.name, j.cycle)? { None => out.push(j), Some(a) if a.str("sha")? == sha256(j.prompt.as_bytes()) => {} Some(_) => return Err(format!("{} {}: the question of the stored answer differs from the one made now — the data or the variant changed", j.name, iso_ms(j.cycle))) }
     }
     Ok(out)
 }
@@ -31,7 +31,7 @@ pub fn used(dir: &Path) -> Res<usize> {
     let (n, mut answers) = (lines(&dir.join(CALLS))?.len(), 0);
     let list = match std::fs::read_dir(dir) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(n), l => l.map_err(|e| format!("{}: {e}", dir.display()))? };
     for f in list { let p = f.map_err(|e| format!("{}: {e}", dir.display()))?.path(); if p.extension().is_some_and(|x| x == "jsonl") && !p.ends_with(CALLS) { answers += lines(&p)?.len() } }
-    if answers > n { return Err(format!("{}: 답은 {answers}개인데 부름 기록은 {n}개 — 몇 번 불렀는지 알 수 없어 부르지 않는다", dir.display())) }
+    if answers > n { return Err(format!("{}: {answers} answers but only {n} calls on record — how often it was called is unknown, so nothing is called", dir.display())) }
     Ok(n)
 }
 const CALLS: &str = "calls.jsonl";
@@ -45,24 +45,24 @@ fn add(p: &Path, row: J) -> Res<()> {
 }
 /// 하나씩 부르고 답을 적는다. → 이번에 부른 수. 부르기 바로 앞에 세고 먼저 적으므로, 도중에 죽어도 그 부름은 센 것으로 남는다.
 pub fn ask(w: &World, jobs: &[Job]) -> Res<usize> {
-    let Some(_lock) = enter(w.dir)? else { return Err("다른 llm ask 가 도는 중 — 부르지 않았다".into()) };
+    let Some(_lock) = enter(w.dir)? else { return Err("another llm ask is running — nothing was called".into()) };
     let (left, n) = (todo(w.dir, jobs)?, used(w.dir)?);
-    if n + left.len() > w.cap { return Err(format!("지금까지 {n}번 불렀고 {}번이 더 필요한데 상한이 통틀어 {}번 — 부르지 않았다(올리는 것은 사용자)", left.len(), w.cap)) }
+    if n + left.len() > w.cap { return Err(format!("called {n} times so far and {} more are needed, but the limit is {} in all — nothing was called (raising it = the user)", left.len(), w.cap)) }
     for (i, j) in left.iter().enumerate() {
-        while let Some(s) = quiet((w.clock)()) { println!("장부 회차 앞뒤 — {:.0}초 쉼", s); (w.nap)(s) }
+        while let Some(s) = quiet((w.clock)()) { println!("around a ledger cycle — pausing {:.0} s", s); (w.nap)(s) }
         let (at, cycle) = (iso_ms((w.clock)()), iso_ms(j.cycle));
-        if used(w.dir)? >= w.cap { return Err(format!("상한 {}번에 닿음", w.cap)) }
+        if used(w.dir)? >= w.cap { return Err(format!("the limit of {} calls is reached", w.cap)) }
         add(&w.dir.join(CALLS), obj! {"at" => at.as_str(), "name" => j.name.as_str(), "cycle" => cycle.as_str()})?;
-        let stop = |e: String| format!("{} {cycle}: {e} — 기록하지 않고 멈춤(이번에 {}번 부름, 통틀어 {}/{})", j.name, i + 1, n + i + 1, w.cap);
+        let stop = |e: String| format!("{} {cycle}: {e} — stopped without writing it ({} calls this time, {}/{} in all)", j.name, i + 1, n + i + 1, w.cap);
         let out = claude(w.bin, &j.prompt, MODEL, &shape(&j.name).ascii()).map_err(stop)?;
-        let raw = out.get("raw").ok_or("답 모양")?;
+        let raw = out.get("raw").ok_or("shape of the answer")?;
         let who: Vec<&str> = raw.get("modelUsage").map(J::obj).unwrap_or_default().iter().map(|m| m.0.as_str()).collect();
-        if who != [MODEL] { return Err(stop(format!("{MODEL} 가 아니라 {who:?} 가 답함"))) }
+        if who != [MODEL] { return Err(stop(format!("answered by {who:?}, not {MODEL}"))) }
         let text = out.str("response")?;
-        if strip(text).is_empty() { return Err(stop("빈 답".into())) }
+        if strip(text).is_empty() { return Err(stop("empty answer".into())) }
         add(&w.dir.join(format!("{}.jsonl", j.name)), obj! {"cycle" => cycle.as_str(), "sha" => sha256(j.prompt.as_bytes()), "labels" => J::Obj(super::prompt::labels(j.cycle).into_iter().map(|(l, c)| (l.to_string(), COINS[c].into())).collect()),
             "response" => text, "num_turns" => out.int("num_turns")?, "model" => who[0], "usage" => raw.get("usage").cloned().unwrap_or(J::Null), "at" => at})?;
-        println!("{} {cycle}: 답 {}자 ({}/{})", j.name, text.chars().count(), i + 1, left.len());
+        println!("{} {cycle}: answer of {} characters ({}/{})", j.name, text.chars().count(), i + 1, left.len());
     }
     Ok(left.len())
 }

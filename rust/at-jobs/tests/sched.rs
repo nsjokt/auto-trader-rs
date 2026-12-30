@@ -42,7 +42,7 @@ fn table_is_readable_and_complete() {
     l.sort();
     l.dedup();
     assert_eq!(l.len(), JOBS.len());
-    assert!(JOBS.iter().all(|j| j.cmd.starts_with("at-jobs ")), "이미지에 파이썬이 없다");
+    assert!(JOBS.iter().all(|j| j.cmd.starts_with("at-jobs ")), "there is no Python in the image");
     assert!(["collect_top_n", "report_daily", "livejudge", "livejudgepos", "livejudgesns", "livejudgeus", "judgewatch", "paritywatch"].iter().all(|x| l.contains(x)));                             // 다시 못 받는 기록 · 하루 보고 · 판단 장부 · 감시
     for gone in ["screener", "screener_refresh", "candidatesshadow", "dvolshadow", "delistwatch", "btc_consensus", "gatewatch", "bithumbnotices", "e1shadow", "volmomshadow", "madistshadow", "bybitfetch", "autofetch", "okxrefresh", "exchfunding", "fxfetch", "usintraday", "frozenaudit"] { assert!(!l.contains(&gone), "{gone}") }      // 12-26 사용자 승인으로 지운 것
 }
@@ -100,12 +100,12 @@ fn same_job_does_not_overlap() {
 #[test]
 fn failure_is_told_once_in_six_hours() {
     let d = dir("fail");
-    std::fs::write(d.join("f.sh"), "echo 까닭 >&2; exit 3\n").unwrap();
+    std::fs::write(d.join("f.sh"), "echo the reason >&2; exit 3\n").unwrap();
     let mut s = sched(&d, job("every 3600", "sh f.sh"), 0.0);
     for h in 1..=7 { let t = h as f64 * 3600.0; s.step(t); settle(&mut s, t) }
     let a = alerts(&d);
     assert_eq!(a.len(), 2, "{a:?}");                                                                           // 1시·7시
-    assert!(a[0].contains("잡 `x` 실패 (rc=3)") && a[0].contains("\"level\":\"error\"") && a[0].contains("\"source\":\"scheduler\""));
+    assert!(a[0].contains("job `x` failed (rc=3)") && a[0].contains("\"level\":\"error\"") && a[0].contains("\"source\":\"scheduler\""));
     assert_eq!(log(&d).lines().count(), 7);
 }
 
@@ -113,15 +113,15 @@ fn failure_is_told_once_in_six_hours() {
 #[test]
 fn failure_alert_says_why() {
     let d = dir("why");
-    std::fs::write(d.join("f.sh"), "echo '장부 지연: '$(cat why) >&2; exit 1\n").unwrap();
+    std::fs::write(d.join("f.sh"), "echo 'ledger late: '$(cat why) >&2; exit 1\n").unwrap();
     let mut s = sched(&d, job("every 300", "sh f.sh"), 0.0);
     let mut go = |t: f64, why: &str| { std::fs::write(d.join("why"), why).unwrap(); s.step(t); settle(&mut s, t); alerts(&d) };
-    assert_eq!(go(300.0, "01시 회차").len(), 1);
-    assert_eq!(go(600.0, "05시 회차").len(), 1);
-    assert_eq!(go(3900.0, "01시 회차").len(), 1);
-    let a = go(4.0 * 3600.0 + 300.0, "05시 회차");
+    assert_eq!(go(300.0, "round 01h").len(), 1);
+    assert_eq!(go(600.0, "round 05h").len(), 1);
+    assert_eq!(go(3900.0, "round 01h").len(), 1);
+    let a = go(4.0 * 3600.0 + 300.0, "round 05h");
     let of = |w: &str| a.iter().filter(|x| x.contains(w)).count();
-    assert_eq!((a.len(), of("01시 회차"), of("05시 회차")), (2, 1, 1), "{a:?}");      // 알림마다 이번에 찍은 글만
+    assert_eq!((a.len(), of("round 01h"), of("round 05h")), (2, 1, 1), "{a:?}");      // 알림마다 이번에 찍은 글만
 }
 
 #[test]
@@ -141,14 +141,14 @@ fn missing_program_and_signal_are_failures() {
 #[test]
 fn timeout_kills_the_whole_group() {
     let d = dir("limit");
-    std::fs::write(d.join("t.sh"), "(sleep 1.2; echo 손자 > late) &\nsleep 30\n").unwrap();
+    std::fs::write(d.join("t.sh"), "(sleep 1.2; echo child > late) &\nsleep 30\n").unwrap();
     let mut s = sched(&d, job("every 10", "sh t.sh"), 0.0);
     s.limit = Duration::from_millis(300);
     let t = Instant::now();
     s.step(10.0);
     settle(&mut s, 10.0);
     assert!(t.elapsed() >= Duration::from_millis(300) && t.elapsed() < Duration::from_secs(5));
-    assert!(alerts(&d)[0].contains("(rc=exc) — 제한 시간"));
+    assert!(alerts(&d)[0].contains("(rc=exc) — ended after the time limit"));
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!d.join("late").exists());
 }
@@ -158,13 +158,13 @@ fn quiet_job_marks_its_time_and_big_log_rotates() {
     let d = dir("log");
     std::fs::create_dir_all(d.join("logs")).unwrap();
     let f = d.join("logs/scheduler_x.log");
-    std::fs::write(&f, "옛 기록\n").unwrap();
+    std::fs::write(&f, "old record\n").unwrap();
     std::fs::File::options().append(true).open(&f).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
     let mut s = sched(&d, job("every 10", "true"), 0.0);
     s.step(10.0);
     settle(&mut s, 10.0);
     assert!(f.metadata().unwrap().modified().unwrap().elapsed().unwrap() < Duration::from_secs(60));
-    assert_eq!(log(&d), "옛 기록\n");
+    assert_eq!(log(&d), "old record\n");
     std::fs::File::options().append(true).open(&f).unwrap().set_len(10 * 1024 * 1024 + 1).unwrap();
     s.step(20.0);
     settle(&mut s, 20.0);

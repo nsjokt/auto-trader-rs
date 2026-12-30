@@ -26,10 +26,10 @@ it('N-5 rule: 100 and up 2 decimals · 1 and up 4 · below 1 six significant dig
 
 // N-6: names of drawn lines and measure text follow the same rule — with a fixed 2 decimals every coin below 1 is 0.00.
 it('N-6 the names of horizontal lines and horizontal rays use the same price text as the legend', () => {
-  expect(CT.TOOLS.h.name({ price: 0.00234567 })).toBe('─ 수평 0.00234567');      // tool names come from dashboard/chart_tools.js (outside webapp, still Korean)
-  expect(CT.TOOLS.hr.name({ p: 0.00234567 })).toBe('→ 수평 레이 0.00234567');
-  expect(CT.TOOLS.h.name({ price: '71500.126' })).toBe('─ 수평 71500.13');       // a saved drawing may hold the value as text
-  expect(CT.TOOLS.hr.name({ p: 61.5 })).toBe('→ 수평 레이 61.5');
+  expect(CT.TOOLS.h.name({ price: 0.00234567 })).toBe('─ Horizontal 0.00234567');      // tool names come from dashboard/chart_tools.js
+  expect(CT.TOOLS.hr.name({ p: 0.00234567 })).toBe('→ Horizontal ray 0.00234567');
+  expect(CT.TOOLS.h.name({ price: '71500.126' })).toBe('─ Horizontal 71500.13');       // a saved drawing may hold the value as text
+  expect(CT.TOOLS.hr.name({ p: 61.5 })).toBe('→ Horizontal ray 61.5');
 });
 // checked by values (batch 7 review F-6 — fixer's note): the source regex caught only the `(+d.p).toFixed(2)` form and missed six forms (double Number, array value, digits variable, toPrecision, Math.round, toLocaleString).
 // rule = for any tool whose name follows the price, two prices differing only in the sixth significant digit must give different names (prices are not shortened). Risk/reward (pos) is a ratio, not a price, so it is left out.

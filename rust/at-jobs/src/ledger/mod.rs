@@ -46,7 +46,7 @@ impl State {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => obj! {"positions" => obj! {}, "realized_usd" => 0.0, "flip_realized_usd" => 0.0},
             Err(e) => return Err(format!("{}: {e}", p.display())),
         };
-        let book = rest.get("positions").ok_or("state.json: positions 없음")?.obj().iter().map(|(c, p)| Ok((c.clone(), Pos::read(p)?))).collect::<Res<Book>>()?;
+        let book = rest.get("positions").ok_or("state.json: no positions")?.obj().iter().map(|(c, p)| Ok((c.clone(), Pos::read(p)?))).collect::<Res<Book>>()?;
         Ok(State { book, rest })
     }
     fn j(&self) -> J { self.rest.clone().with("positions", J::Obj(self.book.iter().map(|(c, p)| (c.clone(), p.j())).collect())) }
@@ -191,7 +191,7 @@ pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
     let t = ms(judged.div_euclid(MIN_US) * MIN_US) + M;      // 판단이 끝난 다음 분의 시가에 들어간다
     (w.sleep)(((t - ms((w.clock)())) as f64 / 1000.0 + 5.0).max(0.0));
     let (mut px, failed) = settle_all(&mut st, t, w, &cycle, &mut recs)?;
-    let all = j.get("decisions").cloned().ok_or("판단 모양")?;
+    let all = j.get("decisions").cloned().ok_or("shape of the decisions")?;
     let (mut fresh, mut missing) = (vec![], vec![]);
     for c in COINS {
         let open = (0..3).find_map(|i| match (w.bars)(c, t, t + M).ok().and_then(|b| b.first().filter(|b| b.0 == t).map(|b| b.1[0])) { None if i < 2 => { (w.sleep)(2.0); None } r => Some(r) }).flatten();
@@ -214,8 +214,8 @@ pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
 pub fn failed_why(status: &str, j: &J, no_entry: &[&str], unsettled: &[&str]) -> Option<String> {
     if status != "failed" { return None }
     let mut l = vec![];
-    if !no_entry.is_empty() { l.push(format!("들어갈 시가를 못 받음: {}", no_entry.join(", "))) }
-    if !unsettled.is_empty() { l.push(format!("보유의 1분봉을 못 받음: {}", unsettled.join(", "))) }
+    if !no_entry.is_empty() { l.push(format!("entry open price not received: {}", no_entry.join(", "))) }
+    if !unsettled.is_empty() { l.push(format!("1-minute bars of the holdings not received: {}", unsettled.join(", "))) }
     if let Some(e) = j.some("error").and_then(J::s) { l.push(e.into()) } else if let Some(f) = j.some("failures").filter(|f| !f.obj().is_empty()) { l.push(f.dumps()) }
     Some(collect::cut(&l.join(" · "), 300))
 }
@@ -243,6 +243,6 @@ pub fn main(which: &str, data: &Path) -> Res<J> {
         "pos" => run_cycle(clock(), &data.join("live_judge_pos"), &w, true),
         "sns" => run_cycle(clock(), &data.join("live_judge_sns"), &w, false),
         "us" => us::run_session(clock(), &data.join("live_judge_us"), &us::World { clock: &clock, collect: &|d| us::collect(d, get), judge: &|s| us::judge_us(s, &run), bars: &|s, a, b| us::daily_bars(get, s, a, b) }),
-        x => Err(format!("모르는 장부 {x} — coin|pos|sns|us")),
+        x => Err(format!("unknown ledger {x} — coin|pos|sns|us")),
     }
 }

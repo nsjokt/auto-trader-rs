@@ -1,6 +1,6 @@
-// 생성물 — `at-pine convert lang6.pine` (Pine v6). 고치지 말고 원문을 고쳐 다시 변환한다.
-// 버림·고정: bgcolor (132줄)
-// 버림·고정: label.new (67, 134줄)
+// Generated — `at-pine convert lang6.pine` (Pine v6). Do not edit: change the source and convert it again.
+// dropped or fixed: bgcolor (line 132)
+// dropped or fixed: label.new (line 67, 134)
 #![allow(unused, non_snake_case, non_camel_case_types, unreachable_code, while_true, clippy::all)]
 use at_pine::broker::{Broker, Conf, Fee, Size};
 use at_pine::{rt::*, ta};
@@ -14,7 +14,7 @@ impl Inputs {
         match k {
             "add" => self.add = parse_f64(k, v)?,
             "word" => self.word = parse_S(k, v)?,
-            _ => return Err(format!("모르는 입력 {k}")),
+            _ => return Err(format!("unknown input {k}")),
         }
         Ok(())
     }

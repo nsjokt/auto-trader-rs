@@ -40,15 +40,15 @@ pub fn start(js: &[J], us: bool) -> Res<Option<i64>> {
         if j.some("prompt_sha256").is_none() || parse_iso(j.str("at")?)? < switch { continue }
         let raw = j.some("raw");
         let asked = raw.and_then(|r| r.get("fallback_from")).or(raw.and_then(|r| r.get("llm"))).and_then(J::s);
-        if raw.is_some() && !asked.is_some_and(|m| m.starts_with(MODEL)) { return Err(format!("{}: 새 시계의 첫 회차가 {MODEL} 에게 물은 것이 아님 — 등록 문서와 다르다", j.str("cycle")?)) }
+        if raw.is_some() && !asked.is_some_and(|m| m.starts_with(MODEL)) { return Err(format!("{}: the first cycle of the new clock did not ask {MODEL} — this differs from the registration", j.str("cycle")?)) }
         let t = at(j)?;
-        if !us && t != switch.div_euclid(1000) { return Err(format!("장부의 첫 Opus 회차 {} 가 등록 문서의 {SWITCH} 와 다르다", iso_ms(t))) }
+        if !us && t != switch.div_euclid(1000) { return Err(format!("the ledger's first Opus cycle {} differs from {SWITCH} of the registration", iso_ms(t))) }
         return Ok(Some(t));
     }
     Ok(None)
 }
-/// 그 줄의 때: 청산 = 닫힌 시각, 진입 = 들어간 시각, 나머지 = 회차. opened = 청산도 들어간 시각으로.
-fn when(e: &J, opened: bool) -> Res<i64> { match kind(e) { "exit" => e.int(if opened { "entry_ms" } else { "exit_ms" }), "entry" => e.get("position").ok_or("진입 줄에 position 없음")?.int("entry_ms"), _ => at(e) } }
+/// The time of a line: exit = time closed, entry = time entered, the rest = the cycle. opened = the time entered for exits too.
+fn when(e: &J, opened: bool) -> Res<i64> { match kind(e) { "exit" => e.int(if opened { "entry_ms" } else { "exit_ms" }), "entry" => e.get("position").ok_or("an entry line has no position")?.int("entry_ms"), _ => at(e) } }
 /// 새 시계의 기록: 첫 회차부터의 판단, 그 뒤에 들어간 거래(그 전에 연 보유는 청산도 뺀다).
 pub fn since(js: &[J], ev: &[J], t0: i64) -> Res<(Vec<J>, Vec<J>)> {
     let (mut a, mut b) = (vec![], vec![]);
@@ -65,7 +65,7 @@ pub struct Trade { pub id: String, pub coin: String, pub dir: f64, pub sure: i64
 /// 청산 줄을 청산 시각순으로(같은 시각은 적힌 순서).
 pub fn trades(ev: &[J]) -> Res<Vec<Trade>> {
     let mut v = ev.iter().filter(|e| kind(e) == "exit").map(|e| {
-        let n = |k: &str| e.num(k).and_then(|x| if x.is_finite() { Ok(x) } else { Err(format!("{k} 이상한 값")) });
+        let n = |k: &str| e.num(k).and_then(|x| if x.is_finite() { Ok(x) } else { Err(format!("{k} odd value")) });
         Ok(Trade { id: e.str("trade_id")?.into(), coin: e.str("coin")?.into(), dir: e.int("direction")? as f64, sure: e.int("confidence")?, entry: e.int("entry_ms")?, exit: e.int("exit_ms")?,
             gross: n("ret_gross")? * NOTIONAL, cost: n("cost_usd")?, funding: n("funding_usd")?, pnl: n("pnl_usd")?, flip: n("flip_pnl_usd")? })
     }).collect::<Res<Vec<_>>>()?;
@@ -87,7 +87,7 @@ pub fn cutoff(js: &[J], tr: &[Trade], us: bool) -> Res<Option<(i64, i64)>> {
 /// 운영 점검의 창 = 첫 기록부터 30일(M61·M62 §4). 성과가 아니라 한쪽 쏠림·쉬기만 함·실패를 본다.
 const CHECK_DAYS: i64 = 30;
 pub fn stop_check(js: &[J], ev: &[J], now: i64, us: bool) -> Res<J> {
-    let Some(first) = js.first() else { return Err("기록이 하나도 없음".into()) };
+    let Some(first) = js.first() else { return Err("not one record".into()) };
     let t0 = at(first)?;
     let mut win = vec![];
     for j in js { if at(j)? - t0 < CHECK_DAYS * DAY { win.push(j) } }
@@ -98,7 +98,7 @@ pub fn stop_check(js: &[J], ev: &[J], now: i64, us: bool) -> Res<J> {
     for j in &win {
         if j.str("status")? == "missed" { fails += n; continue }
         let bad = |c: &str| ["entry_failed", "settle_failed"].iter().any(|k| j.get(k).is_some_and(|v| v.arr().contains(&J::from(c))));
-        for (c, d) in j.get("decisions").ok_or("판단 줄에 decisions 없음")?.obj() { if *d == J::Null || bad(c) { fails += 1 } else { dirs.push(d.str("direction")?) } }
+        for (c, d) in j.get("decisions").ok_or("a decision line has no decisions")?.obj() { if *d == J::Null || bad(c) { fails += 1 } else { dirs.push(d.str("direction")?) } }
     }
     let names: Vec<&J> = win.iter().filter_map(|j| j.get("cycle")).collect();
     fails += ev.iter().filter(|e| kind(e) == "entry_failed" && e.get("cycle").is_some_and(|c| names.contains(&c))).count();      // 미국은 다음 날 시가가 없던 것을 사건으로 적는다
@@ -119,7 +119,7 @@ pub fn shift(n: usize, min_off: usize, sim: &dyn Fn(usize) -> Res<Vec<J>>) -> Re
     let real = one(0)?;
     let null = (min_off..(n + 1).saturating_sub(min_off)).map(one).collect::<Res<Vec<_>>>()?;
     let (a, b): (Vec<f64>, Vec<f64>) = null.iter().map(|x| (x.0, x.1)).unzip();
-    let (Some(med), Some(med_mdd)) = (np::median(&a), np::median(&b)) else { return Err(format!("회차 {n}개로는 이동 재생을 못 한다")) };
+    let (Some(med), Some(med_mdd)) = (np::median(&a), np::median(&b)) else { return Err(format!("{n} cycles are too few for the shifted replays")) };
     Ok(Shift { pnl: real.0, mdd: real.1, n: real.2, shifts: a.len(), p: (a.iter().filter(|x| **x >= real.0).count() + 1) as f64 / (a.len() + 1) as f64, null_median: med, null_mdd: med_mdd })
 }
 
@@ -171,10 +171,10 @@ pub fn verdict(ev: &[J], js: &[J], days: f64, s: &Shift, us: bool) -> Res<J> {
 
 /// 안건 A 의 비교(§3): UTC 날짜마다 (규칙 있음 − 없음)의 손익 합, 날짜를 되풀이 뽑은 하루 평균 차의 2.5~97.5% 구간. from·to = 날(1970-01-01 부터).
 pub fn compare(with: &[Trade], without: &[Trade], from: i64, to: i64) -> Res<(f64, f64, f64)> {
-    let mut d = vec![0.0; usize::try_from(to - from + 1).map_err(|_| "기간이 거꾸로")?];
-    for (l, sign) in [(with, 1.0), (without, -1.0)] { for t in l { *d.get_mut((t.exit.div_euclid(DAY) - from) as usize).ok_or("표본 기간 밖의 청산")? += sign * t.pnl } }
+    let mut d = vec![0.0; usize::try_from(to - from + 1).map_err(|_| "the span is the wrong way round")?];
+    for (l, sign) in [(with, 1.0), (without, -1.0)] { for t in l { *d.get_mut((t.exit.div_euclid(DAY) - from) as usize).ok_or("an exit outside the sample span")? += sign * t.pnl } }
     let (n, mut r) = (d.len(), np::SplitMix64(20_261_227));
-    if n == 0 { return Err("표본 날짜가 없음".into()) }
+    if n == 0 { return Err("no days in the sample".into()) }
     let mut m: Vec<f64> = (0..10_000).map(|_| (0..n).map(|_| d[(r.next() % n as u64) as usize]).sum::<f64>() / n as f64).collect();
     m.sort_by(f64::total_cmp);
     Ok((d.iter().sum::<f64>() / n as f64, m[249], m[9_749]))
@@ -186,7 +186,7 @@ pub fn rule_a(js: &[J], m: &Market, cut: i64) -> Res<J> {
     let closed = |ev: Vec<J>| -> Res<Vec<Trade>> { Ok(trades(&ev)?.into_iter().filter(|t| t.exit <= cut).collect()) };
     let (without, with) = (closed(replay::coins(&seq, 0, m, None)?)?, closed(replay::coins(&seq, 0, m, Some(&mut n))?)?);
     let day = |t: i64| t.div_euclid(DAY);
-    let (mean, lo, hi) = compare(&with, &without, day(seq.first().ok_or("회차 없음")?.0), day(cut))?;
+    let (mean, lo, hi) = compare(&with, &without, day(seq.first().ok_or("no cycles")?.0), day(cut))?;
     let at = parse_iso(RULE_A_AT)?.div_euclid(1000);
     let late = seq.iter().map(|x| x.0).find(|t| *t > at);
     let after = match late {      // 등록 뒤 회차에서 들어간 거래만(§3.1 의 5)
@@ -194,7 +194,7 @@ pub fn rule_a(js: &[J], m: &Market, cut: i64) -> Res<J> {
             obj! {"from" => iso_ms(t), "mean_daily_diff_usd" => mean, "lo_2.5" => lo, "hi_97.5" => hi, "with" => side(&a), "without" => side(&b)} }
         None => J::Null,
     };
-    Ok(obj! {"verdict" => if lo > 0.0 { "better" } else if hi < 0.0 { "나쁘다" } else { "차이를 못 봄" }, "cutoff" => iso_ms(cut), "mean_daily_diff_usd" => mean, "lo_2.5" => lo, "hi_97.5" => hi,
+    Ok(obj! {"verdict" => if lo > 0.0 { "better" } else if hi < 0.0 { "worse" } else { "no difference seen" }, "cutoff" => iso_ms(cut), "mean_daily_diff_usd" => mean, "lo_2.5" => lo, "hi_97.5" => hi,
         "report" => obj! {"with" => side(&with), "without" => side(&without), "blocked_entries" => n.entries, "close_only_flips" => n.close_only, "cost_saved_usd" => cost(&without) - cost(&with), "after_registration" => after}})
 }
 fn cost(t: &[Trade]) -> f64 { np::sum(&t.iter().map(|x| x.cost).collect::<Vec<_>>()) }
@@ -205,7 +205,7 @@ pub struct Ledger { pub dir: PathBuf, pub js: Vec<J>, pub ev: Vec<J> }
 impl Ledger {
     pub fn read(dir: PathBuf) -> Res<Ledger> {
         let bad = pair::integrity(&dir)?;
-        if !bad.is_empty() { return Err(format!("장부 무결성 실패 — 판정 거부: {}", bad.join(" · "))) }
+        if !bad.is_empty() { return Err(format!("integrity of the ledger failed — verdict withheld: {}", bad.join(" · "))) }
         let l = |n: &str| book::lines(&dir.join(n));
         Ok(Ledger { js: l("judgments.jsonl")?, ev: l("events.jsonl")?, dir })
     }
@@ -214,30 +214,30 @@ impl Ledger {
 pub struct Ask<'a> { pub which: String, pub stop: bool, pub rule_a: bool, pub data: PathBuf, pub root: PathBuf, pub now: i64, pub get: Fetch<'a> }
 /// → (마지막 줄, 종료 코드): 0 = 통과·계속 · 2 = 불통과·중단·아직 때가 아님.
 pub fn run(a: &Ask) -> Res<(String, i32)> {
-    let (name, task) = match a.which.as_str() { "coin" => ("live_judge", "m61"), "us" => ("live_judge_us", "m62"), "pos" => ("live_judge_pos", "m65"), "sns" => ("live_judge_sns", "m66"), x => return Err(format!("모르는 장부 {x} — coin|us|pos|sns")) };
-    if a.rule_a && (a.which != "coin" || a.stop) { return Err("--rule-a 는 coin 의 판정에만 쓴다".into()) }
+    let (name, task) = match a.which.as_str() { "coin" => ("live_judge", "m61"), "us" => ("live_judge_us", "m62"), "pos" => ("live_judge_pos", "m65"), "sns" => ("live_judge_sns", "m66"), x => return Err(format!("unknown ledger {x} — coin|us|pos|sns")) };
+    if a.rule_a && (a.which != "coin" || a.stop) { return Err("--rule-a goes only with the verdict of coin".into()) }
     let us = a.which == "us";
     let l = Ledger::read(a.data.join(name))?;
-    if l.js.is_empty() { return Err(format!("{}: 기록이 하나도 없음", l.dir.display())) }
-    let Some(t0) = start(&l.js, us)? else { return Ok(("아직 없음: 새 시계(Opus)의 첫 회차가 장부에 없다 — 판정·점검 없음".into(), 2)) };
+    if l.js.is_empty() { return Err(format!("{}: not one record", l.dir.display())) }
+    let Some(t0) = start(&l.js, us)? else { return Ok(("nothing yet: the first cycle of the new clock (Opus) is not in the ledger — no verdict, no check".into(), 2)) };
     let (js, ev) = since(&l.js, &l.ev, t0)?;
     let (from, days) = (if us { cal::iso(t0 / DAY) } else { iso_ms(t0) }, (a.now - t0) as f64 / DAY as f64);
-    if days < CHECK_DAYS as f64 { if a.stop { return Ok((format!("아직: 새 시계({from}부터) {days:.1}일째 — 운영 점검은 {CHECK_DAYS}일이 찬 뒤 한 번"), 2)) } }
+    if days < CHECK_DAYS as f64 { if a.stop { return Ok((format!("not yet: day {days:.1} of the new clock (from {from}) — the operation check comes once, after {CHECK_DAYS} days"), 2)) } }
     else {
         let s = stop_check(&js, &ev, a.now, us)?;
         let hit = s.get("stop") == Some(&true.into());
         if a.stop { println!("{}", s.indented()) }
-        if a.stop || hit { return Ok((format!("운영 점검({from}부터 {CHECK_DAYS}일): {}", if hit { "중단 — 이 장부는 판정 없음" } else { "계속" }), if hit { 2 } else { 0 })) }
+        if a.stop || hit { return Ok((format!("operation check ({CHECK_DAYS} days from {from}): {}", if hit { "stop — no verdict for this ledger" } else { "go on" }), if hit { 2 } else { 0 })) }
     }
     let out = a.root.join("results").join(task);
     let file = out.join(if a.rule_a { "rule_a.json" } else { "verdict.json" });
-    if file.exists() { return Err(format!("이미 판정했다 → {} (판정은 한 번만 — 다시 돌려 고르지 않는다)", file.display())) }
+    if file.exists() { return Err(format!("already judged → {} (a verdict is given only once — no running again to pick)", file.display())) }
     let r = if ["pos", "sns"].contains(&a.which.as_str()) { match pair::judge(a, &l, (js, ev), t0, &out)? { Ok(r) => r, Err(wait) => return Ok((wait, 2)) } } else {
         let tr = trades(&ev)?;
         let Some((first, cut)) = cutoff(&js, &tr, us)? else {
-            let last = at(js.last().ok_or("새 시계의 기록이 없음")?)?;
+            let last = at(js.last().ok_or("the new clock has no record")?)?;
             let done = js.iter().find(|j| judged(j)).map(at).transpose()?.map_or(0, |f| (last - f).div_euclid(DAY));
-            return Ok((format!("아직: 새 시계({from}부터) {done}/{MIN_DAYS}일 · 청산 {}/{MIN_TRADES}건 — 판정 없음{}", tr.len(), if a.rule_a { "(안건 A 는 M61 이 판정에 이른 뒤에만)" } else { "" }), 2));
+            return Ok((format!("not yet: new clock (from {from}) {done}/{MIN_DAYS} days · closed {}/{MIN_TRADES} — no verdict{}", tr.len(), if a.rule_a { " (proposal A only after M61 has reached its verdict)" } else { "" }), 2));
         };
         let js: Vec<J> = js.into_iter().filter(|j| at(j).is_ok_and(|t| t <= cut)).collect();
         let kept = until(ev, cut)?;
@@ -248,7 +248,7 @@ pub fn run(a: &Ask) -> Res<(String, i32)> {
             let s = shift(seq.len(), if us { 5 } else { 6 }, &|k| if us { replay::us(&seq, k, &m) } else { replay::coins(&seq, k, &m, None) })?;
             let v = verdict(&kept, &js, (cut - first) as f64 / DAY as f64, &s, us)?;
             let v = if us { v } else { v.with("recheck", obj! {"replay" => pair::replay_check(&kept, &m)?, "funding" => pair::funding_check(&kept, &m)?}) };      // 12-27 전 기록기의 두 결함이 실제로 있었는지 센다(M61 §7)
-            let word = if v.get("pass") == Some(&true.into()) { "pass" } else { "불통과" };
+            let word = if v.get("pass") == Some(&true.into()) { "pass" } else { "fail" };
             obj! {"verdict" => word, "clock_from" => from.as_str(), "cutoff" => if us { cal::iso(cut / DAY) } else { iso_ms(cut) }}.merge(v).with("stop_check", stop_check(&js, &kept, a.now, us)?).with("inputs", pair::fingerprint(&[&l], &cache)?)
         }
     };

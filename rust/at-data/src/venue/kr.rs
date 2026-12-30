@@ -21,7 +21,7 @@ impl Market for KrStocks {
 }
 impl Stocks for KrStocks {
     fn calendar(&self) -> &'static dyn Calendar { &Krx }
-    fn country(&self) -> &'static str { "한국" }
+    fn country(&self) -> &'static str { "Korea" }
     fn currency(&self) -> &'static str { "KRW" }
     fn zone(&self) -> &'static str { "Asia/Seoul" }
     fn late_ms(&self) -> i64 { 6 * H }

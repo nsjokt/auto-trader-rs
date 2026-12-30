@@ -32,7 +32,7 @@ pub struct Ser<A> { v: Vec<A>, bar: f64, cut: bool }
 impl<A> Default for Ser<A> { fn default() -> Self { Ser { v: vec![], bar: -1.0, cut: false } } }
 impl<A: Na> Ser<A> {
     pub fn put(&mut self, bar: f64, x: A) {
-        if self.bar == bar && !self.v.is_empty() { *self.v.last_mut().expect("비지 않음") = x; return }
+        if self.bar == bar && !self.v.is_empty() { *self.v.last_mut().expect("not empty") = x; return }
         if self.v.len() >= 2 * DEEP { self.v.drain(..DEEP); self.cut = true }
         self.v.push(x);
         self.bar = bar;
@@ -41,11 +41,11 @@ impl<A: Na> Ser<A> {
     pub fn at(&self, bar: f64, now: impl FnOnce() -> A, k: f64) -> A {
         if k.is_infinite() { return A::na() }
         let k = if k.is_nan() { 0.0 } else { k.trunc() };       // TV: x[na] = x[0]
-        assert!(k >= 0.0, "과거 참조 [{k}] — 음수");
+        assert!(k >= 0.0, "history reference [{k}] — negative");
         if k == 0.0 { return now() }
         let k = k as usize + usize::from(self.bar == bar);
         if k <= self.v.len() { return self.v[self.v.len() - k].clone() }
-        assert!(!self.cut, "과거 참조가 {DEEP}봉을 넘음");
+        assert!(!self.cut, "history reference beyond {DEEP} bars");
         A::na()
     }
     /// 값을 쌓으며 k 봉 전을 본다(식의 과거).
@@ -104,21 +104,21 @@ impl<U, A: Clone> Sec<U, A> {
         let sym = if sym.is_empty() || sym == cx.sym.ticker { id } else { sym };
         let tf = if tf.is_empty() { cx.tf } else { intern(&norm_tf(tf)) };
         if self.u.is_none() {
-            assert!(tf_secs(tf) >= tf_secs(cx.tf), "request.security 의 주기 {tf} 가 차트({})보다 짧음", cx.tf);
+            assert!(tf_secs(tf) >= tf_secs(cx.tf), "the timeframe {tf} of request.security is shorter than the chart's ({})", cx.tf);
             let bars = cx.feed.bars(sym, tf).unwrap_or_else(|e| panic!("request.security({sym}, {tf}): {e}"));
-            assert!(bars.windows(2).all(|w| w[0].t < w[1].t), "request.security({sym}, {tf}): 시각이 뒤집힘");
+            assert!(bars.windows(2).all(|w| w[0].t < w[1].t), "request.security({sym}, {tf}): the times run backwards");
             self.bars = bars.into_iter().map(|b| (b, tf_end(b.t, tf))).collect();
             self.key = (sym, tf);
             let s = if sym == id { cx.sym.clone() } else { Sym::new(sym, NAN, NAN) };
             self.u = Some(Box::new(make(Cx::new(s, tf, cx.feed.clone()))));
         }
-        assert!(self.key == (sym, tf), "request.security 의 종목·주기가 도중에 바뀜: {:?} → {:?}", self.key, (sym, tf));
+        assert!(self.key == (sym, tf), "the symbol or timeframe of request.security changed on the way: {:?} → {:?}", self.key, (sym, tf));
         let now = cx.end();
         if self.bars.get(self.next).is_none_or(|b| b.1 <= now) {      // the next one may have been half a bar when it was read
             let from = if self.next == 0 { f64::NEG_INFINITY } else { self.bars[self.next - 1].1 };
             if let Some(v) = cx.feed.later(tf, from, &mut self.seen) { self.bars.truncate(self.next); self.bars.extend(v.into_iter().map(|b| (b, tf_end(b.t, tf)))) }
         }
-        let (u, mut fresh) = (self.u.as_mut().expect("위에서 만듦"), false);
+        let (u, mut fresh) = (self.u.as_mut().expect("made above"), false);
         while self.next < self.bars.len() && self.bars[self.next].1 <= now { self.last = Some(step(u, self.bars[self.next].0)); self.next += 1; fresh = true }
         if gaps && !fresh { None } else { self.last.clone() }
     }
@@ -133,13 +133,13 @@ impl<A> Default for Obj<A> { fn default() -> Self { Obj(None) } }
 impl<K, A> Default for Map<K, A> { fn default() -> Self { Map(None) } }
 impl<A: Na> Arr<A> {
     pub fn from(v: Vec<A>) -> Self { Arr(Some(Rc::new(RefCell::new(v)))) }
-    pub fn new(n: f64, x: A) -> Self { assert!(n >= 0.0, "array.new 의 크기 {n}"); Arr::from(vec![x; n as usize]) }
-    fn r(&self) -> std::cell::Ref<'_, Vec<A>> { self.0.as_ref().expect("na 배열을 씀").borrow() }
-    fn w(&self) -> std::cell::RefMut<'_, Vec<A>> { self.0.as_ref().expect("na 배열을 씀").borrow_mut() }
+    pub fn new(n: f64, x: A) -> Self { assert!(n >= 0.0, "size {n} of array.new"); Arr::from(vec![x; n as usize]) }
+    fn r(&self) -> std::cell::Ref<'_, Vec<A>> { self.0.as_ref().expect("a na array is used").borrow() }
+    fn w(&self) -> std::cell::RefMut<'_, Vec<A>> { self.0.as_ref().expect("a na array is used").borrow_mut() }
     fn ix(k: f64, n: usize, neg: bool) -> usize {
         let k = k.trunc();
         let j = if neg && k < 0.0 { k + n as f64 } else { k };
-        assert!(j >= 0.0 && j < n as f64, "배열 밖: [{k}] · 크기 {n}");
+        assert!(j >= 0.0 && j < n as f64, "outside the array: [{k}] · size {n}");
         j as usize
     }
     pub fn vec(&self) -> Vec<A> { self.r().clone() }
@@ -148,15 +148,15 @@ impl<A: Na> Arr<A> {
     pub fn set(&self, k: f64, x: A, neg: bool) { let mut v = self.w(); let j = Self::ix(k, v.len(), neg); v[j] = x }
     pub fn push(&self, x: A) { self.w().push(x) }
     pub fn unshift(&self, x: A) { self.w().insert(0, x) }
-    pub fn pop(&self) -> A { self.w().pop().expect("빈 배열에서 pop") }
-    pub fn shift(&self) -> A { let mut v = self.w(); assert!(!v.is_empty(), "빈 배열에서 shift"); v.remove(0) }
+    pub fn pop(&self) -> A { self.w().pop().expect("pop on an empty array") }
+    pub fn shift(&self) -> A { let mut v = self.w(); assert!(!v.is_empty(), "shift on an empty array"); v.remove(0) }
     pub fn insert(&self, k: f64, x: A, neg: bool) { let mut v = self.w(); let j = if k == v.len() as f64 { v.len() } else { Self::ix(k, v.len(), neg) }; v.insert(j, x) }
     pub fn remove(&self, k: f64, neg: bool) -> A { let mut v = self.w(); let j = Self::ix(k, v.len(), neg); v.remove(j) }
     pub fn clear(&self) { self.w().clear() }
-    pub fn first(&self) -> A { self.r().first().expect("빈 배열의 first").clone() }
-    pub fn last(&self) -> A { self.r().last().expect("빈 배열의 last").clone() }
+    pub fn first(&self) -> A { self.r().first().expect("first of an empty array").clone() }
+    pub fn last(&self) -> A { self.r().last().expect("last of an empty array").clone() }
     pub fn copy(&self) -> Self { Arr::from(self.vec()) }
-    pub fn slice(&self, a: f64, b: f64) -> Self { let v = self.r(); assert!(a >= 0.0 && a <= b && b <= v.len() as f64, "array.slice({a}, {b}) · 크기 {}", v.len()); Arr::from(v[a as usize..b as usize].to_vec()) }
+    pub fn slice(&self, a: f64, b: f64) -> Self { let v = self.r(); assert!(a >= 0.0 && a <= b && b <= v.len() as f64, "array.slice({a}, {b}) · size {}", v.len()); Arr::from(v[a as usize..b as usize].to_vec()) }
     pub fn concat(&self, o: &Self) -> Self { let x = o.vec(); self.w().extend(x); self.clone() }
     pub fn reverse(&self) { self.w().reverse() }
     pub fn fill(&self, x: A, a: f64, b: f64) { let mut v = self.w(); let n = v.len(); let b = if b.is_nan() { n } else { (b as usize).min(n) }; for y in &mut v[(a as usize).min(b)..b] { *y = x.clone() } }
@@ -200,8 +200,8 @@ impl<A> Clone for Obj<A> { fn clone(&self) -> Self { Obj(self.0.clone()) } }
 impl<A> Na for Obj<A> { fn na() -> Self { Obj(None) } fn is_na(&self) -> bool { self.0.is_none() } fn same(&self, o: &Self) -> bool { matches!((&self.0, &o.0), (Some(a), Some(b)) if Rc::ptr_eq(a, b)) } }
 impl<A> Obj<A> {
     pub fn new(x: A) -> Self { Obj(Some(Rc::new(RefCell::new(x)))) }
-    pub fn get<B>(&self, f: impl FnOnce(&A) -> B) -> B { f(&self.0.as_ref().expect("na 객체를 씀").borrow()) }
-    pub fn set(&self, f: impl FnOnce(&mut A)) { f(&mut self.0.as_ref().expect("na 객체를 씀").borrow_mut()) }
+    pub fn get<B>(&self, f: impl FnOnce(&A) -> B) -> B { f(&self.0.as_ref().expect("a na object is used").borrow()) }
+    pub fn set(&self, f: impl FnOnce(&mut A)) { f(&mut self.0.as_ref().expect("a na object is used").borrow_mut()) }
     pub fn copy(&self) -> Self where A: Clone { Obj::new(self.get(A::clone)) }
 }
 /// 맵 — 넣은 차례를 지킨다. shortcut: 찾기가 차례로 훑기(열쇠 수천 개까지), 더 크면 색인을 붙인다.
@@ -210,7 +210,7 @@ impl<K, A> Clone for Map<K, A> { fn clone(&self) -> Self { Map(self.0.clone()) }
 impl<K: Na, A: Na> Na for Map<K, A> { fn na() -> Self { Map(None) } fn is_na(&self) -> bool { self.0.is_none() } fn same(&self, o: &Self) -> bool { matches!((&self.0, &o.0), (Some(a), Some(b)) if Rc::ptr_eq(a, b)) } }
 impl<K: Na, A: Na> Map<K, A> {
     pub fn new() -> Self { Map(Some(Rc::new(RefCell::new(vec![])))) }
-    fn c(&self) -> &RefCell<Vec<(K, A)>> { self.0.as_ref().expect("na 맵을 씀") }
+    fn c(&self) -> &RefCell<Vec<(K, A)>> { self.0.as_ref().expect("a na map is used") }
     pub fn size(&self) -> f64 { self.c().borrow().len() as f64 }
     pub fn get(&self, k: K) -> A { self.c().borrow().iter().find(|e| e.0.same(&k)).map_or_else(A::na, |e| e.1.clone()) }
     pub fn contains(&self, k: K) -> bool { self.c().borrow().iter().any(|e| e.0.same(&k)) }
@@ -283,7 +283,7 @@ pub fn offset(tz: &str, t: f64) -> f64 {
     let sunday = |m: i64, nth: i64| { let f = days(y, m, 1); let first = f + (3 - f).rem_euclid(7); if nth > 0 { first + 7 * (nth - 1) } else { let e = days(y, m + 1, 1) - 1; e - (e - 3).rem_euclid(7) } };      // 1970-01-01 = 목요일 → 일요일 = 3 (mod 7)
     let us = |std: f64| (std, sunday(3, 2) as f64 * DAY + (2.0 - std) * H, sunday(11, 1) as f64 * DAY + (1.0 - std) * H);
     let eu = |std: f64| (std, sunday(3, 0) as f64 * DAY + H, sunday(10, 0) as f64 * DAY + H);
-    let (std, a, b) = match tz { "America/New_York" | "US/Eastern" | "EST5EDT" => us(-5.0), "America/Chicago" => us(-6.0), "America/Los_Angeles" => us(-8.0), "Europe/London" => eu(0.0), "Europe/Berlin" | "Europe/Paris" | "Europe/Madrid" | "Europe/Rome" | "Europe/Zurich" | "Europe/Amsterdam" => eu(1.0), _ => panic!("모르는 시간대 {tz}") };
+    let (std, a, b) = match tz { "America/New_York" | "US/Eastern" | "EST5EDT" => us(-5.0), "America/Chicago" => us(-6.0), "America/Los_Angeles" => us(-8.0), "Europe/London" => eu(0.0), "Europe/Berlin" | "Europe/Paris" | "Europe/Madrid" | "Europe/Rome" | "Europe/Zurich" | "Europe/Amsterdam" => eu(1.0), _ => panic!("unknown time zone {tz}") };
     (std + if t >= a && t < b { 1.0 } else { 0.0 }) * H
 }
 /// (해, 달, 날, 시, 분, 초, 요일 1 = 일요일).
@@ -323,8 +323,8 @@ pub fn norm_tf(tf: &str) -> String { if tf.len() == 1 && tf.starts_with(['D', 'W
 pub fn tf_split(tf: &str) -> (f64, char) {
     let tf = norm_tf(tf);
     let u = tf.chars().last().filter(|c| c.is_ascii_alphabetic());
-    let n = tf.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().unwrap_or_else(|_| panic!("모르는 주기 {tf:?}"));
-    match u { None => (n, 'm'), Some(c @ ('D' | 'W' | 'M' | 'S')) => (n, c), _ => panic!("모르는 주기 {tf:?}") }
+    let n = tf.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().unwrap_or_else(|_| panic!("unknown timeframe {tf:?}"));
+    match u { None => (n, 'm'), Some(c @ ('D' | 'W' | 'M' | 'S')) => (n, c), _ => panic!("unknown timeframe {tf:?}") }
 }
 pub fn tf_secs(tf: &str) -> f64 { let (n, u) = tf_split(tf); n * match u { 'm' => 60.0, 'D' => 86400.0, 'W' => 604_800.0, 'M' => 2_628_003.0, _ => 1.0 } }
 /// 그 시각이 든 봉의 시작(UTC 차트).
@@ -363,8 +363,8 @@ pub fn in_session(t: f64, s: &str, tz: &str) -> bool {
     let now = p[3] * 60.0 + p[4];
     let (span, day) = s.split_once(':').unwrap_or((s, "1234567"));
     span.split(',').any(|x| {
-        let (a, b) = x.trim().split_once('-').unwrap_or_else(|| panic!("모르는 세션 {s:?}"));
-        let m = |x: &str| { let v: f64 = x.trim().parse().unwrap_or_else(|_| panic!("모르는 세션 {s:?}")); (v / 100.0).floor() * 60.0 + v % 100.0 };
+        let (a, b) = x.trim().split_once('-').unwrap_or_else(|| panic!("unknown session {s:?}"));
+        let m = |x: &str| { let v: f64 = x.trim().parse().unwrap_or_else(|_| panic!("unknown session {s:?}")); (v / 100.0).floor() * 60.0 + v % 100.0 };
         let (a, b) = (m(a), match m(b) { 0.0 => 1440.0, b => b });      // 자정에 끝나면 마지막 분은 시작한 날이다("0000-0000:6" = 금요일 하루)
         let on = |d: f64| day.contains(char::from(b'0' + (d as u8 - 1) % 7 + 1));
         let next = p[6] % 7.0 + 1.0;
@@ -379,8 +379,8 @@ pub fn tf_change(cx: &Cx, tf: S) -> bool { let p = cx.at(1.0).t; !p.is_nan() && 
 
 // ── 입력 ──
 #[allow(non_snake_case)] pub fn parse_S(_: &str, v: &str) -> Result<S, String> { Ok(intern(v)) }
-pub fn parse_f64(k: &str, v: &str) -> Result<f64, String> { v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(format!("입력 {k} 에 수가 아닌 {v:?}")) }
-pub fn parse_bool(k: &str, v: &str) -> Result<bool, String> { match v { "true" => Ok(true), "false" => Ok(false), _ => Err(format!("입력 {k} 는 true·false: {v:?}")) } }
+pub fn parse_f64(k: &str, v: &str) -> Result<f64, String> { v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(format!("input {k} got {v:?}, not a number")) }
+pub fn parse_bool(k: &str, v: &str) -> Result<bool, String> { match v { "true" => Ok(true), "false" => Ok(false), _ => Err(format!("input {k} is true or false: {v:?}")) } }
 
 // ── 실행 ──
 /// 변환된 스크립트 하나.
@@ -399,16 +399,16 @@ thread_local!(static WHY: Cell<Option<String>> = const { Cell::new(None) });
 /// f, with a stop of the script (a panic) turned into its reason. at = bars done, for the message.
 fn caught<A>(at: &Cell<usize>, f: impl FnOnce() -> Result<A, String>) -> Result<A, String> {
     static HOOK: std::sync::Once = std::sync::Once::new();
-    HOOK.call_once(|| { let old = std::panic::take_hook(); std::panic::set_hook(Box::new(move |i| { if QUIET.with(Cell::get) { let m = i.payload().downcast_ref::<String>().cloned().or_else(|| i.payload().downcast_ref::<&str>().map(|s| s.to_string())); WHY.set(Some(m.unwrap_or_else(|| "멈춤".into()))) } else { old(i) } })) });
+    HOOK.call_once(|| { let old = std::panic::take_hook(); std::panic::set_hook(Box::new(move |i| { if QUIET.with(Cell::get) { let m = i.payload().downcast_ref::<String>().cloned().or_else(|| i.payload().downcast_ref::<&str>().map(|s| s.to_string())); WHY.set(Some(m.unwrap_or_else(|| "stopped".into()))) } else { old(i) } })) });
     QUIET.set(true);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     QUIET.set(false);
-    r.unwrap_or_else(|_| Err(format!("{}번째 봉에서 멈춤: {}", at.get(), WHY.take().unwrap_or_default())))
+    r.unwrap_or_else(|_| Err(format!("stopped at bar {}: {}", at.get(), WHY.take().unwrap_or_default())))
 }
 /// The bars a script may see: in order, every value a number.
 pub fn sound(bars: &[Bar]) -> Result<(), String> {
-    if bars.windows(2).any(|w| w[0].t >= w[1].t) { return Err("봉의 시각이 차례대로가 아님".into()) }
-    bars.iter().find(|b| ![b.t, b.o, b.h, b.l, b.c, b.v].iter().all(|x| x.is_finite())).map_or(Ok(()), |b| Err(format!("봉 {} 에 수가 아닌 값", b.t)))
+    if bars.windows(2).any(|w| w[0].t >= w[1].t) { return Err("the bar times are not in order".into()) }
+    bars.iter().find(|b| ![b.t, b.o, b.h, b.l, b.c, b.v].iter().all(|x| x.is_finite())).map_or(Ok(()), |b| Err(format!("bar {} holds a value that is not a number", b.t)))
 }
 pub fn start<A: Script>(make: impl FnOnce() -> Result<A, String>) -> Result<A, String> { caught(&Cell::new(0), make) }
 /// More bars for a script that has seen `done` bars. After an error the script is not to be used again.

@@ -35,8 +35,8 @@ pub fn strategies(cfg: &Value) -> Res<(Vec<&'static str>, Vec<&'static str>)> {
 }
 
 pub fn trade(row: &Value) -> Res<Trade> {
-    let s = |k: &str| row[k].as_str().ok_or_else(|| format!("거래에 {k} 없음: {row}"));
-    let f = |k: &str| row[k].as_f64().ok_or_else(|| format!("거래에 {k} 없음: {row}"));
+    let s = |k: &str| row[k].as_str().ok_or_else(|| format!("a trade has no {k}: {row}"));
+    let f = |k: &str| row[k].as_f64().ok_or_else(|| format!("a trade has no {k}: {row}"));
     Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: parse_iso(s("opened_at")?)?, closed: parse_iso(s("closed_at")?)?, pnl: f("pnl_usd")?, size: f("size_usd")?, row: row.clone() })
 }
 
@@ -73,16 +73,16 @@ fn archive(reports: &Path, day: &str, t: &[Trade], eq: &[(String, Curve, Value)]
         replace(&dir.join(format!("trades_{e}.csv")), &(HEAD.to_string() + &g.iter().map(|r| r.3.clone() + "\n").collect::<String>()))?;
         let mut sum = 0.0;
         let c: Curve = g.iter().map(|r| { sum += r.2; (r.1, sum) }).collect();
-        let title = format!("{} — 누적 실현 손익 ({}건, 최종 {}{}$)", name(e), g.len(), if sum < 0.0 { "-" } else { "+" }, crate::text::comma(sum, 0));
-        art.push((e.to_string(), render::chart(&title, "누적 손익($)", &c, calc::WALLET, &years)));
+        let title = format!("{} — realised P&L so far ({} trades, final {}{}$)", name(e), g.len(), if sum < 0.0 { "-" } else { "+" }, crate::text::comma(sum, 0));
+        art.push((e.to_string(), render::chart(&title, "P&L so far ($)", &c, calc::WALLET, &years)));
     }
     for ((k, c, more), st) in eq.iter().zip(states) {
-        let rows = st["trades"].as_array().ok_or_else(|| format!("{k}: 매매 목록 없음"))?;
+        let rows = st["trades"].as_array().ok_or_else(|| format!("{k}: no order list"))?;
         let head: Vec<&String> = rows.first().and_then(Value::as_object).map(|m| m.keys().collect()).unwrap_or_default();
         let line = |r: &Value| head.iter().map(|h| match &r[*h] { Value::String(s) => cell(s), v => v.as_f64().map_or(String::new(), num) }).collect::<Vec<_>>().join(",") + "\n";
         replace(&dir.join(format!("trades_{k}.csv")), &(head.iter().map(|h| h.as_str()).collect::<Vec<_>>().join(",") + "\n" + &rows.iter().map(line).collect::<String>()))?;
         let c: Curve = c.iter().map(|x| (x.0 * DAY_US, x.1)).collect();
-        art.push((k.clone(), render::chart(&format!("{} — 자본 곡선 (${} 시작)", name(k), crate::text::comma(more["wallet_usd"].as_f64().unwrap_or(0.0), 0)), "자본($)", &c, 0.0, &years)));
+        art.push((k.clone(), render::chart(&format!("{} — equity curve (start ${})", name(k), crate::text::comma(more["wallet_usd"].as_f64().unwrap_or(0.0), 0)), "capital ($)", &c, 0.0, &years)));
     }
     draw(&dir, &art)?;
     let links = art.iter().map(|(k, _)| (k.clone(), json!({"csv": format!("settlement/{day}/trades_{k}.csv"), "png": format!("settlement/{day}/{k}.png")}))).collect::<Map<_, _>>();
@@ -91,7 +91,7 @@ fn archive(reports: &Path, day: &str, t: &[Trade], eq: &[(String, Curve, Value)]
 /// 그림(SVG)을 맥의 sips 로 PNG 로 — 화면 서버가 .png 만 내준다.
 fn draw(dir: &Path, art: &[(String, String)]) -> Res<()> {
     let tmp = dir.join(".draw");
-    let io = |e: std::io::Error| format!("차트: {e}");
+    let io = |e: std::io::Error| format!("chart: {e}");
     std::fs::create_dir_all(&tmp).map_err(io)?;
     let mut cmd = std::process::Command::new("sips");
     cmd.args(["-s", "format", "png"]);
@@ -114,7 +114,7 @@ fn write(reports: &Path, s: &Value, wallets: &[String], records: &[String]) -> R
     let day = s["date"].as_str().unwrap_or("");
     let h = reports.join("settlement_history.csv");
     let old = match std::fs::read_to_string(&h) { Ok(t) => csv(&t), Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![], Err(e) => return Err(format!("{}: {e}", h.display())) };
-    if old.first().is_some_and(|r| r.join(",") != HIST) || old.iter().any(|r| r.len() != 10) { return Err(format!("{}: 이력 표의 칸이 다름 — 덮어쓰지 않는다", h.display())) }
+    if old.first().is_some_and(|r| r.join(",") != HIST) || old.iter().any(|r| r.len() != 10) { return Err(format!("{}: the columns of the history table differ — not written over", h.display())) }
     let mut hist: Vec<Vec<String>> = old.into_iter().skip(1).filter(|r| r[0] != day).collect();
     let row = |k: &str, v: &Value, all: bool| -> Vec<String> {
         let f = |c: &str| if all || c == "pnl_usd" || c == "trades" { v[c].as_f64().map_or(String::new(), num) } else { String::new() };
@@ -135,10 +135,10 @@ fn write(reports: &Path, s: &Value, wallets: &[String], records: &[String]) -> R
 fn price(data: &Path, k: &str) -> Res<Curve> {
     let d = data.join("ohlcv");
     let f = d.join(if k == "SPY" { "SPY_1d.parquet".into() } else { format!("{k}USDT_1d.parquet") });
-    if !f.exists() { println!("⚠️ {}: 없음 — {k} 를 그냥 보유한 것과는 견주지 못한다", f.display()); return Ok(vec![]) }
+    if !f.exists() { println!("⚠️ {}: missing — no comparison with simply holding {k}", f.display()); return Ok(vec![]) }
     let read = |f: &Path| -> Res<BTreeMap<i64, f64>> {
         let mut c = at_runtime::data::read_cols(f, &["open_time", "close"])?.into_iter();
-        let (Some(t), Some(v)) = (c.next(), c.next()) else { return Err(format!("{}: 열 없음", f.display())) };
+        let (Some(t), Some(v)) = (c.next(), c.next()) else { return Err(format!("{}: no column", f.display())) };
         let mut rows: Vec<(i64, f64)> = t.i()?.into_iter().zip(v.f()?).filter(|x| !x.1.is_nan()).collect();
         rows.sort_by_key(|x| x.0);
         Ok(rows.into_iter().map(|(t, v)| (t.div_euclid(1000 * DAY_US), v)).collect())
@@ -153,14 +153,14 @@ pub fn sha1(bytes: &[u8]) -> Res<String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut p = Command::new("shasum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| format!("shasum: {e}"))?;
-    p.stdin.take().ok_or("shasum: 입력 없음")?.write_all(bytes).map_err(|e| format!("shasum: {e}"))?;
+    p.stdin.take().ok_or("shasum: no input")?.write_all(bytes).map_err(|e| format!("shasum: {e}"))?;
     let o = p.wait_with_output().map_err(|e| format!("shasum: {e}"))?;
     let h: String = String::from_utf8_lossy(&o.stdout).chars().take(40).collect();
-    if o.status.success() && h.len() == 40 { Ok(h) } else { Err("shasum 실패".into()) }
+    if o.status.success() && h.len() == 40 { Ok(h) } else { Err("shasum failed".into()) }
 }
 
-/// 주식 전략의 지갑 크기 = 설정 값. 모의매매와 같은 돈으로 재생하고 합친다.
-pub fn wallet(cfg: &Value, k: &str) -> Res<f64> { cfg["equity"][k]["initial_capital_usd"].as_f64().filter(|w| *w > 0.0 && w.is_finite()).ok_or_else(|| format!("설정 equity.{k}.initial_capital_usd: 양수가 아님")) }
+/// Wallet size of a stock strategy = the config value. Replayed and added up with the same money as in paper trading.
+pub fn wallet(cfg: &Value, k: &str) -> Res<f64> { cfg["equity"][k]["initial_capital_usd"].as_f64().filter(|w| *w > 0.0 && w.is_finite()).ok_or_else(|| format!("config equity.{k}.initial_capital_usd: not positive")) }
 
 /// 재생 결과(raw) → 요약·거래 표·화면. now = 지금(초), day = 결산 날짜(UTC).
 pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -> Res<String> {
@@ -169,15 +169,15 @@ pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -
     let (mut t, mut open, mut eq, mut states, mut codes) = (vec![], Map::new(), vec![], vec![], std::collections::BTreeSet::new());
     for s in coins {
         let d = read_json(&raw.join(format!("{s}.json")))?;
-        let rows = d["trades"].as_array().ok_or_else(|| format!("{s}: 거래 목록 없음"))?;
-        if rows.is_empty() { println!("⚠️ {s}: 거래 0건") }
+        let rows = d["trades"].as_array().ok_or_else(|| format!("{s}: no trade list"))?;
+        if rows.is_empty() { println!("⚠️ {s}: 0 trades") }
         for r in rows { t.push(trade(r)?) }
         if let Some(c) = read_json(&raw.join(format!("state/{s}.json"))).ok().and_then(|m| m["key"]["code"].as_str().map(String::from)) { codes.insert(c); }      // 표시가 없음 = 도중에 끊긴 재생이거나 옛 형식 — 아래에서 커밋을 비운다
-        open.extend(d["open"].as_object().cloned().ok_or_else(|| format!("{s}: 보유 목록 없음"))?);
+        open.extend(d["open"].as_object().cloned().ok_or_else(|| format!("{s}: no list of holdings"))?);
     }
     for k in stocks {
         let st = read_json(&raw.join(format!("eq_{k}.json")))?;
-        let c: Curve = st["equity_curve"].as_array().ok_or_else(|| format!("{k}: 자본 곡선 없음"))?.iter().map(|p| Ok((days(p[0].as_str().unwrap_or(""))?, p[1].as_f64().ok_or_else(|| format!("{k}: 자본이 수가 아님 {p}"))?))).collect::<Res<_>>()?;
+        let c: Curve = st["equity_curve"].as_array().ok_or_else(|| format!("{k}: no equity curve"))?.iter().map(|p| Ok((days(p[0].as_str().unwrap_or(""))?, p[1].as_f64().ok_or_else(|| format!("{k}: capital is not a number {p}"))?))).collect::<Res<_>>()?;
         let more = json!({"wallet_usd": wallet(&cfg, k)?, "trades": st["trades"].as_array().map(Vec::len), "interest_usd": st["floor_income_usd"].as_f64().map(|x| round(x, 2))});
         eq.push((k.to_string(), c, more));
         states.push(st);
@@ -188,15 +188,15 @@ pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -
     s["open_positions"] = Value::Object(open);
     // 재생을 만든 코드가 지금 코드일 때만 지금 커밋을 적는다 — 옛 재생으로 화면만 다시 만들면(--reuse) 옛 코드의 숫자가 새 커밋 이름으로 남는다
     s["code"] = json!(codes);
-    s["commit"] = if codes.len() == 1 && codes.contains(&run::code_hash(root)?) { json!(sh_in(root, &["git", "rev-parse", "--short", "HEAD"])?.trim()) } else { println!("⚠️ 이 거래는 지금 코드가 낸 것이 아님(재생한 코드 {codes:?}) — 커밋 칸을 비움"); Value::Null };
+    s["commit"] = if codes.len() == 1 && codes.contains(&run::code_hash(root)?) { json!(sh_in(root, &["git", "rev-parse", "--short", "HEAD"])?.trim()) } else { println!("⚠️ these trades were not made by the code of now (code of the replay {codes:?}) — the commit field stays empty"); Value::Null };
     s["config_hash"] = json!(sha1(py_json(&cfg["strategy_weights"]).as_bytes())?[..8]);
     calc::add_bench(&mut s, &t, &cfg, |k| price(data, k))?;
     let (links, order) = archive(reports, &day, &t, &eq, &states)?;
     s["records"] = links;
     let wallets: Vec<String> = eq.iter().map(|x| x.0.clone()).collect();
     let big = write(reports, &s, &wallets, &order)?;
-    if !big.is_empty() { println!("⚠️ 직전 결산과 크게 다름 — 새 거래 때문인지 자료·계산이 바뀐 것인지 확인할 것: {}", big.join(" · ")) }
+    if !big.is_empty() { println!("⚠️ far from the last settlement — check whether new trades are the cause or changed data or calculation: {}", big.join(" · ")) }
     let (a, z) = (s["total"]["begin_usd"].as_f64().unwrap_or(0.0), s["total"]["final_usd"].as_f64().unwrap_or(0.0));
-    Ok(format!("결산 {day}: ${} → ${} · 연 {:+.1}% · 최대 낙폭 {:.1}% → reports/settlement.html (화면 /settlement)", crate::text::comma(a, 0), crate::text::comma(z, 0), s["total"]["cagr_pct"].as_f64().unwrap_or(0.0), s["total"]["mdd_pct"].as_f64().unwrap_or(0.0)))
+    Ok(format!("settlement {day}: ${} → ${} · {:+.1}% a year · max drawdown {:.1}% → reports/settlement.html (screen /settlement)", crate::text::comma(a, 0), crate::text::comma(z, 0), s["total"]["cagr_pct"].as_f64().unwrap_or(0.0), s["total"]["mdd_pct"].as_f64().unwrap_or(0.0)))
 }
 pub fn today(now: f64) -> String { iso_day((now / 86_400.0) as i64) }

@@ -22,7 +22,7 @@ pub fn template(mode: &str) -> Res<Exit> {
     match mode {
         "trend" => Ok(Exit { stop: 0.03, trail: Some((0.03, 0.02)), tp: None, cap: 72 }),
         "revert" => Ok(Exit { stop: 0.02, trail: None, tp: Some(0.02), cap: 24 }),
-        m => Err(format!("모르는 방식 {m}")),
+        m => Err(format!("unknown mode {m}")),
     }
 }
 
@@ -31,7 +31,7 @@ pub fn link(prev: &str, body: &J) -> String { sha256(format!("{prev}{}", body.so
 /// 파일의 완결된 줄들. 끝이 줄바꿈이 아니면(찢긴 줄) 오류 — 그 뒤에 이어 쓰면 사슬이 망가진다.
 pub fn lines(p: &Path) -> Res<Vec<J>> {
     let t = match fs::read_to_string(p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(e) => return Err(format!("{}: {e}", p.display())) };
-    if !t.is_empty() && !t.ends_with('\n') { return Err(format!("{}: 마지막 줄이 끝나지 않음 — 손으로 확인", p.display())) }
+    if !t.is_empty() && !t.ends_with('\n') { return Err(format!("{}: the last line has no end — check by hand", p.display())) }
     t.lines().map(|l| js::parse(l).map_err(|e| format!("{}: {e}", p.display()))).collect()
 }
 pub fn tail_hash(rows: &[J]) -> Res<String> { rows.last().map_or(Ok(GENESIS.into()), |r| r.str("hash").map(String::from)) }
@@ -84,11 +84,11 @@ pub fn finish(root: &Path) -> Res<()> {
     let e = |x: std::io::Error| format!("{}: {x}", root.display());
     let t = match fs::read_to_string(&j) { Ok(t) => js::parse(&t)?, Err(x) if x.kind() == std::io::ErrorKind::NotFound => return Ok(()), Err(x) => return Err(e(x)) };
     fs::File::open(root).and_then(|d| d.sync_all()).map_err(e)?;
-    for f in t.get("files").map(J::arr).ok_or("commit.json: files 없음 — 손으로 확인")? {
+    for f in t.get("files").map(J::arr).ok_or("commit.json: no files — check by hand")? {
         let (name, at, text) = (f.str("name")?, f.int("at")? as usize, f.str("text")?.as_bytes());
         let p = root.join(name);
         let have = match fs::read(&p) { Ok(b) => b, Err(x) if x.kind() == std::io::ErrorKind::NotFound => vec![], Err(x) => return Err(e(x)) };
-        let Some(rest) = have.get(at..).and_then(|done| text.strip_prefix(done)) else { return Err(format!("{}: 일지와 파일이 어긋남 — 손으로 확인", p.display())) };
+        let Some(rest) = have.get(at..).and_then(|done| text.strip_prefix(done)) else { return Err(format!("{}: the journal and the file do not fit together — check by hand", p.display())) };
         let mut f = fs::OpenOptions::new().create(true).append(true).open(&p).map_err(e)?;
         f.write_all(rest).and_then(|_| f.sync_all()).map_err(e)?;
     }
@@ -140,9 +140,9 @@ pub fn apply(book: &mut Book, decisions: &J, px: &dyn Fn(&str) -> Option<f64>, t
         let at = book.iter().position(|x| x.0 == *coin);
         let note = |kind: &str, at: usize| Event::Note(obj! {"type" => kind, "coin" => coin.as_str(), "trade_id" => book[at].1.trade_id.as_str()});
         if *dec == J::Null { if let Some(k) = at { ev.push(note("hold_failed", k)) } continue }
-        let want = match dec.str("direction")? { "long" => 1, "short" => -1, "flat" => 0, x => return Err(format!("모르는 방향 {x}")) };
+        let want = match dec.str("direction")? { "long" => 1, "short" => -1, "flat" => 0, x => return Err(format!("unknown direction {x}")) };
         if let Some(k) = at.filter(|k| book[*k].1.dir == want) { ev.push(note("hold", k)); continue }
-        let price = || px(coin).ok_or_else(|| format!("{coin}: 체결가 없음"));
+        let price = || px(coin).ok_or_else(|| format!("{coin}: no fill price"));
         if let Some(k) = at { let x = price()?; ev.push(Event::Close(book.remove(k).1, Out { ms: t, px: x, why: "signal", gaps: 0 })) }
         if want != 0 {
             let x = price()?;

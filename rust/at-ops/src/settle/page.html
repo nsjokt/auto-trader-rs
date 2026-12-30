@@ -1,35 +1,34 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>운영 엔진 결산</title><style>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_blank">
+<title>Settlement of the operating engines</title><style>
 :root{--bg:#0f1218;--pn:#171b24;--ln:#2a3040;--tx:#e6e9ef;--mu:#8b93a7;--pos:#3fb68b;--neg:#f0616d;--ac:#5aa2ff}
-@media (prefers-color-scheme:light){:root{--bg:#f6f7f9;--pn:#fff;--ln:#dfe3ea;--tx:#1a1f2b;--mu:#667085;--pos:#12805c;--neg:#c9303e;--ac:#1f6feb}}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,"Apple SD Gothic Neo",sans-serif}
 main{max-width:1180px;margin:0 auto;padding:24px 16px 60px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 10px}
 .meta,.note{color:var(--mu);font-size:12.5px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:18px 0}
 .card{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:14px 16px}.k{color:var(--mu);font-size:12px}.v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}.s{color:var(--mu);font-size:12px}
 .wrap{overflow-x:auto;background:var(--pn);border:1px solid var(--ln);border-radius:10px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:7px 12px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--ln)}th{color:var(--mu);font-weight:500;font-size:12px}th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:0}
-.pos{color:var(--pos)}.neg{color:var(--neg)}svg{width:100%;height:auto;display:block}li{margin:3px 0}
+a{color:var(--ac)}.pos{color:var(--pos)}.neg{color:var(--neg)}svg{width:100%;height:auto;display:block}li{margin:3px 0}
 </style></head><body><main>
-<a href="/app" style="color:var(--ac);text-decoration:none;font-size:13px">← 메인으로</a>
-<h1>운영 엔진 결산</h1>
-<div class="meta">스냅샷 @date@ · 커밋 @commit@ · 설정 @config@ · paper(가상 주문) 리플레이 — 실제 계좌 성과가 아닙니다</div>
+<a href="/app/" target="_top" style="color:var(--ac);text-decoration:none;font-size:13px">← To the main screen</a>
+<h1>Settlement of the operating engines</h1>
+<div class="meta">Snapshot @date@ · commit @commit@ · config @config@ · replay with paper orders — not the result of a real account</div>
 <div class="cards">@cards@</div>
-<div class="wrap" style="padding:12px"><svg viewBox="0 0 1000 270" role="img" aria-label="전체 자본 곡선"><polyline fill="none" stroke="var(--ac)" stroke-width="2" points="@xy@"/>
+<div class="wrap" style="padding:12px"><svg viewBox="0 0 1000 270" role="img" aria-label="equity curve of the total"><polyline fill="none" stroke="var(--ac)" stroke-width="2" points="@xy@"/>
 <text x="4" y="14" fill="var(--mu)" font-size="12">@hi@</text><text x="4" y="266" fill="var(--mu)" font-size="12">@lo@ · @from@</text><text x="996" y="266" fill="var(--mu)" font-size="12" text-anchor="end">@to@</text></svg></div>
-<div class="note">전체 = 코인 지갑 $5,000 + 주식 지갑 @wallets@를 @start@에 넣었다고 가정(주간 값).</div>
-<div class="note">비교 기준 = 같은 기간 그냥 보유(코인 지갑은 비트코인, 주식 지갑은 배당을 다시 넣은 SPY, 코인 하나만 매매하는 엔진은 그 코인)와 예금(설정 금리 고정, 복리). 김프·스테이블은 가격 방향에 걸지 않으므로 예금만. 엔진 연환산 = 순손익 ÷ 엔진 시작 자본(김프는 원화 재조정·지갑 보정 줄을 합침), 첫 거래부터 지갑 끝까지. 칸에 마우스를 올리면 보유의 누적·낙폭.</div>
-<h2>연도별 순손익</h2><div class="wrap"><table><tr><th>연도</th><th>코인 엔진</th>@eqh@<th>합계</th><th>수익률</th></tr>@yr@</table></div>
-<h2>지갑별</h2><div class="wrap"><table><tr><th>지갑</th><th>기간</th><th>최종</th><th>순손익</th><th>연환산</th><th>그냥 보유(연)</th><th>예금(연)</th><th>최대 낙폭</th><th>Sharpe</th><th>거래</th><th>그중 현금 이자</th><th>기록</th></tr>@wal@</table></div>
-<h2>코인 엔진별</h2><div class="wrap"><table><tr><th>엔진</th><th>첫 거래</th><th>건수</th><th>승률</th><th>순손익</th><th>PF</th><th>건당 평균</th><th>건당 중앙</th><th>평균 이익</th><th>평균 손실</th><th>손익비</th><th>최악 1건</th><th>연환산(시드 대비)</th><th>그냥 보유(연)</th><th>예금(연)</th><th>엔진 내 최대 낙폭</th><th>연속 손실</th><th>평균 보유(일)</th><th>기록</th></tr>@eng@</table></div>
-<h2>코인 엔진별 연도 손익(청산 연도 기준)</h2><div class="wrap"><table><tr><th>엔진</th>@years@</tr>@engy@</table></div>
-<h2>엔진별 차트 스냅샷 (@date@)</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:12px">@gallery@</div>
-<div class="note">거래 기록 = 한 줄 한 거래 CSV(진입·청산 시각, 방향, 금액, 손익 $·%, 청산 이유, 펀딩, metadata 원문). 전 엔진 합본 = settlement/@date@/trades_crypto.csv. 날짜 폴더마다 따로 보관.</div>
-<h2>스냅샷 이력(전체)</h2><div class="wrap"><table><tr><th>날짜</th><th>커밋</th><th>설정</th><th>최종</th><th>순손익</th><th>연환산</th><th>최대 낙폭</th><th>Sharpe</th></tr>@hrows@</table></div>
-<div class="note">이력의 숫자가 바뀌는 이유는 셋 — 새 데이터, 코드 변경(커밋), 설정 변경. 커밋·설정이 같은데 과거 구간 숫자가 달라지면 데이터가 고쳐진 것입니다. 엔진별 이력 = reports/settlement_history.csv</div>
-<h2>읽을 때 주의</h2><ul class="note">
-<li>코인 지갑은 실현 손익 기준 — 보유 중 평가손이 빠져 낙폭이 실제보다 작게 나옵니다.</li>
-<li>코인 엔진은 전략별로 따로 돌려 합쳤습니다 — 전체 동시 포지션 한도는 반영되지 않습니다.</li>
-<li>주식 지갑의 현금 이자는 현재 설정 금리를 전 기간에 고정 적용한 값입니다(과거 저금리 시기엔 과대).</li>
-<li>코인 데이터는 2019년 말 이전이 없습니다. 엔진마다 첫 거래 시점이 다릅니다.</li>
+<div class="note">Total = as if the coin wallet of $5,000 and the stock wallets @wallets@ had been funded on @start@ (weekly values).</div>
+<div class="note">Compared with = just holding over the same span (Bitcoin for the coin wallet, SPY with dividends reinvested for the stock wallets, its own coin for an engine that trades only one) and a deposit (at the rate of the config, fixed, compounded). Premium-pair and stablecoin engines take no price direction, so only the deposit. Per year for an engine = net P&L ÷ its starting capital (for a premium-pair engine with the won rebalancing and wallet adjustment rows), from the first trade to the end of the wallet. Hover over a cell for the total and drawdown of holding.</div>
+<h2>Net P&amp;L by year</h2><div class="wrap"><table><tr><th>Year</th><th>Coin engines</th>@eqh@<th>Sum</th><th>Return</th></tr>@yr@</table></div>
+<h2>By wallet</h2><div class="wrap"><table><tr><th>Wallet</th><th>Span</th><th>Final</th><th>Net P&amp;L</th><th>Per year</th><th>Just holding (a year)</th><th>Deposit (a year)</th><th>Max drawdown</th><th>Sharpe</th><th>Trades</th><th>Interest on cash in it</th><th>Records</th></tr>@wal@</table></div>
+<h2>By coin engine</h2><div class="wrap"><table><tr><th>Engine</th><th>First trade</th><th>Trades</th><th>Win rate</th><th>Net P&amp;L</th><th>PF</th><th>Mean per trade</th><th>Median per trade</th><th>Mean win</th><th>Mean loss</th><th>Win/loss ratio</th><th>Worst trade</th><th>Per year (on the seed)</th><th>Just holding (a year)</th><th>Deposit (a year)</th><th>Max drawdown in the engine</th><th>Losses in a row</th><th>Mean holding (days)</th><th>Records</th></tr>@eng@</table></div>
+<h2>P&amp;L by coin engine and year (year of the exit)</h2><div class="wrap"><table><tr><th>Engine</th>@years@</tr>@engy@</table></div>
+<h2>Charts by engine (@date@)</h2><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:12px">@gallery@</div>
+<div class="note">Trade records = a CSV with one trade a line (entry and exit time, direction, size, P&amp;L in $ and %, reason of the exit, funding, metadata as written). All engines together = settlement/@date@/trades_crypto.csv. Kept separately in a folder for each day.</div>
+<h2>History of the snapshots (total)</h2><div class="wrap"><table><tr><th>Date</th><th>Commit</th><th>Config</th><th>Final</th><th>Net P&amp;L</th><th>Per year</th><th>Max drawdown</th><th>Sharpe</th></tr>@hrows@</table></div>
+<div class="note">The numbers of the history change for three reasons — new data, changed code (commit), changed config. If a past span changes with the same commit and config, the data was repaired. History by engine = reports/settlement_history.csv</div>
+<h2>When reading this</h2><ul class="note">
+<li>The coin wallet counts realised P&amp;L — losses of open holdings are not in it, so the drawdown comes out smaller than it is.</li>
+<li>The coin engines are run strategy by strategy and added up — the limit on positions held at the same time over all of them is not applied.</li>
+<li>Interest on the cash of the stock wallets uses the present rate of the config for the whole span (too much for past years of low rates).</li>
+<li>There is no coin data before the end of 2019. The first trade differs from engine to engine.</li>
 @notes@</ul>
 </main></body></html>

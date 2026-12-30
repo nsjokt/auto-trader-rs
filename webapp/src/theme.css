@@ -59,6 +59,7 @@ input, select, textarea { background: var(--bg); color: var(--text); border: 1px
 @media (max-width: 820px) { .periods > span { width: 100%; } }
 
 /* Stage 2: top navigation · ops screen */
+.settled { display: block; width: 100%; height: calc(100vh - 48px); border: 0; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px 0; }
 .nav a { color: var(--muted, #8b949e); text-decoration: none; padding: 4px 10px; border-radius: 4px; }
 .nav a.on { color: inherit; background: var(--panel); }

@@ -31,7 +31,7 @@ impl World {
     fn tick(&self, after: f64) -> i32 {
         self.now.set(self.now.get() + after);
         let (p, now, sleep) = (|n: &str| self.d.join(n).to_string_lossy().into_owned(), || self.now.get(), |s: f64| self.now.set(self.now.get() + s));
-        let tell = |l: &str, t: &str| { if self.mute.get() { return Err("메신저가 답이 없음".into()) } self.said.borrow_mut().push((l.into(), t.into())); Ok(()) };
+        let tell = |l: &str, t: &str| { if self.mute.get() { return Err("the messenger gives no answer".into()) } self.said.borrow_mut().push((l.into(), t.into())); Ok(()) };
         Dog { docker: p("docker"), orbctl: p("orbctl"), df: p("df"), dir: self.d.clone(), pause: self.d.join("paused"), now: &now, sleep: &sleep, tell: &tell }.tick()
     }
     fn count(&self, s: &str) -> usize { std::fs::read_to_string(self.d.join("calls")).unwrap_or_default().lines().filter(|l| l.starts_with(s)).count() }
@@ -43,10 +43,10 @@ fn a_dead_engine_is_started_and_told_once() {
     let w = world("dead");
     assert_eq!((w.tick(120.0), w.count("orbctl"), w.said().len()), (0, 0, 0));
     w.put("flicker", "");
-    assert_eq!((w.tick(120.0), w.count("orbctl"), w.said().len()), (0, 0, 0), "한순간 답이 없는 것");
+    assert_eq!((w.tick(120.0), w.count("orbctl"), w.said().len()), (0, 0, 0), "no answer for a moment");
     w.del("on");
     w.put("paused", "");
-    assert_eq!((w.tick(120.0), w.count("orbctl")), (0, 0), "손으로 멈춘 것");
+    assert_eq!((w.tick(120.0), w.count("orbctl")), (0, 0), "stopped by hand");
     w.del("paused");
     assert_eq!((w.tick(120.0), w.count("orbctl start")), (0, 1));
     let s = w.said();
@@ -55,7 +55,7 @@ fn a_dead_engine_is_started_and_told_once() {
     w.del("on"); w.tick(120.0);
     assert!(w.said().is_empty());
     w.del("on"); w.tick(120.0);
-    assert!(w.said()[0].1.contains("3번"));
+    assert!(w.said()[0].1.contains("3 times"));
     // 못 살리면 종료 코드 1 과 긴급. 30분마다 다시 말한다
     w.put("dead", "");
     w.del("on");
@@ -64,7 +64,7 @@ fn a_dead_engine_is_started_and_told_once() {
     assert!(w.said().is_empty());
     w.tick(1800.0);
     assert_eq!(w.said().len(), 1);
-    assert_eq!(w.count("orbctl"), w.count("orbctl start"), "stop 은 부르지 않는다");
+    assert_eq!(w.count("orbctl"), w.count("orbctl start"), "stop is not called");
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_sick_container_is_restarted_after_twenty_awake_minutes() {
     assert_eq!(w.count("docker restart"), 1);
     w.put("paused", "");
     for _ in 0..12 { w.tick(120.0); }
-    assert_eq!(w.count("docker restart"), 1, "손으로 만지는 중");
+    assert_eq!(w.count("docker restart"), 1, "being touched by hand");
     w.del("paused");
     w.put("norestart", "");
     for _ in 0..10 { w.tick(120.0); }
@@ -99,7 +99,7 @@ fn a_broken_state_file_is_logged_and_docker_still_revived() {
     w.put("state.json", "{\"wedge\":");
     w.del("on");
     assert_eq!((w.tick(120.0), w.count("orbctl start")), (0, 1));
-    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("앞 상태를 못 읽어 처음부터 센다"));
+    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("could not read the last state, counting from the start"));
 }
 
 /// 프로그램째로 launchd 처럼: HOME·PATH 만 주고, 매달리는 것을 하나씩 넣는다.
@@ -118,7 +118,7 @@ fn it_runs_with_nothing_but_a_home() {
     let w = world("bare");
     w.del("on");
     let (rc, _, out) = launched(&w, "60", &[]);
-    assert!(rc == 0 && out.contains("다시 켬") && out.contains("알림 설정을 못 읽음") && out.contains("watchdog.env") && out.contains("남음 1"), "{rc} {out}");
+    assert!(rc == 0 && out.contains("started again") && out.contains("could not read the alert settings") && out.contains("watchdog.env") && out.contains("left 1"), "{rc} {out}");
     assert_eq!(std::fs::read_dir(w.d.join(".cache/auto_trader_watchdog/alert_outbox")).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "json")).count(), 1);
 }
 
@@ -128,14 +128,14 @@ fn a_read_that_never_returns_ends_at_the_limit() {
     let w = world("hang");
     pipe(w.d.join("env"));
     let (rc, s, out) = launched(&w, "2", &["--env", w.d.join("env").to_str().unwrap()]);
-    assert!(rc == 1 && s < 30 && out.contains("제시간에 못 끝나"), "{rc} {s}초 {out}");
-    assert!(std::fs::read_to_string(w.d.join(".cache/auto_trader_watchdog/watchdog.log")).unwrap().contains("제시간에 못 끝나"));
+    assert!(rc == 1 && s < 30 && out.contains("could not finish in time"), "{rc} {s} s {out}");
+    assert!(std::fs::read_to_string(w.d.join(".cache/auto_trader_watchdog/watchdog.log")).unwrap().contains("could not finish in time"));
     // 기록 파일까지 매달려도
     let w = world("hang2");
     pipe(w.d.join(".cache/auto_trader_watchdog/state.json"));
     pipe(w.d.join(".cache/auto_trader_watchdog/watchdog.log"));
     let (rc, s, _) = launched(&w, "2", &[]);
-    assert!(rc == 1 && s < 30, "{rc} {s}초");
+    assert!(rc == 1 && s < 30, "{rc} {s} s");
 }
 
 /// 도커 명령이 매달리면 그 명령만 끊고 감시는 이어 간다.
@@ -146,7 +146,7 @@ fn a_docker_that_never_answers_is_cut_off() {
     let t = std::time::Instant::now();
     assert_eq!(w.tick(120.0), 0);
     assert!((9..40).contains(&t.elapsed().as_secs()), "{:?}", t.elapsed());
-    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("10초 안에 답이 없음"));
+    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("no answer within 10 s"));
 }
 
 /// 다시 뜨기만 되풀이하거나 멈춘 컨테이너는 unhealthy 로 안 보인다. 데스크가 죽으면 알림을 보낼 곳이 여기뿐이다.
@@ -156,12 +156,12 @@ fn a_container_that_keeps_dying_or_is_gone_is_told() {
     // 뜨자마자 죽기를 되풀이: 물을 때마다 다시 뜨는 중
     w.ps(&[("rustdesk", "restarting")]);
     w.tick(120.0); w.tick(120.0);
-    assert!(w.said().is_empty(), "배포로 갈아 끼우는 몇 분");
+    assert!(w.said().is_empty(), "the few minutes a release takes to swap it");
     w.tick(120.0);
     let s = w.said();
     assert!(s.len() == 1 && s[0].0 == "emergency" && s[0].1.contains("autotrader-prod-rustdesk-1") && s[0].1.contains("restarting"), "{s:?}");
     for _ in 0..14 { w.tick(120.0); }
-    assert!(w.said().is_empty(), "30분에 한 번만");
+    assert!(w.said().is_empty(), "only once in 30 minutes");
     w.tick(120.0);
     assert_eq!(w.said().len(), 1);
     // 나으면 처음부터 · 맥이 자서 끊겨도 처음부터
@@ -170,7 +170,7 @@ fn a_container_that_keeps_dying_or_is_gone_is_told() {
     assert!(w.said().is_empty());
     w.tick(120.0);
     let s = w.said();
-    assert!(s.len() == 2 && s[0].1.contains("scheduler-1 이") && s[0].1.contains("exited") && s[1].1.contains("messenger-1 이") && s[1].1.contains("없음"), "{s:?}");
+    assert!(s.len() == 2 && s[0].1.contains("scheduler-1 has not been running") && s[0].1.contains("exited") && s[1].1.contains("messenger-1 has not been running") && s[1].1.contains("none"), "{s:?}");
     // 손으로 멈춘 것은 알리지 않는다
     w.put("paused", "");
     for _ in 0..20 { w.tick(120.0); }
@@ -188,17 +188,17 @@ fn a_container_seen_running_but_restarted_three_times_is_told() {
     assert!(w.said().is_empty());
     w.put(n, "7"); w.tick(120.0);
     let s = w.said();
-    assert!(s.len() == 1 && s[0].1.contains("rustbot-1 이 30분 안에 3번"), "{s:?}");
+    assert!(s.len() == 1 && s[0].1.contains("rustbot-1 died and came back 3 times"), "{s:?}");
     w.tick(120.0);
-    assert!(w.said().is_empty(), "같은 것을 되풀이 말하지 않는다");
+    assert!(w.said().is_empty(), "the same is not said again and again");
     for k in ["8", "9"] { w.put(n, k); w.tick(120.0); }      // 창(30분)이 지나면 다시 센다
     for _ in 0..16 { w.tick(120.0); }
     w.put(n, "10"); w.tick(120.0);
     w.put(n, "0"); w.tick(120.0);      // 새로 만든 컨테이너
     w.put(n, "2"); w.tick(120.0);
     assert!(w.said().is_empty());
-    w.put(n, "모름"); w.tick(120.0);
-    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("다시 시작 횟수를 못 읽음"));
+    w.put(n, "unknown"); w.tick(120.0);
+    assert!(std::fs::read_to_string(w.d.join("watchdog.log")).unwrap().contains("could not read the restart count"));
 }
 
 /// 계속 죽는 컨테이너도 창(30분)에 한 번만 알리고, 창이 지나도 죽고 있으면 다시 알린다.
@@ -225,7 +225,7 @@ fn a_disk_running_out_is_told_every_six_hours() {
     assert_eq!(w.said().len(), 1);
     // 도커가 멈춰 있어도 잰다(가득 찬 것이 까닭일 수 있다)
     w.del("on"); w.put("dead", ""); w.tick(21_600.0);
-    assert!(w.said().iter().any(|s| s.1.contains("디스크 여유 9.0GB")));
+    assert!(w.said().iter().any(|s| s.1.contains("free disk space of the Mac 9.0GB")));
     w.put("gb", "x"); w.tick(120.0);
 }
 
@@ -240,7 +240,7 @@ fn an_alert_that_failed_to_go_is_sent_again() {
     w.mute.set(false);
     w.tick(120.0);
     let s = w.said();
-    assert!(s.len() == 2 && s.iter().any(|x| x.1.contains("3번 죽고")) && s.iter().any(|x| x.1.contains("디스크")), "{s:?}");
+    assert!(s.len() == 2 && s.iter().any(|x| x.1.contains("came back 3 times")) && s.iter().any(|x| x.1.contains("disk")), "{s:?}");
     w.tick(120.0);
     assert!(w.said().is_empty());
     // 도커를 되살렸다는 말도
@@ -258,5 +258,5 @@ fn a_clock_set_back_does_not_mute_the_alerts() {
     assert_eq!(w.said().len(), 2);
     w.tick(-86_400.0);
     w.put(n, "6"); w.tick(120.0);
-    assert_eq!(w.said().len(), 2, "디스크 하나 · 되풀이 죽음 하나");
+    assert_eq!(w.said().len(), 2, "one for the disk, one for dying again and again");
 }

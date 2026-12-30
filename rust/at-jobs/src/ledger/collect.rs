@@ -70,7 +70,7 @@ pub fn collect(asof_us: i64, get: Fetch, clock: &dyn Fn() -> i64) -> Res<J> {
     let mut j = |key: String, url: String| {
         fetched.set(&key, iso_ms(clock()));      // 요청을 시작한 시각 — 기록에만, 프롬프트에는 안 들어간다
         let v = ask(get, &url).map_err(|e| errors.set(&key, cut(&e, 200))).ok()?;      // 까닭은 errors 에 남고 값은 빈칸이 된다
-        if !v.truthy() { eprintln!("{key}: 빈 답"); return None }      // errors 에는 안 넣는다 — 모델이 보는 글이 옛 장부와 달라진다
+        if !v.truthy() { eprintln!("{key}: empty answer"); return None }      // not put into errors — the text the model sees would differ from the old ledger
         Some(v)
     };
     for c in COINS {

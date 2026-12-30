@@ -42,6 +42,6 @@ fn an_empty_store_is_not_a_finished_backup() {
     let d = std::env::temp_dir().join(format!("at_data_snap_none_{}", std::process::id()));
     std::fs::create_dir_all(d.join("a")).unwrap();
     let r = export(&d.join("a"), &d.join("b"), 20 * D, false);
-    assert!(r.as_ref().is_err_and(|e| e.contains("하나도 없음")), "{r:?}");
+    assert!(r.as_ref().is_err_and(|e| e.contains("no series to copy")), "{r:?}");
     std::fs::remove_dir_all(d).unwrap();
 }

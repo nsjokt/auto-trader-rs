@@ -3,7 +3,7 @@ import { store } from '../lib/storage';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { bodyOf } from '../api';
 import { ageText } from './lib';
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { fit, loadPick, PICK_KEY, type Pick, type Universe } from './pick';
 
 type Q = Record<string, string>;
@@ -50,7 +50,7 @@ export function Card<T>({ w, rows, k, title, sub, panel, every = 15_000, q, tool
   return (
     <section className={`c${r.isPlaceholderData && !dead ? ' wait' : ''}`} data-panel={panel} style={{ gridColumn: `span ${w}`, gridRow: rows ? `span ${rows}` : undefined, ['--k' as string]: k }}>
       <h2><span>{title}</span><small><Age at={r.dataUpdatedAt} every={every} />{r.isError && r.data ? <span className="warn">{t('Refresh failed, previous value')}</span> : sub}{tools}</small></h2>
-      {r.data && !dead ? children(r.data) : <div className={r.isError || dead ? 'bad' : 'm'}>{r.isError ? `${t('Could not load')}: ${(r.error as Error).message}` : dead ? t('Could not load — retrying…') : t('Loading…')}</div>}
+      {r.data && !dead ? children(r.data) : <div className={r.isError || dead ? 'bad' : 'm'}>{r.isError ? `${t('Could not load')}: ${srv((r.error as Error).message)}` : dead ? t('Could not load — retrying…') : t('Loading…')}</div>}
     </section>
   );
 }

@@ -46,6 +46,7 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops muta
 | Add a scheduled job | `JOBS` in `rust/at-jobs/src/sched.rs` | A timetable test; the job runs as a child process |
 | Add a web route | The `ROUTES` table of the right file in `rust/at-web/src/` | Write routes only set switches or queue requests |
 | Add a screen or widget | `webapp/src/` | A vitest test; `at-ops screen` after deploying |
+| Add a screen language | One file in `webapp/src/i18n/locales/`, see below | `i18n.test.ts`; `cargo test -p at-ops --test pack` |
 | Register an indicator for LLM research | `config/llm_trials.yaml` | `at-lab llm check` |
 | Add a market (exchange or country) | A file in `rust/at-data/src/venue/` and one line in the list in `rust/at-data/src/venue.rs`; a new address also needs its limit in `door.rs`. A country answers what is listed below | The compiler asks for every answer; `rust/at-data/tests/markets.rs` checks the contract and wants a sample answer. Two stock markets of one source share its door and quota. Then register symbols in `config/instruments.yaml`: that alone gets them collected, listed in the stock chart and rehearsed by `at-ops clock stocks` |
 | Extend a stock market's holiday table | The table in the market's file (Korea: `rust/at-data/src/venue/kr.rs`), see below | Before the last known day. `marketdata` alerts from 30 days ahead; after that day nothing new is stored and the series counts as late |
@@ -176,6 +177,12 @@ The source of the stock bars (Yahoo) has wrong, empty and missing days. New ones
    - Compare a corrected day and the number of days in the chart, then delete the two `kr_equity.old` folders. To go back, stop, move them to where they were, start.
 
 A bar that is malformed in itself (a close outside the day's range, an empty or zero price) and has no entry is left out of the store and the file after 30 days; until then the store waits for it and the file shows it.
+
+### A screen language
+
+Copy `webapp/src/i18n/locales/ko.ts` to `<code>.ts`, change `name`, translate the values; the menu lists it by itself. `text` = what the screens say, `server` = what the server writes (`{1}` … are its variable parts, any order). The sentences only private strategies write have a second file of the same name under `src/private/locales`. A strategy's name in that language goes into its registration (`about`). A missing `server` entry is shown in English; `npx vitest run src/i18n` names the missing `text` entries.
+
+When a server message is added or reworded, change the packs too: `cargo test -p at-ops --test pack` names the entries that no longer match. A new message without an entry is not reported.
 
 ## 4. The change procedure
 

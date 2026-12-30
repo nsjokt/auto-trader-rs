@@ -217,7 +217,8 @@ fn report(cx: &Ctx, _: &Req, _: &[&str]) -> Resp {
     let run = child(Command::new(&cx.jobs).args(["report", "daily", "--send"]).current_dir(&cx.root), "", cx.child_limit.min(Duration::from_secs(60)));
     let (done, out, err) = match run { Ok(x) => x, Err(e) => return no(200, &format!("could not make the report — {e}")) };
     let cut = |from: &str, to: &str| out.split_once(from).and_then(|x| x.1.split_once(to)).map(|x| x.0.replace(',', ""));
-    let mut v = json!({"ok": done && out.lines().any(|l| l == "보냄"), "report_date": cut("daily_", ".md"), "capital": cut("**자본 $", "**").and_then(|x| x.parse::<f64>().ok()), "trades_today": cut("\n거래 ", "건").and_then(|x| x.parse::<i64>().ok())});
+    // the Korean forms: an at-jobs program from before M106.3 still answers with them
+    let mut v = json!({"ok": done && out.lines().any(|l| l == "sent" || l == "보냄"), "report_date": cut("daily_", ".md"), "capital": cut("**Capital $", "**").or_else(|| cut("**자본 $", "**")).and_then(|x| x.parse::<f64>().ok()), "trades_today": cut("\nTrades ", " ").or_else(|| cut("\n거래 ", "건")).and_then(|x| x.parse::<i64>().ok())});
     if v["ok"] == false { v["error"] = json!(err.lines().chain(out.lines()).filter(|l| !l.trim().is_empty()).last().unwrap_or("the report program ended without a word")) }
     Resp::json(200, &v)
 }

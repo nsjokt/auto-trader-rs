@@ -56,9 +56,9 @@ fn seconds(iv: &str) -> i64 {
 /// 봉은 같은데 다른 거래인가. 봇과 재생은 자본이 달라 크기가 조금 다르다(12-27 실측 24건 0.77~1.24배, 수익률 차 2.3%p 까지) → 두 배·3%p 를 넘어야 다른 것으로 본다. 방향이 뒤집히면 수익률이 갈린다.
 fn unlike(p: &Trade, r: &Trade) -> Option<String> {
     let k = p.size / r.size;
-    if p.size > 0.0 && r.size > 0.0 && !(0.5..=2.0).contains(&k) { return Some(format!("크기 {k:.2}배")) }
+    if p.size > 0.0 && r.size > 0.0 && !(0.5..=2.0).contains(&k) { return Some(format!("size {k:.2}x")) }
     let of = |t: &Trade| t.pnl.filter(|_| t.size > 0.0).map(|x| x / t.size * 100.0);
-    of(p).zip(of(r)).filter(|(a, b)| (a - b).abs() > 3.0).map(|(a, b)| format!("수익률 {a:+.1}% 대 {b:+.1}%"))
+    of(p).zip(of(r)).filter(|(a, b)| (a - b).abs() > 3.0).map(|(a, b)| format!("return {a:+.1}% against {b:+.1}%"))
 }
 /// 짝 = 같은 종목, 진입 봉 차이 1봉까지(날짜 단위면 같은 날만), 가까운 것부터 하나씩. 청산 봉이 1봉 넘게 다르거나 한쪽만 열려 있거나, 크기·수익률이 크게 다르면(note 에 적음) exit_differs.
 /// blocks = 위험 한도가 진입을 막은 시각들(그 엔진 것) — 진입 봉 앞뒤 1봉이면 봇이 안 산 까닭이다.
@@ -106,7 +106,7 @@ pub fn mark_down(items: &mut [Item], gaps: &[(i64, i64)]) {
         let at = match (x.kind, &x.replay) { ("replay_only", Some(r)) => Some(r.opened), ("exit_differs", Some(r)) if x.note.is_empty() => r.closed, _ => None };
         let Some((a, b)) = at.and_then(|t| gaps.iter().find(|g| (g.0..=g.1).contains(&t))) else { continue };
         let show = |t: i64| iso_naive(t)[5..16].replace('T', " ");
-        (x.kind, x.note) = ("bot_down", format!("봇 정지 {}~{} UTC", show(*a), show(*b)));
+        (x.kind, x.note) = ("bot_down", format!("bot down {}~{} UTC", show(*a), show(*b)));
     }
 }
 
@@ -119,7 +119,7 @@ pub fn compare_equity(name: &str, bot: &Value, again: &Value) -> Vec<Item> {
     let (b, r, end) = (trades(bot), trades(again), bot["equity_curve"].as_array().and_then(|c| c.last()?[0].as_str()).unwrap_or(""));
     let mut out: Vec<Item> = b.union(&r).map(|t| item(one(b.contains(t), r.contains(t)), &t[1], &t[0], &t[2])).collect();
     let (b, r) = (held(bot), held(again));
-    out.extend(b.symmetric_difference(&r).map(|t| item(one(b.contains(t), r.contains(t)), t, end, "보유 종목 다름")));
+    out.extend(b.symmetric_difference(&r).map(|t| item(one(b.contains(t), r.contains(t)), t, end, "different holdings")));
     out
 }
 
@@ -131,14 +131,14 @@ pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, boo
     let (mut seen, err_seen, mut msgs) = (set("seen"), set("error_seen"), vec![]);
     let bad: BTreeMap<String, &Item> = ok.values().flatten().filter(|i| BAD.contains(&i.kind)).map(|i| (format!("{}|{}|{}|{}", i.engine, i.symbol, i.bar, i.kind), i)).collect();
     if !state.get("baselined").is_some_and(J::truthy) {
-        if !bad.is_empty() { msgs.push(format!("🧭 전략 대조 시작 — 기준선 {}건(이미 있던 불일치, 개별 알림 생략)", bad.len())) }
+        if !bad.is_empty() { msgs.push(format!("🧭 Strategy parity starts — baseline of {} (what already does not match, no single alerts)", bad.len())) }
         seen.clear();
     } else {
         for (_, i) in bad.iter().filter(|x| !seen.contains(x.0)) {
-            msgs.push(format!("🔴 전략 대조 불일치: {} {} 진입봉 {} — {}", i.engine, i.symbol, i.bar, match i.kind { "exit_differs" if i.note.is_empty() => "청산 다름", "exit_differs" => &i.note, "paper_only" => "봇만 거래", _ => "리플레이만 거래" }));
+            msgs.push(format!("🔴 Strategy parity does not match: {} {} entry bar {} — {}", i.engine, i.symbol, i.bar, match i.kind { "exit_differs" if i.note.is_empty() => "exit differs", "exit_differs" => &i.note, "paper_only" => "traded by the bot only", _ => "traded by the replay only" }));
         }
         let gone = |k: &String| !bad.contains_key(k) && ok.contains_key(k.split('|').next().unwrap());
-        msgs.extend(seen.iter().filter(|k| gone(k)).map(|k| format!("🟢 대조 불일치 해소: {}", k.replace('|', " "))));
+        msgs.extend(seen.iter().filter(|k| gone(k)).map(|k| format!("🟢 Resolved (parity does not match): {}", k.replace('|', " "))));
         seen.retain(|k| !gone(k));
     }
     seen.extend(bad.into_keys());
@@ -146,10 +146,10 @@ pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, boo
     for (e, waiting) in waits {
         let n = if *waiting { streak.get(e).and_then(J::i).unwrap_or(0) + 1 } else { 0 };
         streak.set(e, n);
-        if n == WAIT_ALERT_AT { msgs.push(format!("⏳ {e}: 방금 끝난 봉 데이터가 {n}회 연속 없음 — 데이터 수집 확인 필요")) }
+        if n == WAIT_ALERT_AT { msgs.push(format!("⏳ {e}: the bar that just ended was missing {n} times in a row — check the data collection")) }
     }
     let now_err: BTreeSet<String> = errors.iter().map(|(k, v)| format!("{k}|{v}")).collect();
-    msgs.extend(now_err.difference(&err_seen).map(|k| format!("⚠️ 전략 대조 실패 {}", k.replacen('|', ": ", 1))));
+    msgs.extend(now_err.difference(&err_seen).map(|k| format!("⚠️ Strategy parity failed {}", k.replacen('|', ": ", 1))));
     (msgs, state.clone().with("seen", list(&seen)).with("wait_streak", streak).with("baselined", true).with("error_seen", list(&now_err)))
 }
 
@@ -171,7 +171,7 @@ fn rows<T>(c: &Connection, table: &str, cols: &str, f: impl FnMut(&Row) -> rusql
 pub fn roster(db: &Path) -> Res<Vec<Eng>> {
     let c = open(db)?;
     let mut out: Vec<Eng> = rows(&c, "engine_control", "engine_name, strategy_type, interval, effective_active", |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<i64>>(3)?)))?
-        .ok_or("engine_control 표 없음")?.into_iter().filter(|r| r.3.unwrap_or(0) != 0)
+        .ok_or("no table engine_control")?.into_iter().filter(|r| r.3.unwrap_or(0) != 0)
         .map(|(name, st, iv, _)| { let strategy = st.unwrap_or_default(); Eng { bar: if continuous(&strategy) { DAY } else { seconds(&iv.unwrap_or_default()) }, name, strategy, aux: None } }).collect();
     let s = |r: &Row, i| -> rusqlite::Result<String> { Ok(r.get::<_, Option<String>>(i)?.unwrap_or_default()) };
     out.extend(rows(&c, "deploy_roster", "engine_name, strategy, aux, status, state_path, interval, calendar", |r| Ok((r.get::<_, Option<i64>>(2)?.unwrap_or(0) != 0, Eng { name: s(r, 0)?, strategy: s(r, 1)?, bar: seconds(r.get::<_, Option<String>>(5)?.as_deref().unwrap_or("1d")), aux: Some(Aux { status: s(r, 3)?, state: s(r, 4)?, calendar: s(r, 6)? }) })))?
@@ -183,8 +183,8 @@ pub fn paper(db: &Path) -> Res<(Vec<Trade>, Vec<(String, i64)>)> {
     let c = open(db)?;
     type Raw = (String, String, f64, Option<f64>, String, Option<String>);
     let raw = |r: &Row| -> rusqlite::Result<Raw> { Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)) };
-    let mut all: Vec<Raw> = rows(&c, "trades", "engine, symbol, size_usd, pnl_usd, opened_at, closed_at", raw)?.ok_or("trades 표 없음")?;
-    all.extend(rows(&c, "open_positions", "engine, symbol, size_usd, NULL, opened_at, NULL", raw)?.ok_or("open_positions 표 없음")?);
+    let mut all: Vec<Raw> = rows(&c, "trades", "engine, symbol, size_usd, pnl_usd, opened_at, closed_at", raw)?.ok_or("no table trades")?;
+    all.extend(rows(&c, "open_positions", "engine, symbol, size_usd, NULL, opened_at, NULL", raw)?.ok_or("no table open_positions")?);
     let from = parse_iso(SINCE)?;
     let mut out = vec![];
     for (engine, symbol, size, pnl, o, z) in all {
@@ -256,9 +256,9 @@ impl Watch<'_> {
         let all = |f: &dyn Fn() -> Got| engines.iter().map(|e| (e.name.clone(), f())).collect();
         if feed(s).is_none() { return all(&|| Got::Unsupported) }      // no replay data: stock engines, manual, unknown names
         let bad = (self.fetch)(s);
-        if !bad.is_empty() { return all(&|| Got::Wait(format!("자료를 못 받음: {}", bad.join(" · ")).chars().take(300).collect())) }      // 모자란 자료로 재생한 결과는 대조가 아니다
+        if !bad.is_empty() { return all(&|| Got::Wait(format!("data not received: {}", bad.join(" · ")).chars().take(300).collect())) }      // a replay on incomplete data is no comparison
         let rep = match stale(self.data, &files(self.cfg, s), self.now) {
-            Ok(old) if !old.is_empty() => return all(&|| Got::Wait(format!("방금 끝난 봉 없음: {}", old.join(", ")))),
+            Ok(old) if !old.is_empty() => return all(&|| Got::Wait(format!("the bar that just ended is missing: {}", old.join(", ")))),
             Err(e) => Err(e),
             _ => (self.replay)(s),
         };
@@ -274,12 +274,12 @@ impl Watch<'_> {
     }
     fn stock(&self, e: &Eng) -> Res<Vec<Item>> {
         let a = e.aux.as_ref().unwrap();
-        if a.status != "ok" || a.state.is_empty() { return Err(format!("엔진이 뜨지 못함({}) — rustbot 기록 확인", a.status)) }      // '불일치 0 = 정상'으로 보이지 않게
-        if a.calendar != "US" || e.bar != DAY { return Err(format!("미국 일봉 엔진만 견준다(달력 {}, 봉 {}초)", a.calendar, e.bar)) }
+        if a.status != "ok" || a.state.is_empty() { return Err(format!("the engine did not start ({}) — look at the rustbot log", a.status)) }      // so that it does not look like '0 differences = fine'
+        if a.calendar != "US" || e.bar != DAY { return Err(format!("only daily US engines are compared (calendar {}, bar {} s)", a.calendar, e.bar)) }
         let p = self.root.join(&a.state);
         if !p.exists() { return Ok(vec![]) }      // 첫 하루가 아직 안 지났다
         let bot = at_engines::spec::read_json(&p)?;
-        if bot["equity_curve"].as_array().ok_or_else(|| format!("{}: equity_curve 없음", a.state))?.is_empty() { return Ok(vec![]) }      // 첫 하루가 아직 안 지났다
+        if bot["equity_curve"].as_array().ok_or_else(|| format!("{}: no equity_curve", a.state))?.is_empty() { return Ok(vec![]) }      // the first day is not over yet
         Ok(compare_equity(&e.name, &bot, &(self.equity)(e, &bot)?))
     }
 
@@ -289,7 +289,7 @@ impl Watch<'_> {
         let mut state = match std::fs::read_to_string(&path) { Ok(t) => js::parse(&t).map_err(|e| format!("{}: {e}", path.display()))?, Err(e) if e.kind() == std::io::ErrorKind::NotFound => obj! {}, Err(e) => return Err(format!("{}: {e}", path.display())) };
         let (first, last) = (!state.get("baselined").is_some_and(J::truthy), state.get("last_bar").cloned().unwrap_or(obj! {}));
         let mut due: Vec<(&str, Vec<&Eng>)> = vec![];
-        let lost: Vec<_> = engines.iter().filter(|e| e.bar <= 0).map(|e| (e.strategy.clone(), format!("{} 의 봉 길이를 모름 — 견주지 못함", e.name))).collect();
+        let lost: Vec<_> = engines.iter().filter(|e| e.bar <= 0).map(|e| (e.strategy.clone(), format!("the bar length of {} is unknown — cannot be compared", e.name))).collect();
         for e in engines {
             let new = bar_no(e, self.now).is_some_and(|b| first || last.get(&e.name).and_then(J::i) != Some(b));
             if !new && force != Some(&e.strategy) { continue }
@@ -331,7 +331,7 @@ impl Watch<'_> {
         let (msgs, state) = alerts(&state, &ok, &waits, &errors);
         let sent: Vec<String> = msgs.iter().filter_map(|m| (self.send)(m).err()).collect();      // 보관함에 적은 뒤에 '알렸다'를 적는다 — 사이에 죽으면 한 번 더 간다(사라지는 것보다 낫다)
         write(&path, &state.with("last_bar", bars))?;
-        if sent.is_empty() { Ok(done) } else { Err(format!("알림 못 남김: {}", sent.join(" · "))) }
+        if sent.is_empty() { Ok(done) } else { Err(format!("could not leave the alert: {}", sent.join(" · "))) }
     }
 }
 fn write(p: &Path, x: &J) -> Res<()> {
@@ -352,13 +352,13 @@ impl Bot<'_> {
         if o.status.success() { return Ok(()) }
         let err = String::from_utf8_lossy(&o.stderr);
         let l: Vec<&str> = err.lines().collect();
-        Err(format!("재생 실패: {}", l[l.len().saturating_sub(5)..].join("\n")))
+        Err(format!("the replay failed: {}", l[l.len().saturating_sub(5)..].join("\n")))
     }
     fn specs(&self, cfg: &Value, strategy: &str, start: i64, end: i64) -> Res<Vec<Value>> {
         let (c, out) = (self.tmp.join("config.json"), self.tmp.join("spec.json"));
         std::fs::write(&c, cfg.to_string()).map_err(|e| e.to_string())?;
         self.call("spec", &[("config", show(&c)), ("data", show(self.data)), ("strategy", strategy.into()), ("start", secs(start)), ("end", secs(end)), ("out", show(&out))])?;
-        match at_engines::spec::read_json(&out)? { Value::Array(v) if v.is_empty() => Err(format!("{strategy}: 재생 명세가 비었음")), Value::Array(v) => Ok(v), one => Ok(vec![one]) }
+        match at_engines::spec::read_json(&out)? { Value::Array(v) if v.is_empty() => Err(format!("{strategy}: the replay spec is empty")), Value::Array(v) => Ok(v), one => Ok(vec![one]) }
     }
     fn replay(&self, spec: &Value, data: &Path, start: i64, end: i64, out: &Path, more: &[(&str, String)]) -> Res<()> {
         let f = self.tmp.join("run.spec.json");
@@ -389,29 +389,29 @@ impl Bot<'_> {
         std::fs::create_dir_all(&wd).map_err(io)?;
         self.replay(&Value::Array(spec), data, start, end, &out, &[("state", show(&wd))])?;
         let text = std::fs::read_to_string(&out).map_err(io)?;
-        let mut rows = text.lines().map(|l| serde_json::from_str::<Value>(l).map_err(|e| format!("재생 결과: {e}"))).collect::<Res<Vec<_>>>()?;
-        let last = rows.pop().filter(|x| x["open_rows"].is_array()).ok_or("재생 결과가 비었음")?;
-        // 보유 구간을 덮지 못한 펀딩 = 조용한 0 → 견주지 않는다
-        let gaps: Vec<String> = last["funding_gaps"].as_object().into_iter().flatten().map(|(k, v)| { let t = |i: usize| v[i].as_i64().map_or("모름".into(), |x| iso_naive(x * 1000)[..16].replace('T', " ")); format!("{k} 자료 끝 {} · 조회 {}", t(0), t(1)) }).collect();
-        if !gaps.is_empty() { return Err(format!("펀딩 자료가 보유 구간을 덮지 못함(그 뒤 펀딩 0 으로 계산됨): {}", gaps.join(", "))) }
+        let mut rows = text.lines().map(|l| serde_json::from_str::<Value>(l).map_err(|e| format!("replay result: {e}"))).collect::<Res<Vec<_>>>()?;
+        let last = rows.pop().filter(|x| x["open_rows"].is_array()).ok_or("the replay result is empty")?;
+        // funding that does not cover the holding = a silent 0 → not compared
+        let gaps: Vec<String> = last["funding_gaps"].as_object().into_iter().flatten().map(|(k, v)| { let t = |i: usize| v[i].as_i64().map_or("unknown".into(), |x| iso_naive(x * 1000)[..16].replace('T', " ")); format!("{k} data ends {} · asked for {}", t(0), t(1)) }).collect();
+        if !gaps.is_empty() { return Err(format!("the funding data does not cover the holding (after it funding counted as 0): {}", gaps.join(", "))) }
         rows.iter().map(|r| (r, true)).chain(last["open_rows"].as_array().unwrap().iter().map(|r| (r, false))).map(|(r, closed)| {
-            let bad = |k: &str| format!("재생 거래에 {k} 없음: {r}");
+            let bad = |k: &str| format!("a replayed trade has no {k}: {r}");
             let (s, n) = (|k: &str| r[k].as_str().ok_or_else(|| bad(k)), |k: &str| r[k].as_f64().ok_or_else(|| bad(k)));
             Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: at(s("opened_at")?)?, closed: if closed { Some(at(s("closed_at")?)?) } else { None }, size: n("size_usd")?, pnl: if closed { Some(n("pnl_usd")?) } else { None } })
         }).collect()
     }
     /// 주식 엔진을 봇과 같은 첫날·처음 금액·현금 이자로 다시 → 지갑. 봇처럼 배당을 현금으로 받는다.
     pub fn wallet(&self, cfg: &Value, e: &Eng, bot: &Value) -> Res<Value> {
-        let (mut cfg, curve) = (cfg.clone(), bot["equity_curve"].as_array().ok_or("지갑에 equity_curve 없음")?);
-        let day = |x: Option<&Value>| x.and_then(|x| x[0].as_str()).ok_or("지갑 날짜 없음".to_string()).and_then(|d| parse_iso(&format!("{d}T00:00:00")));
+        let (mut cfg, curve) = (cfg.clone(), bot["equity_curve"].as_array().ok_or("the wallet has no equity_curve")?);
+        let day = |x: Option<&Value>| x.and_then(|x| x[0].as_str()).ok_or("the wallet has no date".to_string()).and_then(|d| parse_iso(&format!("{d}T00:00:00")));
         let (a, z) = (day(curve.first())?, day(curve.last())?);
         let sec = &mut cfg["equity"][&e.strategy];
-        if !sec.is_object() { return Err(format!("설정에 equity.{} 없음", e.strategy)) }
+        if !sec.is_object() { return Err(format!("the config has no equity.{}", e.strategy)) }
         for (k, v) in [("name", e.name.clone().into()), ("backfill", false.into()), ("enabled", true.into())] { sec[k] = v }
         let dir = self.data.join(sec["data_dir"].as_str().unwrap_or("data/ohlcv").trim_start_matches("data/"));
         let mut spec = self.specs(&cfg, &e.strategy, a, z)?.swap_remove(0);
         let base = std::fs::canonicalize(dir.parent().unwrap()).map_err(|x| format!("{}: {x}", dir.display()))?;
-        let own = |k: &str| bot[k].as_f64().ok_or_else(|| format!("{} 지갑에 {k} 없음", e.name));      // 짐작한 값으로 다시 돌리면 다른 지갑이 된다
+        let own = |k: &str| bot[k].as_f64().ok_or_else(|| format!("the wallet of {} has no {k}", e.name));      // run again with a guessed value it would be another wallet
         for (k, v) in [("initial_capital", own("initial_capital")?.into()), ("floor_apr", own("floor_apr")?.into()), ("data_dir", format!("data/{}", dir.file_name().unwrap().to_string_lossy()).into()), ("pay_dividends", true.into())] { spec[k] = v }
         let out = self.tmp.join("wallet.json");
         self.replay(&spec, &base, a, z, &out, &[])?;
@@ -428,8 +428,8 @@ pub fn main(force: Option<&str>, now: f64) -> Res<()> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let lock = std::fs::File::create(dir.join(".lock")).map_err(|e| format!("{}: {e}", dir.display()))?;
     match lock.try_lock() {
-        Err(std::fs::TryLockError::WouldBlock) => { println!("다른 대조가 도는 중 — 건너뜀"); return Ok(()) }
-        Err(e) => return Err(format!("잠금: {e}")),
+        Err(std::fs::TryLockError::WouldBlock) => { println!("another parity run is going on — skipped"); return Ok(()) }
+        Err(e) => return Err(format!("lock: {e}")),
         Ok(()) => {}
     }
     let (cfg, bin, db) = (at_runtime::yaml::config(&root.join("config.yaml"))?, std::env::var("AT_BOT").unwrap_or_else(|_| "at-bot".into()), data.join("trades.db"));
@@ -449,6 +449,6 @@ pub fn main(force: Option<&str>, now: f64) -> Res<()> {
     let r = roster(&db).and_then(|es| w.run(&es, &db, force));
     std::fs::remove_dir_all(&tmp).ok();      // 임시 폴더 — 남아도 결과와 무관
     let r = r?;
-    if !r.is_empty() { println!("대조 {}개: {}", r.len(), r.iter().map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>().join(", ")) }
+    if !r.is_empty() { println!("{} compared: {}", r.len(), r.iter().map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>().join(", ")) }
     Ok(())
 }

@@ -25,13 +25,13 @@ fn parse(f: File, cols: Cols) -> Res<Vec<Row>> {
     let mut out = vec![];
     for b in ParquetRecordBatchReaderBuilder::try_new(f).and_then(|b| b.build()).map_err(|e| e.to_string())? {
         let b = b.map_err(|e| e.to_string())?;
-        if let Some(x) = b.schema().fields().iter().find(|x| cols.iter().all(|c| c.0 != *x.name())) { return Err(format!("모르는 열 {}", x.name())) }
+        if let Some(x) = b.schema().fields().iter().find(|x| cols.iter().all(|c| c.0 != *x.name())) { return Err(format!("unknown column {}", x.name())) }
         let at = out.len();
         out.resize(at + b.num_rows(), vec![]);
         for (name, kind) in cols {
             let a = b.column_by_name(name);
             let (i, f, s) = (a.and_then(|a| a.as_any().downcast_ref::<Int64Array>()), a.and_then(|a| a.as_any().downcast_ref::<Float64Array>()), a.and_then(|a| a.as_any().downcast_ref::<StringArray>()));
-            if a.is_some() && !matches!((kind, i, f, s), ('i', Some(_), ..) | ('f', _, Some(_), _) | ('s', .., Some(_))) { return Err(format!("열 {name} 의 종류가 다름")) }
+            if a.is_some() && !matches!((kind, i, f, s), ('i', Some(_), ..) | ('f', _, Some(_), _) | ('s', .., Some(_))) { return Err(format!("column {name} is of another type")) }
             for (k, r) in out[at..].iter_mut().enumerate() {
                 r.push(if a.is_none_or(|a| a.is_null(k)) { Cell::No } else if let Some(a) = i { Cell::I(a.value(k)) } else if let Some(a) = f { Cell::F(a.value(k)) } else { Cell::S(s.unwrap().value(k).into()) });
             }
@@ -45,10 +45,10 @@ pub fn read(p: &Path, cols: Cols) -> Res<Vec<Row>> {
     parse(f, cols).or_else(|e| {
         let aside = (0..).map(|n| PathBuf::from(format!("{}.broken{n}", p.display()))).find(|x| !x.exists()).unwrap();
         fs::rename(p, &aside).map_err(|x| format!("{}: {x}", p.display()))?;
-        let say = format!("못 읽는 기록 파일을 옆으로 치우고 새로 시작함: {} — {e}", aside.display());
+        let say = format!("a record file that cannot be read was put aside and a new one started: {} — {e}", aside.display());
         eprintln!("{say}");
         let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        if let Err(x) = crate::alerts::put(&dir.with_file_name("alert_outbox"), at_runtime::ledger::now_s(), "collector", "warning", &say) { eprintln!("알림도 못 남김: {x}") }      // 그래도 기록은 계속한다
+        if let Err(x) = crate::alerts::put(&dir.with_file_name("alert_outbox"), at_runtime::ledger::now_s(), "collector", "warning", &say) { eprintln!("the alert could not be left either: {x}") }      // the recording goes on all the same
         Ok(vec![])
     })
 }

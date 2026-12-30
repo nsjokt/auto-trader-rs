@@ -470,7 +470,7 @@ fn syslog(cx: &Ctx, _: &Pick) -> Res<Value> {
     let row = |t: f64, who: &str, text: String| json!({"at": z(t), "who": who, "level": "info", "text": text, "n": 1});
     let logs = job_logs(cx).unwrap_or_else(|e| { out.push(row(cx.now(), "schedule", format!("could not read the folder of job logs ({e})"))); vec![] });
     out.extend(logs.iter().filter_map(|p| Some(row(mtime(p)?, "schedule", job(name(p).trim_start_matches("scheduler_").trim_end_matches(".log")).into()))));
-    out.extend(led::status(cx)?.iter().filter_map(|(e, d)| Some(row(d["judged_at"].as_f64()?, "Rust", match d["judged_s"].as_f64() { Some(s) => format!("{e} bar decision, {s} s after the close"), None => format!("{e} decision") }))));
+    out.extend(led::status(cx)?.iter().filter_map(|(e, d)| Some(row(d["judged_at"].as_f64()?, "Rust", match d["judged_s"].as_f64() { Some(s) => format!("{e} bar decision, {s} s after the close"), None => format!("decision of {e}") }))));
     out.sort_by(|a, b| b["at"].as_str().cmp(&a["at"].as_str()));
     out.truncate(12);
     Ok(json!({"rows": out}))
@@ -570,7 +570,7 @@ fn s_watch(cx: &Ctx, specs: &Specs) -> Told {
     for n in specs.keys() { st.entry(n.clone()).or_insert(json!({"stale": true, "age_s": 0})); }      // 상태 파일이 아예 없는 엔진도 '멈춤'으로 센다
     let mut bad: Vec<String> = st.iter().filter_map(|(e, d)| {
         let why = if !d["fault"].is_null() || d["stale"] == true { bad_state(d)? } else if !first(d, &["px_bad"]).is_null() { json!("price cut off") } else { bad_state(d)? };
-        Some(format!("{} {}", led::label_of(&seats, e), why.as_str().unwrap_or("state unknown")))
+        Some(format!("{}: {}", led::label_of(&seats, e), why.as_str().unwrap_or("state unknown")))
     }).collect();
     if let Some(w) = manual_watch(cx).0 { bad.push(format!("manual paper orders: {w}")) }
     if !bad.is_empty() { return Ok((Some(false), bad.join(" · "))) }

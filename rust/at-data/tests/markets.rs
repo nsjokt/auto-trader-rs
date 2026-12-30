@@ -193,19 +193,19 @@ fn only_its_own_file_names_a_market() {
 }
 
 /// Lines of at-data's shared code (all but venue/ and source/) that may name a provider or a country: (file, a piece of the line, why). None of them is about the daily bars.
-const MAY_NAME: [(&str, &str, &str); 16] = [
+const MAY_NAME: [(&str, &str, &str); 15] = [
     ("source.rs", "pub mod naver;", "the list of providers"), ("source.rs", "pub mod yahoo;", "the list of providers"),
     ("door.rs", "(\"query1.finance.yahoo.com\", p)", "the limit of an address is written where every limit is"), ("door.rs", "(\"api.stock.naver.com\", p)", "a limit"), ("door.rs", "(\"api.stock.naver.com\", \"marketindex", "a limit"),
     ("door.rs", "야후는 늘 전 기간", "how long to wait after an answer of almost 1 MB"), ("door.rs", "const YAHOO_MAX_S", "the same"), ("door.rs", "a.url.contains(\"yahoo\")", "the same"),
-    ("price.rs", "달러/원: 네이버", "the exchange rate"), ("price.rs", "환율 네이버 실패", "the exchange rate"),
+    ("price.rs", "달러/원: 네이버", "the exchange rate"), ("price.rs", "exchange rate, Naver failed", "the exchange rate"),
     ("archive.rs", "//! 지나가면 다시 못 받는 자료", "the archive of named data sets: intraday bars of US stocks and the dollar in won"), ("archive.rs", "야후", "the archive"), ("archive.rs", "yahoo", "the archive"),
-    ("archive.rs", "venue::us as cal", "the archive"), ("archive.rs", "LLM 미국 장부", "the archive"), ("archive.rs", "미국 장중 봉", "the archive"),
+    ("archive.rs", "venue::us as cal", "the archive"), ("archive.rs", "LLM 미국 장부", "the archive"),
 ];
 /// Lines (comments too) that name a provider or a country and have no reason to. used = the entries of MAY_NAME that were needed.
 fn providers_named(file: &str, text: &str, used: &mut BTreeSet<usize>) -> Vec<String> {
     let stems = |d: &str| files(&src(d)).iter().map(|f| f.trim_end_matches(".rs").rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
-    let mut words: Vec<String> = stems("at-data/src/source").into_iter().chain(["야후", "네이버", "korea", "america"].map(String::from)).collect();
-    for p in Place::ALL { if let Some(s) = p.stocks() { words.extend([format!("place::{p:?}"), format!("venue::{p:?}"), s.country().into(), s.zone().into(), format!("{:?}", p.calendar_id()), format!("{:?}", p.id().venue), format!("{:?}", p.folder().0)]) } }
+    let mut words: Vec<String> = stems("at-data/src/source").into_iter().chain(["야후", "네이버", "한국", "미국", "korea", "america"].map(String::from)).collect();
+    for p in Place::ALL { if let Some(s) = p.stocks() { words.extend([format!("place::{p:?}"), format!("venue::{p:?}"), format!("{:?}", s.country()), s.zone().into(), format!("{:?}", p.calendar_id()), format!("{:?}", p.id().venue), format!("{:?}", p.folder().0)]) } }
     let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
     text.lines().enumerate().filter(|(_, l)| { let l = l.to_lowercase(); words.iter().any(|w| l.contains(w.as_str())) }).filter(|(_, l)| {
         let ok: Vec<usize> = MAY_NAME.iter().enumerate().filter(|(_, m)| m.0 == file && l.contains(m.1)).map(|x| x.0).collect();

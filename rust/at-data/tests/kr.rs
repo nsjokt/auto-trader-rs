@@ -92,10 +92,10 @@ fn an_old_malformed_bar_is_left_out_and_told_a_new_one_waits() {
     let a = store(&mut w, &s, &y, from, done(2024, 10, 17)).unwrap();
     assert_eq!((a.added, a.rejected), (2, 0), "the good days before it are kept");
     let a = store(&mut w, &s, &y, from, done(2024, 10, 17)).unwrap();
-    assert!((a.added, a.rejected) == (0, 4) && a.why.contains("2024-10-14") && a.why.contains("고가·저가 어긋남"), "it may still be corrected: {a:?}");
+    assert!((a.added, a.rejected) == (0, 4) && a.why.contains("2024-10-14") && a.why.contains("high and low out of line"), "it may still be corrected: {a:?}");
     let later = done(2024, 11, 14);      // its open is more than 30 days ago now
     let a = store(&mut w, &s, &y, from, later).unwrap();
-    assert!((a.added, a.rejected) == (3, 1) && a.why.contains("2024-10-14") && a.why.contains("고가·저가 어긋남"), "{a:?}");
+    assert!((a.added, a.rejected) == (3, 1) && a.why.contains("2024-10-14") && a.why.contains("high and low out of line"), "{a:?}");
     assert_eq!(w.read(&s).unwrap().iter().map(|r| iso(cal().day_of(r.open_time))[8..].to_string()).collect::<Vec<_>>(), ["10", "11", "15", "16", "17"]);
     assert_eq!(store(&mut w, &s, &y, from, later).unwrap(), Default::default());      // told once
 }
@@ -178,10 +178,10 @@ fn the_bar_of_today_is_kept_when_it_is_final_under_the_name_the_chart_reads() {
 fn an_answer_that_is_not_whole_changes_nothing_and_is_told() {
     let edit = |f: &dyn Fn(&mut Value)| { let mut v = source("005930.KS", &[day(2026, 12, 28), day(2026, 12, 29)]); f(&mut v["chart"]["result"][0]); ok(v) };
     let cases: [(&str, Raw); 10] = [
-        ("HTTP 500", Raw { status: 500, body: b"{}".to_vec(), ..Default::default() }), ("일봉이 아님", ok(json!({}))), ("일봉이 아님", ok(json!({"chart": {"error": null, "result": []}}))), ("timestamp", edit(&|r| r["timestamp"] = Value::Null)),
-        ("길이", edit(&|r| { r["indicators"]["quote"][0]["close"].as_array_mut().unwrap().pop(); })), ("Asia/Tokyo", edit(&|r| r["meta"]["exchangeTimezoneName"] = json!("Asia/Tokyo"))),
-        ("USD", edit(&|r| r["meta"]["currency"] = json!("USD"))), ("다른 종목", edit(&|r| r["meta"]["symbol"] = json!("005930.KQ"))), ("가격 열", edit(&|r| r["indicators"]["adjclose"] = Value::Null)),
-        ("확정된 일봉이 없는 답", ok(source("005930.KS", &[]))),
+        ("HTTP 500", Raw { status: 500, body: b"{}".to_vec(), ..Default::default() }), ("not daily bars of", ok(json!({}))), ("not daily bars of", ok(json!({"chart": {"error": null, "result": []}}))), ("timestamp", edit(&|r| r["timestamp"] = Value::Null)),
+        ("differ in length", edit(&|r| { r["indicators"]["quote"][0]["close"].as_array_mut().unwrap().pop(); })), ("Asia/Tokyo", edit(&|r| r["meta"]["exchangeTimezoneName"] = json!("Asia/Tokyo"))),
+        ("USD", edit(&|r| r["meta"]["currency"] = json!("USD"))), ("another symbol", edit(&|r| r["meta"]["symbol"] = json!("005930.KQ"))), ("price column", edit(&|r| r["indicators"]["adjclose"] = Value::Null)),
+        ("the answer has no finished daily bar", ok(source("005930.KS", &[]))),
     ];
     for (what, answer) in cases {
         at(done(2026, 12, 29));
@@ -198,7 +198,7 @@ fn an_answer_that_is_not_whole_changes_nothing_and_is_told() {
     assert_eq!((last(&w).unwrap(), w.stat(&key(ID, "1d"))["stale"].clone()), ("2026-12-28".into(), json!(false)));
     at(now() + 1);
     assert_eq!(w.stat(&key(ID, "1d"))["stale"], true);
-    assert!(w.s.alerts(now()).iter().any(|a| a.contains(ID) && a.contains("봉 지연")));
+    assert!(w.s.alerts(now()).iter().any(|a| a.contains(ID) && a.contains("bars are late")));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn a_bar_on_a_closed_day_is_told_and_the_others_are_stored() {
     w.step();
     let (s, l) = (w.stat(&key(ID, "1d")), w.s.alerts(now()));
     assert!(last(&w).unwrap() == "2026-12-29" && s["last_error"].as_str().unwrap().contains("2026-12-25"), "{s}");
-    assert!(l.len() == 1 && l[0].contains(ID) && l[0].contains("2026-12-25") && l[0].contains("휴장일 표"), "{l:?}");
+    assert!(l.len() == 1 && l[0].contains(ID) && l[0].contains("2026-12-25") && l[0].contains("holiday table"), "{l:?}");
     assert!(!w.bars(&key(ID, "1d")).iter().any(|b| cal().day_of(b[0].as_i64().unwrap()) == day(2026, 12, 25)));
     assert!(w.s.alerts(now()).is_empty(), "told once");
 }
@@ -225,14 +225,14 @@ fn the_end_of_the_table_is_told_a_month_before_and_makes_the_series_late_after()
     assert_eq!((w.s.alerts(t - 1), stale()), (vec![], json!(false)));
     at(t);
     let l = w.s.alerts(t);
-    assert!(l.len() == 1 && l[0].contains("한국") && l[0].contains("2027-12-31") && w.s.alerts(t).is_empty(), "{l:?}");
+    assert!(l.len() == 1 && l[0].contains("Korea") && l[0].contains("2027-12-31") && w.s.alerts(t).is_empty(), "{l:?}");
     at(done(2027, 12, 30));
     w.step();
     at(kst(2027, 12, 31, 23, 59));
     assert_eq!((last(&w).unwrap(), stale(), w.s.alerts(now())), ("2027-12-30".into(), json!(false), vec![]));
     at(kst(2028, 1, 1, 0, 0));
     let l = w.s.alerts(now());
-    assert!(stale() == true && l.len() == 2 && l.iter().any(|a| a.contains("끝났음")) && l.iter().any(|a| a.contains("봉 지연")), "{l:?}");
+    assert!(stale() == true && l.len() == 2 && l.iter().any(|a| a.contains("ended")) && l.iter().any(|a| a.contains("bars are late")), "{l:?}");
 }
 
 /// One source, two countries: they share its quota and its rest, and neither hides the other in what is shown.
@@ -259,7 +259,7 @@ fn two_countries_share_one_source() {
     assert_eq!(w.step(), Vec::<String>::new());
     assert_eq!(w.s.venues()["yahoo"]["paused"], true);
     let l = w.s.alerts(now());
-    assert!(l.iter().filter(|a| a.contains("쉬는 중")).count() == 1, "{l:?}");
+    assert!(l.iter().filter(|a| a.contains("resting")).count() == 1, "{l:?}");
 }
 
 #[test]

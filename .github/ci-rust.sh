@@ -6,7 +6,7 @@ for c in at-*/; do
   c=${c%/}; pick=(--lib --bins)
   for f in "$c"/tests/*.rs; do
     [ -e "$f" ] || continue
-    if grep -qE 'data/snapshots|equals?_golden\(' "$f" && ! grep -q '^//! CI 에서도 돈다' "$f"; then echo "뺌 $f"; else pick+=(--test "$(basename "$f" .rs)"); fi
+    if grep -qE 'data/snapshots|equals?_golden\(' "$f" && ! grep -q '^//! CI 에서도 돈다' "$f"; then echo "left out $f"; else pick+=(--test "$(basename "$f" .rs)"); fi
   done
   [ -e "$c/src/lib.rs" ] || pick=("${pick[@]/--lib}")
   cargo test --release --locked --no-fail-fast -p "$c" ${pick[@]} || bad=1

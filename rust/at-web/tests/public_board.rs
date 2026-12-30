@@ -141,6 +141,18 @@ fn an_empty_wallet_list_is_normal_only_before_the_first_trade() {
     assert_eq!(check(&d), warned, "the ledger cannot be read");
 }
 
+/// The board shows a strategy's own name in the chosen language.
+#[test]
+fn the_names_of_the_strategies_come_with_their_languages() {
+    let r = app(&folder("names")).handle(&Req { method: "GET".into(), path: "/api/v2/names".into(), query: vec![], headers: vec![("host".into(), "dashboard:8000".into())], body: vec![], peer: [127, 0, 0, 1].into() });
+    let Body::Bytes(b) = &r.body else { panic!("no body") };
+    let v: Value = serde_json::from_slice(b).unwrap();
+    assert_eq!((r.status, &v["Trend satellite"]), (200, &json!({"ko": "추세 위성"})));      // no "en": the key is the English name
+    let named = at_engines::registry::strategies().iter().filter(|s| s.about.iter().any(|a| !a.3.is_empty())).count();
+    assert_eq!(v["manual paper orders"], json!({"ko": "수동 모의 주문"}));
+    assert_eq!(v.as_object().unwrap().len(), named + 1);      // one without a name of its own is left out, the others are all there
+}
+
 /// What the server writes is English, with an operating folder and with an empty one. Korean travels only where the Korean screen reads it: `about.ko`.
 #[test]
 fn no_answer_of_the_server_holds_korean() {
@@ -148,7 +160,7 @@ fn no_answer_of_the_server_holds_korean() {
         match v {
             Value::String(s) if s.chars().any(|c| ('가'..='힣').contains(&c)) => out.push(format!("{at}: {s}")),
             Value::Array(l) => l.iter().for_each(|x| korean(x, at, out)),
-            Value::Object(m) => for (k, x) in m { if !at.ends_with(".about") || k != "ko" { korean(x, &format!("{at}.{k}"), out) } },
+            Value::Object(m) => for (k, x) in m { if k != "ko" || !(at.ends_with(".about") || at.starts_with("/api/v2/names")) { korean(x, &format!("{at}.{k}"), out) } },
             _ => {}
         }
     }

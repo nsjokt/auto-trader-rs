@@ -6,10 +6,9 @@ import ConfirmBox from '../components/ConfirmBox';
 import Lost from '../components/Lost';
 import { groupForView, type OpsItem } from '../lib/ops';
 import { signed } from '../lib/format';
-import { named } from '../lib/strategy';
 import { kst } from '../lib/time';
 import { ko } from '../board/lib';
-import { msg, t } from '../i18n';
+import { msg, srv, t } from '../i18n';
 import * as P from '../board/panels';
 import Term from '../components/Term';
 
@@ -37,8 +36,8 @@ function Row({ i, explain = false }: { i: OpsItem; explain?: boolean }) {
   return (
     <div className="row">
       <span className={`dotl ${i.level}`} />
-      <span className="sec muted">{i.section}</span>
-      <span><b>{i.key.startsWith('parity:') ? <Term k="parity">{i.label}</Term> : i.label}</b> <span className="detail">{i.detail}</span>{m && <span className="mean">{m}</span>}</span>
+      <span className="sec muted">{srv(i.section)}</span>
+      <span><b>{i.key.startsWith('parity:') ? <Term k="parity">{srv(i.label)}</Term> : srv(i.label)}</b> <span className="detail">{srv(i.detail)}</span>{m && <span className="mean">{m}</span>}</span>
       <span className="at muted">{i.at && i.at.length > 10 ? kst(i.at) : i.at ?? ''}</span>
     </div>
   );
@@ -77,7 +76,7 @@ export default function OpsPage() {
   const [confirm, setConfirm] = useState<null | { engine: string; act: 'pause' | 'resume' }>(null);
   const d = ops.data;
   if (!d) return <div className="ops"><div className={`panel ${ops.isError ? 'down' : 'muted'}`}>
-    {ops.isError ? `${t('Could not load the ops status — retrying in 10 seconds')} (${(ops.error as Error).message})` : t('Loading…')}</div></div>;
+    {ops.isError ? `${t('Could not load the ops status — retrying in 10 seconds')} (${srv((ops.error as Error).message)})` : t('Loading…')}</div></div>;
   const g = groupForView(d.items);
   const reason = (e: string) => d.items.find(i => i.key === `engine:${e}`)?.detail ?? '';
   return (
@@ -94,7 +93,7 @@ export default function OpsPage() {
           <b>{t('To check')} {g.problems.length}</b>
           {g.problems.length ? g.problems.map(i => <Row key={i.key} i={i} explain />) : <div className="muted">{t('none — all OK')}</div>}
         </div>
-        <details className="panel okbox"><summary>{t('{n} OK', { n: g.ok.length })}<div className="muted">{g.ok.slice(0, 8).map(i => i.label).join(' · ')}{g.ok.length > 8 ? ' …' : ''}</div></summary>{g.ok.map(i => <Row key={i.key} i={i} />)}</details>
+        <details className="panel okbox"><summary>{t('{n} OK', { n: g.ok.length })}<div className="muted">{g.ok.slice(0, 8).map(i => srv(i.label)).join(' · ')}{g.ok.length > 8 ? ' …' : ''}</div></summary>{g.ok.map(i => <Row key={i.key} i={i} />)}</details>
         <div className="board oprog"><P.Programs /></div>
       </div>
       <div className="obot">
@@ -103,8 +102,8 @@ export default function OpsPage() {
           <table><thead><tr><th>{t('Engine')}</th><th>{t('State')}</th><th className="hide-sm"><Term k="parity">{t('Parity')}</Term></th><th /></tr></thead><tbody>
             {(engs.data?.engines ?? []).map(e => (
               <tr key={e.engine}>
-                <td>{named(e.label, e)}<div className="muted hide-sm" style={{ fontSize: 11 }}>{e.engine}</div></td>
-                <td className={e.status === 'paused' || e.error ? 'down' : ''}>{e.error ? `${t('unreadable')} — ${e.error}` : e.status === 'paused' ? reason(e.engine) : ko(e.status)}</td>
+                <td>{srv(e.label)}<div className="muted hide-sm" style={{ fontSize: 11 }}>{e.engine}</div></td>
+                <td className={e.status === 'paused' || e.error ? 'down' : ''}>{e.error ? `${t('unreadable')} — ${srv(e.error)}` : e.status === 'paused' ? srv(reason(e.engine)) : ko(e.status)}</td>
                 <td className="hide-sm">{ko(e.parity_badge)}</td>
                 <td>{e.controllable && e.status !== 'off' &&
                   <button onClick={() => setConfirm({ engine: e.engine, act: e.status === 'paused' ? 'resume' : 'pause' })}>
@@ -114,7 +113,7 @@ export default function OpsPage() {
         </div>
         <EquityPanel />
         <div className="panel"><b>{t('Error lines in the last 24 hours')}</b>
-          {d.errors_24h.length > 0 ? <pre>{d.errors_24h.join('\n')}</pre> : <div><b style={{ fontSize: 22 }}>{t('{n} lines', { n: 0 })}</b><div className="muted">{t('When something goes wrong, the lines show up here as they are.')}</div></div>}</div>
+          {d.errors_24h.length > 0 ? <pre>{d.errors_24h.map(srv).join('\n')}</pre> : <div><b style={{ fontSize: 22 }}>{t('{n} lines', { n: 0 })}</b><div className="muted">{t('When something goes wrong, the lines show up here as they are.')}</div></div>}</div>
       </div>
       {g.gray.length > 0 && <details className="panel"><summary className="muted">{t('{n} unmonitored', { n: g.gray.length })}</summary>
         {g.gray.map(i => <Row key={i.key} i={i} />)}</details>}

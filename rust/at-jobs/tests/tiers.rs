@@ -15,12 +15,12 @@ fn net(url: &str) -> Res<(u16, String)> {
 fn shape_order_and_kept_venues() {
     let p = std::env::temp_dir().join(format!("at_tiers_{}.json", std::process::id()));
     let read = || serde_json::from_slice::<Value>(&std::fs::read(&p).unwrap()).unwrap();
-    let old = json!({"binance": {"LINKUSDT": [[0.0, 5000.0, 0.0065, 0.0]]}, "okx": {"ETHUSDT": [[0.0, 1.0, 0.5, 0.0]]}, "source": {"binance": "testnet"}, "updated_at": {"binance": "옛날", "okx": "옛날"}, "fetched_at": "옛날"});
+    let old = json!({"binance": {"LINKUSDT": [[0.0, 5000.0, 0.0065, 0.0]]}, "okx": {"ETHUSDT": [[0.0, 1.0, 0.5, 0.0]]}, "source": {"binance": "testnet"}, "updated_at": {"binance": "old", "okx": "old"}, "fetched_at": "old"});
     std::fs::write(&p, old.to_string()).unwrap();
     run(&p, NOW, &net).unwrap();
     let new = read();
     let at = "2026-12-26T00:00:00+00:00";
-    assert_eq!((&new["binance"], &new["source"], &new["updated_at"], &new["fetched_at"]), (&old["binance"], &old["source"], &json!({"binance": "옛날", "okx": at, "bybit": at}), &json!(at)));
+    assert_eq!((&new["binance"], &new["source"], &new["updated_at"], &new["fetched_at"]), (&old["binance"], &old["source"], &json!({"binance": "old", "okx": at, "bybit": at}), &json!(at)));
     assert_eq!(new["okx"], json!({"ETHUSDT": [[0.0, 100.0, 0.004, 0.0], [1001.0 * 0.1, 200.0, 0.01, 0.0]], "SOLUSDT": [[0.0, 1000.0, 0.004, 0.0], [1001.0, 2000.0, 0.01, 0.0]], "BTCUSDT": [[0.0, 1000.0, 0.004, 0.0], [1001.0, 2000.0, 0.01, 0.0]]}));
     assert_eq!(new["bybit"]["SOLUSDT"], json!([[0.0, 200.0, 0.005, 0.0], [200.0, 300.0, 0.02, 4.0]]));
 
@@ -30,7 +30,7 @@ fn shape_order_and_kept_venues() {
         "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"0\", \"maxSz\": \"5\", \"mmr\": \"0.2\"}, {\"minSz\": \"5\", \"maxSz\": \"9\", \"mmr\": \"0.1\"}]}"] {
         std::fs::write(&p, old.to_string()).unwrap();
         let e = run(&p, NOW, &|u| if u.contains("okx") { Ok((200, bad.into())) } else { net(u) }).unwrap_err();
-        assert!(e.contains("okx: ") && read()["okx"] == old["okx"] && read()["updated_at"] == json!({"binance": "옛날", "okx": "옛날", "bybit": at}), "{e}");
+        assert!(e.contains("okx: ") && read()["okx"] == old["okx"] && read()["updated_at"] == json!({"binance": "old", "okx": "old", "bybit": at}), "{e}");
     }
     std::fs::write(&p, old.to_string()).unwrap();
     assert!(run(&p, NOW, &|_| Ok((503, String::new()))).is_err() && read() == old);

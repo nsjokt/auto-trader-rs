@@ -16,7 +16,7 @@ fn start(l: Limits, f: impl Fn(Req) -> Resp + Send + Sync + 'static) -> u16 {
 }
 /// 요청을 그대로 되돌려 주는 서버.
 fn echo(l: Limits) -> u16 {
-    start(l, |q| if q.path == "/panic" { panic!("시험용 패닉") } else { Resp::json(200, &json!({"m": q.method, "p": q.path, "q": q.query, "h": q.headers, "n": q.body.len(), "b": String::from_utf8_lossy(&q.body[..q.body.len().min(99)])})) })
+    start(l, |q| if q.path == "/panic" { panic!("panic for the test") } else { Resp::json(200, &json!({"m": q.method, "p": q.path, "q": q.query, "h": q.headers, "n": q.body.len(), "b": String::from_utf8_lossy(&q.body[..q.body.len().min(99)])})) })
 }
 fn open(port: u16) -> TcpStream { let s = TcpStream::connect(("127.0.0.1", port)).unwrap(); s.set_read_timeout(Some(Duration::from_secs(20))).unwrap(); s }
 fn rest(mut s: &TcpStream) -> String { let mut b = vec![]; let _ = s.read_to_end(&mut b); String::from_utf8_lossy(&b).into() }
@@ -45,7 +45,7 @@ fn body_over_cap_refused_before_read() {
     let post = |path: &str| {
         let (mut s, mut b) = (open(p), String::new());
         s.write_all(format!("POST {path} HTTP/1.1\r\nContent-Length: 70000\r\n\r\n{body}").as_bytes()).unwrap();
-        s.read_to_string(&mut b).expect("답 뒤에 연결이 강제로 끊기면 답이 사라질 수 있다");
+        s.read_to_string(&mut b).expect("if the connection is cut hard after the answer, the answer can vanish");
         b
     };
     assert_eq!(code(&post("/x")), 413);
@@ -108,7 +108,7 @@ fn queue_full_503() {
 fn handler_panic_isolated() {
     let p = echo(Limits { workers: 1, ..small() });
     let r = get(p, "/panic");
-    assert!(code(&r) == 500 && !r.contains("시험용"), "{r}");
+    assert!(code(&r) == 500 && !r.contains("for the test"), "{r}");
     assert_eq!(code(&get(p, "/")), 200);
 }
 

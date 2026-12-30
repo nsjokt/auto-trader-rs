@@ -32,7 +32,7 @@ pub struct Sym { pub sig: Bars, pub path: Bars, pub next: Vec<usize>, pub per: u
 #[derive(Clone, Debug, PartialEq)]
 pub enum No { NotFor(String), Missing(String), Bad(String) }
 
-pub fn secs(tf: &str) -> Res<f64> { Ok(match tf { "1h" => 3600.0, "2h" => 7200.0, "4h" => 14400.0, "8h" => 28800.0, "1d" => 86400.0, _ => return Err(format!("모르는 주기 {tf}(1h·2h·4h·8h·1d)")) }) }
+pub fn secs(tf: &str) -> Res<f64> { Ok(match tf { "1h" => 3600.0, "2h" => 7200.0, "4h" => 14400.0, "8h" => 28800.0, "1d" => 86400.0, _ => return Err(format!("unknown interval {tf} (1h·2h·4h·8h·1d)")) }) }
 
 fn file(venue: &str, market: &str, base: &str, tf: &str) -> Option<String> {
     Some(match (venue, market) {
@@ -45,20 +45,20 @@ fn file(venue: &str, market: &str, base: &str, tf: &str) -> Option<String> {
 /// 봉 파일 하나를 적힌 그대로. 아직 안 끝난 봉은 뺀다.
 fn raw(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     let mut c = read_cols(f, &COLS)?.into_iter();
-    let mut next = || c.next().ok_or_else(|| format!("{}: 열 없음", f.display()));
-    let t: Vec<f64> = next()?.i().map_err(|e| format!("{}: 봉이 하나도 없거나 시각에 빈 칸({e})", f.display()))?.into_iter().map(|x| x.div_euclid(1000) as f64 / 1e6).collect();
+    let mut next = || c.next().ok_or_else(|| format!("{}: no column", f.display()));
+    let t: Vec<f64> = next()?.i().map_err(|e| format!("{}: not one bar, or an empty time ({e})", f.display()))?.into_iter().map(|x| x.div_euclid(1000) as f64 / 1e6).collect();
     let mut b = Bars { tf, t, o: next()?.f()?, h: next()?.f()?, l: next()?.f()?, c: next()?.f()?, v: next()?.f()?, ..Default::default() };
     b.cut(b.t.partition_point(|t| t + tf <= now));
-    if b.t.is_empty() { return Err(format!("{}: 끝난 봉이 없음", f.display())) }
+    if b.t.is_empty() { return Err(format!("{}: no closed bar", f.display())) }
     Ok(b)
 }
 /// 봉의 결함 전부: 시각이 뒤집힘·되풀이·간격이 안 맞음, 이상한 값.
 fn faults(b: &Bars) -> Vec<String> {
     let (tf, at) = (b.tf, |t: f64| iso_naive((t * 1e6) as i64));
-    let mut out: Vec<String> = b.t.windows(2).filter(|w| w[1] - w[0] < tf || (w[1] - w[0]) % tf != 0.0).map(|w| format!("봉 시각이 뒤집혔거나 간격이 안 맞음 {} → {}", at(w[0]), at(w[1]))).collect();
+    let mut out: Vec<String> = b.t.windows(2).filter(|w| w[1] - w[0] < tf || (w[1] - w[0]) % tf != 0.0).map(|w| format!("bar times go back or the gap is wrong {} → {}", at(w[0]), at(w[1]))).collect();
     for i in 0..b.t.len() {
         let [o, h, l, c, v] = b.row(i);
-        if !([o, h, l, c].iter().all(|x| x.is_finite() && *x > 0.0) && v.is_finite() && v >= 0.0 && h >= o.max(c) && l <= o.min(c)) { out.push(format!("{} 봉의 값이 이상함 {:?}", at(b.t[i]), b.row(i))) }
+        if !([o, h, l, c].iter().all(|x| x.is_finite() && *x > 0.0) && v.is_finite() && v >= 0.0 && h >= o.max(c) && l <= o.min(c)) { out.push(format!("odd values in bar {} {:?}", at(b.t[i]), b.row(i))) }
     }
     out
 }
@@ -91,16 +91,16 @@ fn find(data: &Path, venue: &str, market: &str, base: &str, tf: &str) -> Result<
         let have = columns(&data.join(&f)).map_err(No::Bad)?;
         if COLS.iter().all(|c| have.iter().any(|h| h == c)) { return Ok((f, s)) }
     }
-    Err(No::Missing(format!("{venue}/{market} {base} {tf} 봉(또는 더 짧은 봉) 없음")))
+    Err(No::Missing(format!("{venue}/{market} {base} no {tf} bars (nor shorter ones)")))
 }
 
 /// 무기한의 펀딩 이력(ms, 요율) — 자기 이력이 시작하기 전은 binance 것.
 pub(crate) fn funding(data: &Path, venue: &str, base: &str) -> Result<Vec<(i64, f64)>, No> {
     let (real, all) = (data.join(format!("futures/{}_{base}USDT_funding.parquet", venue.to_uppercase())), data.join(format!("futures/{base}USDT_funding_full.parquet")));
-    if !all.exists() || (venue != "binance" && !real.exists()) { return Err(No::Missing(format!("{venue} {base} 펀딩 이력 없음"))) }
-    let fund = read_funding(&real, &all).map_err(|e| No::Bad(format!("{venue} {base} 펀딩 이력: {e}")))?;
-    if fund.is_empty() { return Err(No::Bad(format!("{venue} {base} 펀딩 이력이 비었음"))) }
-    if let Some(w) = fund.windows(2).find(|w| !(MIN_MS..=FUND_S as i64 * 1000 + MIN_MS).contains(&(w[1].0 - w[0].0))) { return Err(No::Bad(format!("{venue} {base} 펀딩 이력이 겹치거나 비었음: {} → {}", iso_naive(w[0].0 * 1000), iso_naive(w[1].0 * 1000)))) }
+    if !all.exists() || (venue != "binance" && !real.exists()) { return Err(No::Missing(format!("{venue} {base} no funding history"))) }
+    let fund = read_funding(&real, &all).map_err(|e| No::Bad(format!("{venue} {base} funding history: {e}")))?;
+    if fund.is_empty() { return Err(No::Bad(format!("{venue} {base} the funding history is empty"))) }
+    if let Some(w) = fund.windows(2).find(|w| !(MIN_MS..=FUND_S as i64 * 1000 + MIN_MS).contains(&(w[1].0 - w[0].0))) { return Err(No::Bad(format!("{venue} {base} the funding history overlaps or has a hole: {} → {}", iso_naive(w[0].0 * 1000), iso_naive(w[1].0 * 1000)))) }
     Ok(fund)
 }
 
@@ -109,14 +109,14 @@ pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, pa
     let (f, step) = find(data, venue, market, base, if path.is_empty() { tf } else { path })?;
     let (raw, want) = (read(&data.join(&f), step, now).map_err(No::Bad)?, secs(tf).map_err(No::Bad)?);
     let bytes = std::fs::read(data.join(&f)).map_err(|e| No::Bad(format!("{f}: {e}")))?;
-    let mut print = format!("{f} {}봉 마지막 {} sha1 {}", raw.t.len(), iso_naive((raw.t[raw.t.len() - 1] * 1e6) as i64), &at_ops::settle::sha1(&bytes).map_err(No::Bad)?[..12]);
+    let mut print = format!("{f} {} bars last {} sha1 {}", raw.t.len(), iso_naive((raw.t[raw.t.len() - 1] * 1e6) as i64), &at_ops::settle::sha1(&bytes).map_err(No::Bad)?[..12]);
     let mut fund = vec![];
     if market == "perp" {
         fund = funding(data, venue, base)?;
-        print += &format!(" · 펀딩 {}회 마지막 {}{}", fund.len(), iso_naive(fund[fund.len() - 1].0 * 1000), if venue == "binance" { "" } else { "(자기 이력이 시작하기 전은 binance 것)" });
+        print += &format!(" · funding {} times last {}{}", fund.len(), iso_naive(fund[fund.len() - 1].0 * 1000), if venue == "binance" { "" } else { " (binance's before its own history starts)" });
     }
     let gone = raw.gone();
-    if gone > 0 { print += &format!(" · 빠진 봉 {gone}") }
+    if gone > 0 { print += &format!(" · missing bars {gone}") }
     build(raw, want, !path.is_empty(), &fund, print)
 }
 
@@ -125,7 +125,7 @@ pub fn build(mut raw: Bars, tf: f64, split: bool, fund: &[(i64, f64)], print: St
     let step = raw.tf;
     if let Some(x) = fund.last() { let z = x.0 as f64 / 1000.0; raw.cut(raw.t.partition_point(|t| t + step <= (z / 3600.0).floor() * 3600.0 + FUND_S)) }      // 정산 이력이 끝난 뒤를 펀딩 0 으로 치지 않는다
     let mut sig = if tf > step { merge(&raw, tf) } else { raw.clone() };
-    if sig.t.len() < 2 { return Err(No::Bad(format!("{print}: 쓸 수 있는 봉이 {}개뿐", sig.t.len()))) }
+    if sig.t.len() < 2 { return Err(No::Bad(format!("{print}: only {} usable bars", sig.t.len()))) }
     let before = |t: f64, same: bool| fund.partition_point(|x| { let s = x.0 as f64 / 1000.0; s < t || (same && s == t) });
     sig.rate = sig.t.iter().map(|t| match before(t + tf, false) { 0 => f64::NAN, n => fund[n - 1].1 }).collect();
     let mut path = if split { Bars { tf: step, ..Default::default() } } else { sig.clone() };
@@ -172,7 +172,7 @@ impl Item { pub fn fails(&self) -> bool { self.state == "defect" || self.judged 
 
 /// 빈 목록 = 전부. 종목을 고르면 그 종목만, 전부 판정한다.
 pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers: usize, now: f64) -> Res<Vec<Item>> {
-    for (l, all) in [(venues, PLACES.map(|p| p.0).to_vec()), (markets, PLACES.map(|p| p.1).to_vec()), (tfs, TFS.to_vec())] { if let Some(x) = l.iter().find(|x| !all.contains(&x.as_str())) { return Err(format!("모르는 거래소·시장·주기 {x:?}")) } }
+    for (l, all) in [(venues, PLACES.map(|p| p.0).to_vec()), (markets, PLACES.map(|p| p.1).to_vec()), (tfs, TFS.to_vec())] { if let Some(x) = l.iter().find(|x| !all.contains(&x.as_str())) { return Err(format!("unknown exchange, market or interval {x:?}")) } }
     let on = |l: &[String], x: &str| l.is_empty() || l.iter().any(|y| y == x);
     let mut names = vec![];
     for d in ["ohlcv", "futures"] { names.extend(at_ops::ls(&data.join(d))?.iter().map(|p| format!("{d}/{}", p.file_name().unwrap_or_default().to_string_lossy()))) }
@@ -185,26 +185,26 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
     let mut jobs = vec![];
     for (v, m) in PLACES.into_iter().filter(|p| on(venues, p.0) && on(markets, p.1)) {
         for tf in TFS.into_iter().filter(|t| on(tfs, t)) { jobs.extend(who(file(v, m, "*", tf).unwrap_or_default()).into_iter().map(|b| (v, m, tf, b))) }
-        if m == "perp" { jobs.extend(who(if v == "binance" { "futures/*USDT_funding_full.parquet".into() } else { format!("futures/{}_*USDT_funding.parquet", v.to_uppercase()) }).into_iter().map(|b| (v, m, "펀딩", b))) }
+        if m == "perp" { jobs.extend(who(if v == "binance" { "futures/*USDT_funding_full.parquet".into() } else { format!("futures/{}_*USDT_funding.parquet", v.to_uppercase()) }).into_iter().map(|b| (v, m, "funding", b))) }
     }
-    if jobs.is_empty() { return Err("볼 자료가 없음 — 거래소와 시장이 맞는지".into()) }
-    Ok(crate::matrix::spread("자료 점검", workers, &jobs, |(v, m, tf, b)| {
+    if jobs.is_empty() { return Err("no data to look at — check exchange and market".into()) }
+    Ok(crate::matrix::spread("data check", workers, &jobs, |(v, m, tf, b)| {
         let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || WATCH.contains(&b.as_str()) };
         let look = |i: &mut Item| -> Result<f64, No> {
-            if *tf == "펀딩" { i.file = if *v == "binance" { format!("futures/{b}USDT_funding_full.parquet") } else { format!("futures/{}_{b}USDT_funding.parquet", v.to_uppercase()) }; i.end = funding(data, v, b)?.last().map_or(f64::NAN, |x| x.0 as f64 / 1000.0); return Ok(FUND_LIMIT) }
+            if *tf == "funding" { i.file = if *v == "binance" { format!("futures/{b}USDT_funding_full.parquet") } else { format!("futures/{}_{b}USDT_funding.parquet", v.to_uppercase()) }; i.end = funding(data, v, b)?.last().map_or(f64::NAN, |x| x.0 as f64 / 1000.0); return Ok(FUND_LIMIT) }
             let (f, step) = find(data, v, m, b, tf)?;
             i.file = f;
             let bars = raw(&data.join(&i.file), step, now).map_err(No::Bad)?;
             (i.end, i.gone) = (bars.t[bars.t.len() - 1] + step, bars.gone());
-            let saved = data.join(&i.file).metadata().and_then(|m| m.modified()).map_err(|e| No::Bad(format!("{}: 저장한 때를 모름 {e}", i.file)))?;
+            let saved = data.join(&i.file).metadata().and_then(|m| m.modified()).map_err(|e| No::Bad(format!("{}: unknown when it was saved {e}", i.file)))?;
             i.cut = saved < std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(i.end.max(0.0));
             let l = faults(&bars);
-            if let Some(e) = l.first() { return Err(No::Bad(format!("{}곳, 첫째 = {e}", l.len()))) }
+            if let Some(e) = l.first() { return Err(No::Bad(format!("{} places, the first = {e}", l.len()))) }
             Ok(limit(v, m))
         };
         match look(&mut i) {
             Ok(days) if now - i.end <= days * DAY => {}
-            Ok(days) => (i.state, i.why) = ("stale", format!("{:.1}일 지남(기준 {days}일)", (now - i.end) / DAY)),
+            Ok(days) => (i.state, i.why) = ("stale", format!("{:.1} days old (limit {days} days)", (now - i.end) / DAY)),
             Err(No::Bad(w)) => (i.state, i.why) = ("defect", w),
             Err(No::Missing(w) | No::NotFor(w)) => (i.state, i.why) = ("none", w),
         }
@@ -218,19 +218,19 @@ pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
     old.into_iter().filter_map(|f| match src.file(f) {
         Err(e) => Some(format!("{f}: {e}")),
-        Ok(x) => { println!("받음 {f}{}", x.first().map_or(String::new(), |t| format!(" · ⚠️ 저장돼 있던 봉 {}개가 거래소 값과 달라 바꿈(첫째 {})", x.len(), iso_naive(t * 1000)))); None }
+        Ok(x) => { println!("fetched {f}{}", x.first().map_or(String::new(), |t| format!(" · ⚠️ {} stored bars differed from the exchange and were replaced (the first {})", x.len(), iso_naive(t * 1000)))); None }
     }).collect()
 }
 
 /// 판정하는 파일과 결함은 한 줄씩, 나머지는 자리마다 한 줄로.
 pub fn table(l: &[Item]) -> String {
-    let mut out = "| 자리 | 종목 | 끝(UTC) | 빠진 봉 | 판정 | 읽는 파일 · 까닭 |\n|---|---|---|---|---|---|\n".to_string();
+    let mut out = "| place | symbol | end (UTC) | missing bars | verdict | file read · why |\n|---|---|---|---|---|---|\n".to_string();
     for g in l.chunk_by(|a, b| a.place == b.place) {
         for i in g.iter().filter(|i| i.judged || i.fails()) {
-            out += &format!("| {} | {} | {} | {} | {} | {} |\n", i.place, i.base, if i.end.is_finite() { iso_naive((i.end * 1e6) as i64)[..16].to_string() } else { "모름".into() }, i.gone, i.state, [i.file.as_str(), &i.why, if i.cut { "끝 봉이 닫히기 전에 저장됨" } else { "" }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
+            out += &format!("| {} | {} | {} | {} | {} | {} |\n", i.place, i.base, if i.end.is_finite() { iso_naive((i.end * 1e6) as i64)[..16].to_string() } else { "unknown".into() }, i.gone, i.state, [i.file.as_str(), &i.why, if i.cut { "the last bar was saved before it closed" } else { "" }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
         }
         let rest: Vec<&Item> = g.iter().filter(|i| !i.judged && !i.fails()).collect();
-        if !rest.is_empty() { out += &format!("| {} | 그 밖 {} | | {} | ok {} · stale {} · none {} | 끝은 판정하지 않음 · 끝 봉이 닫히기 전에 저장됨 {} |\n", g[0].place, rest.len(), rest.iter().map(|i| i.gone).sum::<usize>(), rest.iter().filter(|i| i.state == "ok").count(), rest.iter().filter(|i| i.state == "stale").count(), rest.iter().filter(|i| i.state == "none").count(), rest.iter().filter(|i| i.cut).count()) }
+        if !rest.is_empty() { out += &format!("| {} | {} others | | {} | ok {} · stale {} · none {} | the end is not judged · last bar saved before it closed {} |\n", g[0].place, rest.len(), rest.iter().map(|i| i.gone).sum::<usize>(), rest.iter().filter(|i| i.state == "ok").count(), rest.iter().filter(|i| i.state == "stale").count(), rest.iter().filter(|i| i.state == "none").count(), rest.iter().filter(|i| i.cut).count()) }
     }
     out
 }

@@ -7,10 +7,10 @@ use std::rc::Rc;
 
 pub fn read(p: &Path) -> Result<Vec<Bar>, String> {
     let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    if b.is_empty() || b.len() % 48 != 0 { return Err(format!("{}: 크기 {} — 봉 하나가 48바이트가 아님", p.display(), b.len())) }
-    let v: Vec<f64> = b.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().expect("8바이트"))).collect();
+    if b.is_empty() || b.len() % 48 != 0 { return Err(format!("{}: size {} — a bar is not 48 bytes", p.display(), b.len())) }
+    let v: Vec<f64> = b.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().expect("8 bytes"))).collect();
     let v: Vec<Bar> = v.chunks_exact(6).map(|x| Bar { t: x[0], o: x[1], h: x[2], l: x[3], c: x[4], v: x[5] }).collect();
-    if v.windows(2).any(|w| !(w[0].t < w[1].t)) { return Err(format!("{}: 시각이 차례대로가 아님", p.display())) }
+    if v.windows(2).any(|w| !(w[0].t < w[1].t)) { return Err(format!("{}: the times are not in order", p.display())) }
     Ok(v)
 }
 /// 봉 폴더. 차트 종목의 더 긴 분봉은 차트 봉을 합쳐 만든다(TradingView 가 그렇다) — cut 에 적힌 주기는 파일에서 그 구간만.
@@ -28,19 +28,19 @@ impl Feed for Files {
 }
 /// 인자: 봉폴더 거래소:종목 주기 시작ms 끝ms(그 봉까지) 최소가격단위 최소수량 [--cut 주기,시작,끝]… [--trades 파일] [--plots 파일]
 pub fn main<A: Script>(make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> Result<A, String>) {
-    match go(make, &std::env::args().skip(1).collect::<Vec<_>>()) { Ok(l) => println!("{l}"), Err(e) => { println!("멈춤: {e}"); std::process::exit(1) } }
+    match go(make, &std::env::args().skip(1).collect::<Vec<_>>()) { Ok(l) => println!("{l}"), Err(e) => { println!("stopped: {e}"); std::process::exit(1) } }
 }
 fn go<A: Script>(make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> Result<A, String>, a: &[String]) -> Result<String, String> {
-    let [dir, id, tf, from, to, tick, lot, rest @ ..] = a else { return Err("인자: 봉폴더 거래소:종목 주기 시작ms 끝ms 최소가격단위 최소수량".into()) };
-    let num = |x: &str| x.parse::<f64>().map_err(|_| format!("수가 아님: {x}"));
+    let [dir, id, tf, from, to, tick, lot, rest @ ..] = a else { return Err("arguments: <folder of bars> <exchange:symbol> <timeframe> <start ms> <end ms> <price tick> <lot step>".into()) };
+    let num = |x: &str| x.parse::<f64>().map_err(|_| format!("not a number: {x}"));
     let (from, to, mut cut, mut trades, mut plots) = (num(from)?, num(to)?, vec![], None, None);
     for w in rest.chunks(2) {
-        let [k, v] = w else { return Err(format!("{} 값 없음", w[0])) };
-        match k.as_str() { "--cut" => { let p: Vec<&str> = v.split(',').collect(); let [t, a, b] = p[..] else { return Err(format!("--cut {v}")) }; cut.push((t.to_string(), num(a)?, num(b)?)) } "--trades" => trades = Some(v), "--plots" => plots = Some(v), _ => return Err(format!("모르는 인자 {k}")) }
+        let [k, v] = w else { return Err(format!("no value for {}", w[0])) };
+        match k.as_str() { "--cut" => { let p: Vec<&str> = v.split(',').collect(); let [t, a, b] = p[..] else { return Err(format!("--cut {v}")) }; cut.push((t.to_string(), num(a)?, num(b)?)) } "--trades" => trades = Some(v), "--plots" => plots = Some(v), _ => return Err(format!("unknown argument {k}")) }
     }
     let dir = PathBuf::from(dir);
     let chart: Vec<Bar> = read(&dir.join(format!("{}_{tf}.bin", id.replace(':', "_"))))?.into_iter().filter(|b| b.t >= from && b.t <= to).collect();
-    if chart.is_empty() { return Err("그 구간에 봉이 없음".into()) }
+    if chart.is_empty() { return Err("no bars in that span".into()) }
     let sym = Sym::new(id, num(tick)?, num(lot)?);
     let (n, feed) = (chart.len(), Rc::new(Files { dir, id: id.clone(), chart: chart.clone(), cut }));
     let (s, out) = run(|| make(sym, tf, feed), &chart)?;

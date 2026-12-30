@@ -5,7 +5,7 @@ import { Renderer } from '@openuidev/react-lang';
 import { ThemeProvider } from '@openuidev/react-ui';
 import '@openuidev/react-ui/components.css';
 import { bodyOf } from '../api';
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { assistLib } from '../assist/lib';
 
 type Ans = { lang: string; unverified: string[]; ok: boolean; error: string | null; snapshot_date?: string };
@@ -41,7 +41,7 @@ export default function AssistPage() {
       {ans && (
         <div style={{ marginTop: 12 }}>
           {ans.snapshot_date && <div className="muted">{t('Snapshot')} {ans.snapshot_date}</div>}
-          {ans.error && <div className="bad">{t('Failed')}: {ans.error}</div>}
+          {ans.error && <div className="bad">{t('Failed')}: {srv(ans.error)}</div>}
           {!ans.error && !ans.ok && (
             <div className="bad">{t('Cannot verify — the answer has numbers not in the snapshot, so it was not drawn')}: {ans.unverified.join(', ')}</div>
           )}

@@ -26,27 +26,27 @@ const CONTROL: [&str; 5] = ["!pause", "!resume", "!halt", "!reduce", "!unhalt"];
 const SLOW: [&str; 2] = ["!ask", "!report"];
 
 const COMMANDS: [(&str, &str); 21] = [
-    ("!help", "명령어 list 보기"),
-    ("!status", "봇 상태 + 활성 포지션 요약"),
-    ("!health", "Health 정보 (capital/regime/uptime)"),
-    ("!engines", "엔진 상태 (ACTIVE/BLOCKED/PAUSED)"),
-    ("!positions", "지금 들고 있는 것 (코인 원장 + 주식 모의 지갑 — 수동 모의 주문은 화면에서)"),
-    ("!pause <engine_name>", "엔진 일시정지 (예: !pause {engine})"),      // {engine} = example_engine()
-    ("!resume <engine_name>", "엔진 재개"),
-    ("!screenshot <tab>", "지금은 쓸 수 없음 (브라우저가 필요 — 화면에서 직접 보기)"),
-    ("!sim <strategy> <coin>", "그 전략·종목의 백테 성적 (마지막 결산)"),
-    ("!report", "Daily report 즉시 Discord 발송"),
-    ("!trades [N]", "최근 N개 trades (default 10)"),
-    ("!events [N]", "최근 N개 critical events (default 10)"),
-    ("!risk", "Risk 5-layer 차단 통계 (24h/5m) + capital/drawdown"),
-    ("!regime", "현재 regime + 변경 이력 + active/blocked engines"),
-    ("!sim_results [N]", "검증된 조합 N개 (Calmar 순, default 10)"),
-    ("!reconcile", "Paper balances vs risk_capital 정합성 검증 (PnL 정확도)"),
-    ("!macro", "FRED 거시 신호 (DXY/VIX/10Y/M2/Fed) — macro_score 노출"),
-    ("!halt [reason]", "🚨 emergency stop — 코인 전략의 새 진입 전부 차단 (주식 두 전략은 이 스위치를 읽지 않음)"),
-    ("!reduce [reason]", "⚠️ REDUCING — 신규 진입 차단 (close만 허용)"),
-    ("!unhalt [reason]", "✅ ACTIVE — 정상 거래 복귀"),
-    ("!ask [coin] [interval]", "TradingAgents Bull/Bear 분석 (LLM, default ETH 2h)"),
+    ("!help", "this list of commands"),
+    ("!status", "bot state + active positions"),
+    ("!health", "health (capital/regime/uptime)"),
+    ("!engines", "engine states (ACTIVE/BLOCKED/PAUSED)"),
+    ("!positions", "what is held now (coin ledger + stock paper wallets — manual paper orders are on the web page)"),
+    ("!pause <engine_name>", "pause an engine (e.g. !pause {engine})"),      // {engine} = example_engine()
+    ("!resume <engine_name>", "resume an engine"),
+    ("!screenshot <tab>", "not available now (needs a browser — look at the web page)"),
+    ("!sim <strategy> <coin>", "backtest result of that strategy and coin (last settlement)"),
+    ("!report", "send the daily report to Discord now"),
+    ("!trades [N]", "last N trades (default 10)"),
+    ("!events [N]", "last N critical events (default 10)"),
+    ("!risk", "blocks of the 5 risk layers (24h/5m) + capital/drawdown"),
+    ("!regime", "present regime + its changes + active/blocked engines"),
+    ("!sim_results [N]", "N validated combinations (by Calmar, default 10)"),
+    ("!reconcile", "paper balances against risk_capital (is the P&L right)"),
+    ("!macro", "FRED macro signals (DXY/VIX/10Y/M2/Fed) — shows macro_score"),
+    ("!halt [reason]", "🚨 emergency stop — blocks every new entry of the coin strategies (the two stock strategies do not read this switch)"),
+    ("!reduce [reason]", "⚠️ REDUCING — new entries blocked (only closes allowed)"),
+    ("!unhalt [reason]", "✅ ACTIVE — back to normal trading"),
+    ("!ask [coin] [interval]", "TradingAgents Bull/Bear analysis (LLM, default ETH 2h)"),
 ];
 
 // ── 바깥으로 나가는 요청 ──
@@ -76,8 +76,8 @@ fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"
 /// 화면 서버의 답 → JSON. 실패 = {"error": …}.
 pub fn answer(g: &Got) -> Value {
     let v = serde_json::from_str::<Value>(&g.body);
-    if g.code == 0 { return json!({"error": if g.body.is_empty() { "응답 없음" } else { &g.body }}) }
-    if g.code < 400 { return v.unwrap_or_else(|e| json!({"error": format!("답이 JSON 이 아님: {e}")})) }
+    if g.code == 0 { return json!({"error": if g.body.is_empty() { "no answer" } else { &g.body }}) }
+    if g.code < 400 { return v.unwrap_or_else(|e| json!({"error": format!("the answer is not JSON: {e}")})) }
     let v = v.unwrap_or(Value::Null);      // 오류 답은 JSON 이 아닐 수 있다
     if !none(&v["error"]) { return v }
     json!({"error": format!("HTTP {} {}", g.code, text(&v["detail"], "")).trim_end()})
@@ -122,22 +122,22 @@ impl Env<'_> {
     fn read(&self, path: &str, key: &str, err: &str, args: &[(&str, &str)]) -> Res<Value> {
         let r = (self.api)("GET", path, args);
         for e in ["error", err] { if none(&r[key]) && !none(&r[e]) { return Err(text(&r[e], "?")) } }
-        if r.get(key).is_none() { return Err(format!("화면 서버의 답에 {key} 없음")) }
+        if r.get(key).is_none() { return Err(format!("the web server's answer has no {key}")) }
         Ok(r)
     }
     fn clock(&self, n: usize) -> String { iso_naive((self.now * 1e6) as i64)[11..11 + n].into() }
 }
 
-fn usd(h: &Value) -> String { h["capital"].as_f64().map_or_else(|| format!("읽지 못함 — {}", text(&h["trades_error"], "?")), |c| format!("${c:.2}")) }
+fn usd(h: &Value) -> String { h["capital"].as_f64().map_or_else(|| format!("could not be read — {}", text(&h["trades_error"], "?")), |c| format!("${c:.2}")) }
 fn today(h: &Value) -> String {
-    if !none(&h["trades_error"]) { return format!("읽지 못함 — {}", text(&h["trades_error"], "?")) }
-    format!("{}건 (PnL ${})", text(&h["trades_today"]["count"], "?"), amt(&h["trades_today"]["pnl_usd"], |x| format!("{x:+.2}")))
+    if !none(&h["trades_error"]) { return format!("could not be read — {}", text(&h["trades_error"], "?")) }
+    format!("{} trades (PnL ${})", text(&h["trades_today"]["count"], "?"), amt(&h["trades_today"]["pnl_usd"], |x| format!("{x:+.2}")))
 }
 fn holdings(h: &Value) -> Vec<String> {
     let mut l: Vec<String> = list(&h["positions"]).iter().map(|p| format!("  • **{}** ${}{}{} — {}", text(&p["symbol"], "?"), amt(&p["usd"], |x| comma(x, 2)),
-        match p["side"].as_str() { None | Some("") => String::new(), Some("long") => " 매수".into(), Some("short") => " 공매도".into(), Some(s) => format!(" {s}") },
-        p["pnl"].as_f64().map_or(String::new(), |x| format!(" (평가손익 ${}{})", if x.is_sign_negative() { "" } else { "+" }, comma(x, 2))), text(&p["engine"], "?"))).collect();
-    if !none(&h["positions_error"]) { l.push(format!("  ⚠️ 읽지 못한 것이 있어 더 있을 수 있음 — {}", text(&h["positions_error"], ""))) }
+        match p["side"].as_str() { None | Some("") => String::new(), Some("long") => " long".into(), Some("short") => " short".into(), Some(s) => format!(" {s}") },
+        p["pnl"].as_f64().map_or(String::new(), |x| format!(" (unrealised P&L ${}{})", if x.is_sign_negative() { "" } else { "+" }, comma(x, 2))), text(&p["engine"], "?"))).collect();
+    if !none(&h["positions_error"]) { l.push(format!("  ⚠️ something could not be read, there may be more — {}", text(&h["positions_error"], ""))) }
     if !none(&h["positions_note"]) { l.push(format!("  {}", text(&h["positions_note"], ""))) }
     l
 }
@@ -146,17 +146,17 @@ fn holdings(h: &Value) -> Vec<String> {
 fn example_engine() -> &'static str { at_engines::registry::strategies().iter().find_map(|s| s.labels.first()).map_or("<engine_name>", |l| l.0) }
 fn example_strategy() -> &'static str { at_engines::registry::strategies().iter().find(|s| s.feed.is_some_and(|f| f.stored())).map_or("<strategy>", |s| s.decl.id) }
 fn help(e: &Env) -> String {
-    format!("**🤖 Auto Trader Bot 명령어**\n\n{}\n\nDashboard: {}", COMMANDS.iter().map(|(c, d)| format!("`{c}` — {}", d.replace("{engine}", example_engine()))).collect::<Vec<_>>().join("\n"), e.base)
+    format!("**🤖 Auto Trader Bot commands**\n\n{}\n\nDashboard: {}", COMMANDS.iter().map(|(c, d)| format!("`{c}` — {}", d.replace("{engine}", example_engine()))).collect::<Vec<_>>().join("\n"), e.base)
 }
 fn status(e: &Env) -> String {
     let h = e.get("/api/health/full");
-    if !h["error"].is_null() { return format!("❌ Dashboard API 오류: {}", text(&h["error"], "?")) }
+    if !h["error"].is_null() { return format!("❌ Dashboard API error: {}", text(&h["error"], "?")) }
     let (p, n) = (&h["processes"], list(&h["positions"]).len());
-    let mut l = vec![format!("**🤖 Auto Trader 상태** — {}", e.clock(8)), String::new(), "**프로세스**:".into(),
+    let mut l = vec![format!("**🤖 Auto Trader status** — {}", e.clock(8)), String::new(), "**Processes**:".into(),
         [("bot", "Bot"), ("supervisor", "Supervisor"), ("dashboard", "Dashboard")].iter().filter(|(k, _)| p[k].is_object()).map(|(k, t)| format!("  {t}: {}", if none(&p[k]["alive"]) { "🔴" } else { "🟢" })).collect::<Vec<_>>().join(" ")];
     if !none(&h["bot"]["pid"]) { l.push(format!("  PID {} · uptime {} · RSS {}MB", h["bot"]["pid"], text(&h["bot"]["uptime"], "?"), text(&h["bot"]["rss_mb"], "?"))) }
-    l.extend([String::new(), format!("**자본**: {} | **Regime**: {}", usd(&h), text(&h["regime"], "—")), format!("**24시간 거래**: {}", today(&h)),
-        if !h["positions"].is_array() && none(&h["positions_error"]) { "**활성 포지션**: 읽지 못함 — 화면 서버의 답에 positions 없음".into() } else if n > 0 || none(&h["positions_error"]) { format!("**활성 포지션**: {n}개") } else { format!("**활성 포지션**: 읽지 못함 — {}", text(&h["positions_error"], "")) }]);
+    l.extend([String::new(), format!("**Capital**: {} | **Regime**: {}", usd(&h), text(&h["regime"], "—")), format!("**Trades in 24 hours**: {}", today(&h)),
+        if !h["positions"].is_array() && none(&h["positions_error"]) { "**Active positions**: could not be read — the web server's answer has no positions".into() } else if n > 0 || none(&h["positions_error"]) { format!("**Active positions**: {n}") } else { format!("**Active positions**: could not be read — {}", text(&h["positions_error"], "")) }]);
     if n > 0 { l.push(String::new()); l.extend(holdings(&h)) }
     l.join("\n")
 }
@@ -164,10 +164,10 @@ fn health(e: &Env) -> String {
     let h = e.get("/api/health/full");
     if !h["error"].is_null() { return format!("❌ {}", text(&h["error"], "?")) }
     let errs = list(&h["errors_24h"]);
-    let mut l = vec![format!("**💚 Health** — {}", e.clock(5)), format!("Capital: {}", usd(&h)), format!("Regime: {}", text(&h["regime"], "—")), format!("24시간 거래: {}", today(&h)),
-        if !errs.is_empty() || none(&h["errors_error"]) { format!("24h ERROR: {}개", text(&h["errors_24h_count"], &errs.len().to_string())) } else { format!("24h ERROR: 읽지 못함 — {}", text(&h["errors_error"], "")) }];
+    let mut l = vec![format!("**💚 Health** — {}", e.clock(5)), format!("Capital: {}", usd(&h)), format!("Regime: {}", text(&h["regime"], "—")), format!("Trades in 24 hours: {}", today(&h)),
+        if !errs.is_empty() || none(&h["errors_error"]) { format!("24h ERROR: {}", text(&h["errors_24h_count"], &errs.len().to_string())) } else { format!("24h ERROR: could not be read — {}", text(&h["errors_error"], "")) }];
     if !errs.is_empty() {
-        l.extend([String::new(), "**최근 ERROR (마지막 3개)**:".into()]);
+        l.extend([String::new(), "**Latest ERROR lines (last 3)**:".into()]);
         l.extend(errs[errs.len().saturating_sub(3)..].iter().map(|x| format!("```{}```", cut(&text(x, ""), 200))));
     }
     l.join("\n")
@@ -175,7 +175,7 @@ fn health(e: &Env) -> String {
 fn engines(e: &Env) -> Res<String> {
     let r = e.read("/api/engines", "engines", "error", &[])?;
     let l = list(&r["engines"]);
-    if l.is_empty() { return Ok("엔진 정보 없음".into()) }
+    if l.is_empty() { return Ok("no engine information".into()) }
     let row = |x: &Value| {
         let state = if none(&x["active"]) { "🔴 PAUSED" } else if !x["effective_active"].is_null() && none(&x["effective_active"]) { "🟡 BLOCKED BY REGIME" } else { "🟢 ACTIVE" };
         format!("{:40}  {state:25}  {:4}", cut(&text(&x["engine_name"], "?"), 40), text(&x["circuit_breaker_count"], "?"))
@@ -185,50 +185,50 @@ fn engines(e: &Env) -> Res<String> {
 fn positions(e: &Env) -> Res<String> {
     let h = e.read("/api/health/full", "positions", "positions_error", &[])?;
     let n = list(&h["positions"]).len();
-    Ok(if n == 0 { "활성 포지션 없음".into() } else { format!("**활성 포지션 {n}개**\n{}", holdings(&h).join("\n")) })
+    Ok(if n == 0 { "no active positions".into() } else { format!("**{n} active positions**\n{}", holdings(&h).join("\n")) })
 }
 fn pause(e: &Env, args: &[&str], act: &str) -> String {
-    let Some(name) = args.first() else { return format!("사용법: `!{act} <engine_name>`") };
+    let Some(name) = args.first() else { return format!("usage: `!{act} <engine_name>`") };
     let r = (e.api)("POST", &format!("/api/engines/{}/{act}", enc(name)), if act == "pause" { &[("reason", "discord")] } else { &[] });
-    if r["ok"] == true { return format!("✅ `{name}` {act}d{}", if act == "pause" { " (Bot이 ~10s 안에 반영)" } else { "" }) }
+    if r["ok"] == true { return format!("✅ `{name}` {act}d{}", if act == "pause" { " (the bot follows within ~10 s)" } else { "" }) }
     format!("❌ {}", text(&r["error"], &text(&r["note"], "?")))
 }
 fn sim(e: &Env, args: &[&str]) -> String {
-    if args.len() < 2 { return format!("사용법: `!sim <strategy> <coin>`\n예: `!sim {} ETH`", example_strategy()) }
+    if args.len() < 2 { return format!("usage: `!sim <strategy> <coin>`\ne.g. `!sim {} ETH`", example_strategy()) }
     let coin = args[if args.len() > 3 { 2 } else { 1 }].to_uppercase();      // 옛 모양(전략 거래소 종목 주기)도 받는다
     let d = (e.api)("GET", "/api/backtest_replay", &[("strategy", args[0]), ("coin", &coin)]);
     if !none(&d["error"]) { return format!("❌ {}", text(&d["error"], "?")) }
     let n = |k: &str, unit: &str| num(&d["stats"][k]).map_or("—".into(), |x| format!("{x:.2}{unit}"));
-    format!("✅ **{}** {coin} 백테 — {} 결산(운영과 같은 엔진)\n거래: {}건 ({}년) · 승률 {}\n연 수익: {} · 최대 낙폭 {} · Calmar {}\n시작 ${} → ${}{}", text(&d["engine"], "?"), text(&d["source"], "?"), text(&d["stats"]["n"], "?"),
+    format!("✅ **{}** {coin} backtest — settlement {} (same engine as in operation)\nTrades: {} ({} years) · win rate {}\nAnnual return: {} · max drawdown {} · Calmar {}\nStart ${} → ${}{}", text(&d["engine"], "?"), text(&d["source"], "?"), text(&d["stats"]["n"], "?"),
         if none(&d["years"]) { "—".into() } else { d["years"].to_string() }, n("wr", "%"), n("cagr", "%"), n("mdd", "%"), n("calmar", ""), amt(&d["initial"], |x| comma(x, 0)), amt(&d["final_capital"], |x| comma(x, 0)),
-        if d["seed_coins"].as_i64().unwrap_or(1) > 1 { format!(" (시드는 {}종목이 함께 씀 — {coin} 손익만 더한 값)", d["seed_coins"]) } else { String::new() })
+        if d["seed_coins"].as_i64().unwrap_or(1) > 1 { format!(" (the seed is shared by {} symbols — only the P&L of {coin} is added)", d["seed_coins"]) } else { String::new() })
 }
 fn report(e: &Env) -> String {
-    (e.say)("📊 Daily report 발송 중...");
+    (e.say)("📊 Sending the daily report...");
     let r = (e.api)("POST", "/api/report/run_now", &[]);
-    if r["ok"] == true { format!("✅ {} report 발송 완료\nCapital: ${}, Trades today: {}", text(&r["report_date"], "?"), text(&r["capital"], "?"), text(&r["trades_today"], "?")) } else { format!("❌ {}", text(&r["error"], "?")) }
+    if r["ok"] == true { format!("✅ report of {} sent\nCapital: ${}, Trades today: {}", text(&r["report_date"], "?"), text(&r["capital"], "?"), text(&r["trades_today"], "?")) } else { format!("❌ {}", text(&r["error"], "?")) }
 }
 fn events(e: &Env, args: &[&str]) -> Res<String> {
     let j = e.read("/api/events", "events", "error", &[("limit", &count(args).to_string())])?;
     let l = list(&j["events"]);
-    if l.is_empty() { return Ok("이벤트 없음".into()) }
+    if l.is_empty() { return Ok("no events".into()) }
     let row = |r: &Value| format!("{}  {}  {:20}  {:25}  {}", stamp(&r["timestamp"]), match r["severity"].as_str().unwrap_or("info") { "info" => "ℹ️", "warning" => "⚠️", "error" => "❌", "critical" => "🚨", _ => "•" },
         text(&r["event_type"], "?"), cut(&text(&r["engine"], "-"), 25), cut(&text(&r["message"], ""), 80));
-    Ok(format!("**최근 이벤트 ({}건)**\n```\n{}\n```", l.len(), l.iter().map(row).collect::<Vec<_>>().join("\n")))
+    Ok(format!("**Latest events ({})**\n```\n{}\n```", l.len(), l.iter().map(row).collect::<Vec<_>>().join("\n")))
 }
 fn trades(e: &Env, args: &[&str]) -> Res<String> {
     let j = e.read("/api/instances/full", "recent_trades", "trades_error", &[])?;
     let l: Vec<&Value> = list(&j["recent_trades"]).iter().take(count(args)).collect();
-    if l.is_empty() { return Ok("최근 거래 없음".into()) }
+    if l.is_empty() { return Ok("no recent trades".into()) }
     let row = |t: &&Value| format!("{}  {:20}  {:10}  ${}", stamp(&t["closed_at"]), text(&t["engine"], "?"), text(&t["symbol"], "?"), amt(&t["pnl_usd"], |p| format!("{}{p:.2}", if p >= 0.0 { "+" } else { "" })));
-    Ok(format!("**최근 거래 ({}건)**\n```\n{}\n```", l.len(), l.iter().map(row).collect::<Vec<_>>().join("\n")))
+    Ok(format!("**Latest trades ({})**\n```\n{}\n```", l.len(), l.iter().map(row).collect::<Vec<_>>().join("\n")))
 }
 fn risk(e: &Env) -> String {
     let r = e.get("/api/risk");
     if !r["error"].is_null() && none(&r["by_layer_24h"]) { return format!("❌ {}", text(&r["error"], "?")) }
     let money = |k: &str| num(&r[k]).filter(|x| *x != 0.0).map_or("—".into(), |x| format!("${x:.2}"));
-    let mut l = vec![format!("**⚠️ Risk 노출** — {}", e.clock(5)), format!("Capital: {}", money("capital")), format!("Initial: {}", money("initial_capital")), format!("Drawdown: {}", num(&r["drawdown_pct"]).map_or("—".into(), |d| format!("{d:+.2}%"))),
-        String::new(), format!("**Risk Blocks (24h총 {}건, 최근 5m {}건)**", text(&r["total_blocks_24h"], "?"), text(&r["total_blocks_5m"], "?")), "```".into()];
+    let mut l = vec![format!("**⚠️ Risk exposure** — {}", e.clock(5)), format!("Capital: {}", money("capital")), format!("Initial: {}", money("initial_capital")), format!("Drawdown: {}", num(&r["drawdown_pct"]).map_or("—".into(), |d| format!("{d:+.2}%"))),
+        String::new(), format!("**Risk Blocks (24h total {}, last 5m {})**", text(&r["total_blocks_24h"], "?"), text(&r["total_blocks_5m"], "?")), "```".into()];
     let (day, now) = (&r["by_layer_24h"], &r["by_layer_5m"]);
     let mut layers: Vec<&String> = [day, now].iter().filter_map(|m| m.as_object()).flat_map(|m| m.keys()).collect();
     layers.sort();
@@ -240,51 +240,51 @@ fn risk(e: &Env) -> String {
     l.push("```".into());
     let top = list(&r["top_engines_24h"]);
     if !top.is_empty() { l.push("**Top engines 24h**:".into()) }
-    l.extend(top.iter().take(5).map(|t| format!("  • {:40} {}건", text(&t["engine"], "?"), t["count"])));
+    l.extend(top.iter().take(5).map(|t| format!("  • {:40} {}", text(&t["engine"], "?"), t["count"])));
     l.join("\n")
 }
 fn icon(regime: &str) -> &'static str { match regime { "bull" => "🟢", "neutral" => "🟡", "bear" => "🔴", _ => "⚪" } }
 fn regime(e: &Env) -> Res<String> {
     let r = e.read("/api/regime", "current", "engines_error", &[])?;
     let cur = text(&r["current"], "—");
-    let mut l = vec![format!("**🌐 Regime** — {}", e.clock(5)), format!("현재: {} **{}**", icon(&cur), cur.to_uppercase()), String::new()];
+    let mut l = vec![format!("**🌐 Regime** — {}", e.clock(5)), format!("Now: {} **{}**", icon(&cur), cur.to_uppercase()), String::new()];
     for (k, t) in [("active_in_regime", "🟢 ACTIVE"), ("blocked_in_regime", "🟡 BLOCKED BY REGIME")] {
         let v = list(&r[k]);
-        if !v.is_empty() { l.push(format!("{t} ({}개):", v.len())) }
+        if !v.is_empty() { l.push(format!("{t} ({}):", v.len())) }
         l.extend(v.iter().map(|n| format!("  • {}", text(n, "?"))));
     }
     let h = list(&r["history"]);
     if !h.is_empty() {
-        l.extend([String::new(), format!("**최근 regime 변경 ({}건)**", h.len()), "```".into()]);
+        l.extend([String::new(), format!("**Latest regime changes ({})**", h.len()), "```".into()]);
         l.extend(h.iter().take(5).map(|x| format!("{}  {}", stamp(&x["timestamp"]), cut(&text(&x["message"], ""), 60))));
         l.push("```".into());
-    } else if none(&r["history_error"]) { l.push("\n*(regime 변경 이력 없음 — 봇 시작 이후 변동 X)*".into()) }
-    else { l.push(format!("\n*(변경 이력을 읽지 못함 — {})*", text(&r["history_error"], ""))) }
+    } else if none(&r["history_error"]) { l.push("\n*(no regime change recorded — none since the bot started)*".into()) }
+    else { l.push(format!("\n*(could not read the changes — {})*", text(&r["history_error"], ""))) }
     Ok(l.join("\n"))
 }
 fn macros(e: &Env) -> Res<String> {
     let r = e.read("/api/regime", "macro", "macro_error", &[])?;
     let m = &r["macro"];
-    if m["enabled"] == false && m["score"].is_null() { return Ok("📊 FRED macro 비활성 — `.env`에 `FRED_API_KEY=<key>` 추가 후 Dashboard 재시작 필요".into()) }
-    if !none(&m["error"]) { return Ok(format!("❌ FRED 를 읽지 못함 — {}", text(&m["error"], ""))) }      // 그때의 점수 0 은 잰 값이 아니다
+    if m["enabled"] == false && m["score"].is_null() { return Ok("📊 FRED macro is off — add `FRED_API_KEY=<key>` to `.env`, then restart the dashboard".into()) }
+    if !none(&m["error"]) { return Ok(format!("❌ could not read FRED — {}", text(&m["error"], ""))) }      // the score 0 of such a moment is no measured value
     let reg = text(&m["regime"], "—");
     let names = [("DTWEXBGS", "USD Index "), ("VIXCLS", "VIX       "), ("DGS10", "10Y Treas "), ("M2SL", "M2 Money  "), ("WALCL", "Fed Assets")];
     let rows: Vec<String> = names.iter().filter(|(k, _)| m["signals"][k].is_object()).map(|(k, n)| {
         let s = &m["signals"][k];
         format!("{n} {:>14}  ({})", amt(&s["value"], |x| format!("{x:.2}")), num(&s["change_30d_pct"]).map_or("    —  ".into(), |c| format!("{:+6.2}%", c * 100.0)))
     }).collect();
-    Ok(format!("**📊 FRED Macro** — {}\n\n**Macro Score**: {}\n\n**Signals (30d 변화율)**:\n```\n{}\n```\n\n_macro_score: + → bull bias, - → bear bias (정규화 -1~+1)_", e.clock(5),
+    Ok(format!("**📊 FRED Macro** — {}\n\n**Macro Score**: {}\n\n**Signals (30d change)**:\n```\n{}\n```\n\n_macro_score: + → bull bias, - → bear bias (normalised -1~+1)_", e.clock(5),
         num(&m["score"]).map_or("—".into(), |s| format!("{s:+.4} {} ({})", icon(&reg), reg.to_uppercase())), rows.join("\n")))
 }
 fn reconcile(e: &Env) -> String {
     let r = e.get("/api/reconciliation");
     if !r["error"].is_null() && none(&r["paper_balances"]) { return format!("❌ {}", text(&r["error"], "?")) }
     let two = |v: &Value| amt(v, |x| format!("{x:.2}"));
-    let lost = |k: &str| (!none(&r[k])).then(|| format!("읽지 못함 — {}", text(&r[k], "")));
-    let mut l = vec![format!("**🔍 Reconciliation** — {}", e.clock(5)), String::new(), "**Risk Capital** (trades.db 누적):".into()];
+    let lost = |k: &str| (!none(&r[k])).then(|| format!("could not be read — {}", text(&r[k], "")));
+    let mut l = vec![format!("**🔍 Reconciliation** — {}", e.clock(5)), String::new(), "**Risk Capital** (sum of trades.db):".into()];
     match lost("trades_error") {
         Some(x) => l.push(format!("  {x}")),
-        None => l.extend([format!("  Initial: ${}", two(&r["initial_capital"])), format!("  Closed PnL: ${} ({}건)", amt(&r["closed_pnl_total"], |x| format!("{x:+.4}")), text(&r["n_closed_trades"], "?")), format!("  → Current: ${}", two(&r["risk_capital"]))]),
+        None => l.extend([format!("  Initial: ${}", two(&r["initial_capital"])), format!("  Closed PnL: ${} ({} trades)", amt(&r["closed_pnl_total"], |x| format!("{x:+.4}")), text(&r["n_closed_trades"], "?")), format!("  → Current: ${}", two(&r["risk_capital"]))]),
     }
     l.extend([String::new(), "**Paper State** (paper_state.db):".into()]);
     l.extend(lost("paper_error").map(|x| format!("  {x}")));
@@ -294,7 +294,7 @@ fn reconcile(e: &Env) -> String {
         if !none(&i["n_short_positions"]) { l.push(format!("    + {} positions (margin ${})", i["n_short_positions"], two(&i["short_positions_margin_used"]))) }
     }
     let open = list(&r["active_positions_db"]);
-    l.extend([String::new(), format!("**Active positions (DB)**: {}", lost("trades_error").unwrap_or_else(|| format!("{}건", open.len())))]);
+    l.extend([String::new(), format!("**Active positions (DB)**: {}", lost("trades_error").unwrap_or_else(|| format!("{}", open.len())))]);
     l.extend(open.iter().take(5).map(|p| format!("  • {} {} ${}", cut(&text(&p["engine"], "?"), 30), cut(&text(&p["symbol"], "?"), 8), amt(&p["size_usd"], |x| format!("{x:.0}")))));
     l.extend([String::new(), format!("_{}_", text(&r["note"], ""))]);
     l.join("\n")
@@ -302,45 +302,45 @@ fn reconcile(e: &Env) -> String {
 fn sim_results(e: &Env, args: &[&str]) -> Res<String> {
     let r = e.read("/api/validated_combos", "combos", "error", &[])?;
     let mut l: Vec<&Value> = list(&r["combos"]).iter().collect();
-    if l.is_empty() { return Ok("검증된 조합 없음".into()) }
+    if l.is_empty() { return Ok("no validated combinations".into()) }
     l.sort_by(|a, b| num(&b["calmar"]).unwrap_or(-999.0).total_cmp(&num(&a["calmar"]).unwrap_or(-999.0)));
     l.truncate(count(args));
     let n = |c: &Value, k: &str, by: f64, d: usize| num(&c[k]).map_or("—".into(), |x| format!("{:.d$}", x * by));
     let row = |c: &&Value| { let s = |k: &str, n: usize| cut(&text(&c[k], "?"), n); format!("{:12} {:12} {:6} {:5} {:>7} {:>7} {:>6}  {}", s("strategy", 12), s("exchange", 12), s("coin", 6), s("interval", 5), n(c, "calmar", 1.0, 2), n(c, "mdd_pct", 1.0, 2), n(c, "win_rate", 100.0, 1), s("source", 20)) };
-    Ok(format!("**🧪 검증 조합 Top {}** (Calmar 순)\n```\n{:12} {:12} {:6} {:5} {:>7} {:>7} {:>6}  Source\n{}\n{}\n```", l.len(), "Strategy", "Exch", "Coin", "Int", "Calmar", "MDD%", "Win%", "-".repeat(90), l.iter().map(row).collect::<Vec<_>>().join("\n")))
+    Ok(format!("**🧪 Validated combinations Top {}** (by Calmar)\n```\n{:12} {:12} {:6} {:5} {:>7} {:>7} {:>6}  Source\n{}\n{}\n```", l.len(), "Strategy", "Exch", "Coin", "Int", "Calmar", "MDD%", "Win%", "-".repeat(90), l.iter().map(row).collect::<Vec<_>>().join("\n")))
 }
 fn state(e: &Env, args: &[&str], to: &str, mark: &str) -> String {
     let why = if args.is_empty() { "discord".into() } else { args.join(" ") };
     let r = (e.api)("POST", "/api/risk/state", &[("state", to), ("reason", &why), ("updated_by", &format!("discord:{}", e.user))]);
-    if r["ok"] == true { format!("{mark} **{to}** 설정 완료\nreason: {why}\n_Bot이 ~10초 안에 반영합니다._") } else { format!("❌ {}", text(&r["error"], "?")) }
+    if r["ok"] == true { format!("{mark} **{to}** is set\nreason: {why}\n_The bot follows within ~10 seconds._") } else { format!("❌ {}", text(&r["error"], "?")) }
 }
 
 /// 의견 하나 {action, confidence, reasoning, key_factors}. 못 읽으면 skip·0 으로 치고 그 까닭을 적는다.
 fn opinion(t: &str) -> Value {
     let v = t.find('{').zip(t.rfind('}')).filter(|(a, b)| a < b).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()).filter(Value::is_object);
-    let v = v.unwrap_or_else(|| json!({"reasoning": format!("JSON 파싱 실패: {}", cut(t, 100))}));
+    let v = v.unwrap_or_else(|| json!({"reasoning": format!("parsing the JSON failed: {}", cut(t, 100))}));
     json!({"action": text(&v["action"], "skip"), "confidence": num(&v["confidence"]).unwrap_or(0.0), "reasoning": text(&v["reasoning"], ""), "key_factors": format!("[{}]", list(&v["key_factors"]).iter().map(|x| format!("'{}'", text(x, ""))).collect::<Vec<_>>().join(", "))})
 }
 /// 사는 쪽·파는 쪽·결정, 세 번 묻는다(구독 로그인).
 fn ask(e: &Env, args: &[&str]) -> Res<String> {
     let (coin, tf) = (args.first().unwrap_or(&"ETH"), args.get(1).unwrap_or(&"2h"));
-    (e.say)(&format!("🧠 TradingAgents 분석: {coin} {tf}..."));
-    if [coin, tf].iter().any(|s| s.is_empty() || s.len() > 15 || !s.bytes().all(|b| b.is_ascii_alphanumeric())) { return Err("종목·주기 이름이 이상함".into()) }      // 파일 이름이 된다
-    let llm = e.llm.ok_or("LLM 미연결")?;
+    (e.say)(&format!("🧠 TradingAgents analysis: {coin} {tf}..."));
+    if [coin, tf].iter().any(|s| s.is_empty() || s.len() > 15 || !s.bytes().all(|b| b.is_ascii_alphanumeric())) { return Err("odd symbol or interval name".into()) }      // it becomes a file name
+    let llm = e.llm.ok_or("no LLM connected")?;
     let p = e.root.join(format!("data/ohlcv/{coin}USDT_{tf}.parquet"));
     let bars = if p.exists() { read_candles(&p)? } else { vec![] };
-    let Some(last) = bars.last() else { return Err("TradingAgents 실패: 데이터 없음 (OHLCV 미존재)".into()) };
+    let Some(last) = bars.last() else { return Err("TradingAgents failed: no data (no OHLCV)".into()) };
     let r = e.get("/api/regime");
     let (reg, score) = (text(&r["macro"]["regime"], "?"), |d: fn(f64) -> String| amt(&r["macro"]["score"], d));
     let closes: Vec<f64> = bars[bars.len().saturating_sub(20)..].iter().map(|b| b.close).collect();
-    let side = |who: &str, want: &str, act: &str| format!("당신은 {who} researcher입니다. {coin} {tf}의\n다음 데이터를 보고 \"{want} 근거\"를 제시하세요.\n\n현재가: {}\n최근 20봉 close: {closes:?}\nMacro regime: {reg} (score: {})\n\n다음 JSON으로 응답:\n{{\n  \"action\": \"{act}\" | \"skip\",\n  \"confidence\": 0.0~1.0,\n  \"reasoning\": \"근거 설명 200자 이내\",\n  \"key_factors\": [\"factor1\", \"factor2\", \"factor3\"]\n}}\n", last.close, score(|x| format!("{x:.3}")));
-    let (bull, bear) = (opinion(&llm(&side("Bull", "long 진입할", "long"))?), opinion(&llm(&side("Bear", "short/skip할", "short"))?));
+    let side = |who: &str, want: &str, act: &str| format!("You are the {who} researcher. Look at the following data of {coin} {tf}\nand give the \"{want}\".\n\nLast price: {}\nCloses of the last 20 bars: {closes:?}\nMacro regime: {reg} (score: {})\n\nAnswer with this JSON:\n{{\n  \"action\": \"{act}\" | \"skip\",\n  \"confidence\": 0.0~1.0,\n  \"reasoning\": \"the case, at most 200 characters\",\n  \"key_factors\": [\"factor1\", \"factor2\", \"factor3\"]\n}}\n", last.close, score(|x| format!("{x:.3}")));
+    let (bull, bear) = (opinion(&llm(&side("Bull", "case for entering long", "long"))?), opinion(&llm(&side("Bear", "case for short/skip", "short"))?));
     let said = |o: &Value| (num(&o["confidence"]).unwrap_or(0.0), text(&o["action"], ""), text(&o["reasoning"], ""), text(&o["key_factors"], ""));
     let (u, d) = (said(&bull), said(&bear));
-    let end = opinion(&llm(&format!("당신은 최종 의사결정자입니다. Bull과 Bear의 의견을 검토하고 최종 결정하세요.\n\nBull (confidence {:.2}): {}\n근거: {}\nKey factors: {}\n\nBear (confidence {:.2}): {}\n근거: {}\nKey factors: {}\n\n다음 JSON으로 응답:\n{{\n  \"action\": \"long\" | \"short\" | \"skip\",\n  \"confidence\": 0.0~1.0,\n  \"reasoning\": \"종합 판단 300자 이내\",\n  \"skip_if_conflict\": true | false\n}}\n\n기본 원칙:\n- Bull과 Bear가 confidence > 0.7로 명확히 한쪽이면 그쪽 채택\n- 양쪽 모두 약하거나 충돌 → skip (안전 우선)\n", u.0, u.1, u.2, u.3, d.0, d.1, d.2, d.3))?);
+    let end = opinion(&llm(&format!("You make the final decision. Weigh the views of Bull and Bear and decide.\n\nBull (confidence {:.2}): {}\nReasoning: {}\nKey factors: {}\n\nBear (confidence {:.2}): {}\nReasoning: {}\nKey factors: {}\n\nAnswer with this JSON:\n{{\n  \"action\": \"long\" | \"short\" | \"skip\",\n  \"confidence\": 0.0~1.0,\n  \"reasoning\": \"the overall judgement, at most 300 characters\",\n  \"skip_if_conflict\": true | false\n}}\n\nBasic rules:\n- if Bull or Bear is clearly ahead with confidence > 0.7, take that side\n- both weak or in conflict → skip (safety first)\n", u.0, u.1, u.2, u.3, d.0, d.1, d.2, d.3))?);
     let x = said(&end);
     let one = |mark: &str, who: &str, o: &(f64, String, String, String)| format!("{mark} {who} ({:.2}): {}\n  {}\n  factors: {}\n", o.0, o.1, cut(&o.2, 150), o.3);
-    let t = format!("=== TradingAgents {coin} {tf} ===\ntimestamp: {}\ncurrent_price: ${:.4} (봉 {} UTC)\nmacro: {reg} ({})\n\n{}\n{}\n⚖️ Decision: {} **{}** ({:.2})\n  {}", iso_naive((e.now * 1e6) as i64), last.close, &iso_naive((last.t * 1e6) as i64)[..16].replace('T', " "), score(|x| format!("{x:+.3}")),
+    let t = format!("=== TradingAgents {coin} {tf} ===\ntimestamp: {}\ncurrent_price: ${:.4} (bar {} UTC)\nmacro: {reg} ({})\n\n{}\n{}\n⚖️ Decision: {} **{}** ({:.2})\n  {}", iso_naive((e.now * 1e6) as i64), last.close, &iso_naive((last.t * 1e6) as i64)[..16].replace('T', " "), score(|x| format!("{x:+.3}")),
         one("🐂", "Bull", &u), one("🐻", "Bear", &d), match &x.1[..] { "long" => "🟢", "short" => "🔴", "skip" => "🟡", _ => "⚪" }, x.1.to_uppercase(), x.0, cut(&x.2, 200));
     Ok(format!("```\n{}\n```", if t.chars().count() > 1900 { cut(&t, 1900) + "\n...(truncated)" } else { t }))
 }
@@ -350,13 +350,13 @@ pub fn handle(cmd: &str, args: &[&str], e: &Env) {
     let r = match cmd {
         "!help" => Ok(help(e)), "!status" => Ok(status(e)), "!health" => Ok(health(e)), "!engines" => engines(e), "!positions" => positions(e),
         "!pause" => Ok(pause(e, args, "pause")), "!resume" => Ok(pause(e, args, "resume")), "!sim" => Ok(sim(e, args)), "!report" => Ok(report(e)),
-        "!screenshot" => Ok(format!("지금은 쓸 수 없음: `!screenshot` — 화면 그림에는 브라우저가 필요한데 이 서비스에는 없습니다. 화면에서 직접 보세요({}/app/).", e.base)),
+        "!screenshot" => Ok(format!("Not available now: `!screenshot` — a picture of the page needs a browser and this service has none. Look at the web page itself ({}/app/).", e.base)),
         "!trades" => trades(e, args), "!events" => events(e, args), "!risk" => Ok(risk(e)), "!regime" => regime(e), "!sim_results" => sim_results(e, args), "!reconcile" => Ok(reconcile(e)), "!macro" => macros(e),
         "!halt" => Ok(state(e, args, "HALTED", "🚨")), "!reduce" => Ok(state(e, args, "REDUCING", "⚠️")), "!unhalt" => Ok(state(e, args, "ACTIVE", "✅")),
         "!ask" => ask(e, args).or_else(|x| Ok(format!("❌ {x}"))),
-        _ => Ok(format!("알 수 없는 명령: `{cmd}`. `!help` 보기.")),
+        _ => Ok(format!("Unknown command: `{cmd}`. See `!help`.")),
     };
-    (e.say)(&r.unwrap_or_else(|x| format!("❌ 명령 처리 중 오류: {x}")));
+    (e.say)(&r.unwrap_or_else(|x| format!("❌ error while handling the command: {x}")));
 }
 
 /// 상한을 넘는 글을 줄 단위로 나눈다. 코드 묶음이 걸치면 닫고 다음 조각에서 다시 연다.
@@ -397,7 +397,7 @@ fn written(id: u64) -> f64 { ((id >> 22) + EPOCH_MS) as f64 / 1e3 }
 impl Inbox {
     pub fn open(file: PathBuf, channel: &str, allowed: &str) -> Inbox {
         let v = match std::fs::read(&file) { Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null), Err(e) => Err(e.to_string()) }
-            .unwrap_or_else(|e| { eprintln!("{}: 어디까지 보았는지 못 읽음({e}) — 지금의 마지막 글부터 새로 본다. 그 앞에 온 명령은 돌리지 않는다", file.display()); Value::Null });
+            .unwrap_or_else(|e| { eprintln!("{}: could not read how far it had read ({e}) — starting from the latest message. Commands that came before it are not run", file.display()); Value::Null });
         let last = v["last"].as_str().filter(|_| v["channel"] == channel).and_then(|s| s.parse().ok());
         Inbox { file, channel: channel.into(), allowed: allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect(), last, old: None }
     }
@@ -414,7 +414,7 @@ impl Inbox {
     /// 새 글을 쓴 차례대로. 번호를 못 적으면 그 명령은 돌리지 않고 다음에 다시 본다.
     pub fn take(&mut self, batch: &[Value], now: &dyn Fn() -> f64, act: &mut dyn FnMut(Act)) -> Res<()> {
         let mut l: Vec<(u64, &Value)> = batch.iter().filter_map(|m| Some((id(m)?, m))).collect();
-        if l.len() < batch.len() { eprintln!("번호를 못 읽은 글 {}개를 건너뜀", batch.len() - l.len()) }
+        if l.len() < batch.len() { eprintln!("skipped {} messages whose number could not be read", batch.len() - l.len()) }
         l.sort_by_key(|x| x.0);
         let saved = self.last;
         for (id, m) in l {
@@ -423,14 +423,14 @@ impl Inbox {
             let body = m["content"].as_str().unwrap_or("");
             if !body.starts_with('!') || m["author"]["bot"] == true || !m["webhook_id"].is_null() { continue }
             let user = m["author"]["id"].as_str().unwrap_or("");
-            if !self.allowed.contains(user) { eprintln!("허용 목록에 없는 사용자의 명령을 무시: {user}"); continue }
+            if !self.allowed.contains(user) { eprintln!("ignoring a command of a user who is not on the allow list: {user}"); continue }
             if let Err(e) = self.save() { self.last = before; return Err(e) }
             let mut w = body.split_whitespace();
             let cmd = w.next().unwrap_or("").to_lowercase();
             let shown = cut(&cmd, 40);
             let late = now() - written(id);
-            if self.old.is_none_or(|o| id <= o) { act(Act::Refuse(format!("늦어서 실행 안 함: `{shown}` — 봇이 꺼져 있던 사이에 온 글입니다. 지금도 필요하면 다시 보내 주세요."))) }
-            else if CONTROL.contains(&&cmd[..]) && late > LATE_S { act(Act::Refuse(format!("늦어서 실행 안 함: `{shown}` — {:.0}분 전 글입니다. 지금도 필요하면 다시 보내 주세요.", late / 60.0))) }
+            if self.old.is_none_or(|o| id <= o) { act(Act::Refuse(format!("Too late, not run: `{shown}` — it came while the bot was off. If you still need it, send it again."))) }
+            else if CONTROL.contains(&&cmd[..]) && late > LATE_S { act(Act::Refuse(format!("Too late, not run: `{shown}` — it is {:.0} minutes old. If you still need it, send it again.", late / 60.0))) }
             else { act(Act::Run { cmd, args: w.collect(), user }) }
         }
         if self.last != saved { self.save()? }
@@ -471,7 +471,7 @@ impl Bot {
             for turn in 1..=4 {
                 let g = self.call("", Some(&body));
                 if g.code == 200 { break }
-                if turn == 4 || !(matches!(g.code, 0 | 429) || g.code >= 500) { eprintln!("답을 못 보냄: HTTP {} {}", g.code, cut(&g.body, 200)); return }
+                if turn == 4 || !(matches!(g.code, 0 | 429) || g.code >= 500) { eprintln!("could not send the answer: HTTP {} {}", g.code, cut(&g.body, 200)); return }
                 std::thread::sleep(Duration::from_secs_f64(pause_s(&g, 0).min(60.0)));
             }
         }
@@ -485,8 +485,8 @@ impl Bot {
         handle(cmd, args, &Env { root: &self.root, base: &self.base, user, now: now_s(), api: &api, llm: (!self.model.is_empty()).then_some(&llm as brief::Ask), say: &|t| self.say(t) });
     }
 }
-/// 웹훅 주소·토큰 모양과, 우리가 쥔 열쇠 그 자체를 가린다.
-pub fn hide(t: &str, keys: &[&str]) -> String { keys.iter().filter(|k| !k.is_empty()).fold(redact(t), |t, k| t.replace(k, "<가림>")) }
+/// Hides what looks like a webhook address or token, and the very keys we hold.
+pub fn hide(t: &str, keys: &[&str]) -> String { keys.iter().filter(|k| !k.is_empty()).fold(redact(t), |t, k| t.replace(k, "<hidden>")) }
 
 pub fn run(root: &Path) -> Res<()> {
     catch_signals();
@@ -495,13 +495,13 @@ pub fn run(root: &Path) -> Res<()> {
 /// discord = 디스코드 API 주소, env = 설정, stop = 그만둘 때인가.
 pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dyn Fn() -> bool) -> Res<()> {
     let var = |k: &str| env(k).trim().to_string();
-    let need = |k: &str| Some(var(k)).filter(|v| !v.is_empty()).ok_or(format!("{k} 가 비어 있음"));
+    let need = |k: &str| Some(var(k)).filter(|v| !v.is_empty()).ok_or(format!("{k} is empty"));
     let base = Some(var("DASHBOARD_BASE")).filter(|b| !b.is_empty()).unwrap_or("http://dashboard:8000".into());
     let bot = Arc::new(Bot { root: root.into(), discord: discord.into(), token: need("DISCORD_BOT_TOKEN")?, channel: need("DISCORD_BOT_CHANNEL_ID")?, base, control: var("CONTROL_TOKEN"), model: var("LLM_MODEL") });
-    if !bot.channel.bytes().all(|b| b.is_ascii_digit()) { return Err("DISCORD_BOT_CHANNEL_ID 는 숫자".into()) }
+    if !bot.channel.bytes().all(|b| b.is_ascii_digit()) { return Err("DISCORD_BOT_CHANNEL_ID is a number".into()) }
     let mut inbox = Inbox::open(root.join("data/discord_seen.json"), &bot.channel, &var("DISCORD_ALLOWED_USER_IDS"));
-    if inbox.allowed.is_empty() { eprintln!("DISCORD_ALLOWED_USER_IDS 가 비어 있음 — 명령을 모두 무시한다") }
-    eprintln!("디스코드 명령 받기 시작");
+    if inbox.allowed.is_empty() { eprintln!("DISCORD_ALLOWED_USER_IDS is empty — every command is ignored") }
+    eprintln!("taking Discord commands");
     let outbox = Some(var("ALERT_OUTBOX_DIR")).filter(|d| !d.is_empty()).map_or_else(|| root.join("data/alert_outbox"), PathBuf::from);
     let (mut next, mut fails) = (now_s(), 0u32);
     while !stop() {
@@ -509,16 +509,16 @@ pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dy
         let g = bot.call(&if inbox.ready() { format!("?limit=100&after={}", inbox.last()) } else { "?limit=1".into() }, None);
         let mut full = false;
         let done = if g.code != 200 { Err(format!("HTTP {} {}", g.code, cut(&g.body, 200))) } else {
-            serde_json::from_str::<Vec<Value>>(&g.body).map_err(|e| format!("글 목록 모양 이상: {e}")).and_then(|l| {
+            serde_json::from_str::<Vec<Value>>(&g.body).map_err(|e| format!("odd shape of the message list: {e}")).and_then(|l| {
                 if !inbox.ready() {
-                    if l.is_empty() { eprintln!("채널에 글이 하나도 안 보임 — 빈 채널이 아니면 READ_MESSAGE_HISTORY 권한을 확인") }
+                    if l.is_empty() { eprintln!("not one message of the channel can be seen — unless the channel is empty, check the READ_MESSAGE_HISTORY permission") }
                     return inbox.begin(&l);
                 }
                 full = l.len() == 100;      // 밀린 글이 더 있다
                 inbox.take(&l, &now_s, &mut |a| match a {
                     Act::Refuse(t) => { eprintln!("{t}"); bot.say(&t) }
                     Act::Run { cmd, args, user } => {
-                        eprintln!("{}", bot.hide(&format!("명령: {cmd} {args:?} — {user}")));
+                        eprintln!("{}", bot.hide(&format!("command: {cmd} {args:?} — {user}")));
                         if !SLOW.contains(&&cmd[..]) { return bot.run(&cmd, &args, user) }
                         let (bot, args, user) = (bot.clone(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), user.to_string());
                         std::thread::spawn(move || bot.run(&cmd, &args.iter().map(String::as_str).collect::<Vec<_>>(), &user));
@@ -526,10 +526,10 @@ pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dy
                 })
             })
         };
-        fails = match done { Ok(()) => { if fails > 0 { eprintln!("다시 이어짐(실패 {fails}번 뒤)") } 0 } Err(e) => {
-            if fails % 30 == 0 { eprintln!("채널을 읽지 못함: {e}") }
+        fails = match done { Ok(()) => { if fails > 0 { eprintln!("connected again (after {fails} failed attempts)") } 0 } Err(e) => {
+            if fails % 30 == 0 { eprintln!("could not read the channel: {e}") }
             if tell_at(fails + 1, matches!(g.code, 401 | 403 | 404)) {      // 웹훅은 다른 열쇠라 이 길은 살아 있다
-                if let Err(x) = crate::alerts::put(&outbox, now_s(), "discord", "error", &format!("디스코드 명령을 못 읽는 중 — `!halt` 도 안 듣습니다. 정지는 화면에서 하세요. 까닭: {e}")) { eprintln!("그 알림을 못 남김: {x}") }
+                if let Err(x) = crate::alerts::put(&outbox, now_s(), "discord", "error", &format!("Discord commands cannot be read — `!halt` is not heard either. Stop on the web page. Reason: {e}")) { eprintln!("could not leave that alert: {x}") }
             }
             fails + 1
         } };

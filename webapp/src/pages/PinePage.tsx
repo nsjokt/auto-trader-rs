@@ -1,5 +1,5 @@
 // M79 P1b: my Pine strategy results (only reads the files the host command scripts/pine_run.py made). All numbers are the server files as they are.
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { getPine, getPineList } from '../api';
@@ -27,7 +27,7 @@ export default function PinePage() {
         <div style={{ overflowX: 'auto' }}><table className="trades" style={{ marginTop: 8, width: '100%' }}>
           <tbody>{rows.map(r => (
             <tr key={r.script + r.tag} className={r.script === script && r.tag === tag ? 'on' : ''}>
-              <td><Link to={`/pine/${r.script}/${r.tag}`}>{r.file ?? `${r.script}/${r.tag}`}</Link></td><td>{r.error ? <span className="down">{r.error}</span> : `${r.coin} ${r.interval} ${r.market === 'perp' ? t('perpetual') : t('spot')}`}</td>
+              <td><Link to={`/pine/${r.script}/${r.tag}`}>{r.file ?? `${r.script}/${r.tag}`}</Link></td><td>{r.error ? <span className="down">{srv(r.error)}</span> : `${r.coin} ${r.interval} ${r.market === 'perp' ? t('perpetual') : t('spot')}`}</td>
               <td>{r.error ? '' : r.reject.length ? <span className="down">{t('Refused')}</span> : r.n == null ? t('trade count unknown') : t('{n} trades', { n: r.n })}</td>
               <td style={{ textAlign: 'right' }} className={pnlClass(r.pnl_usd)}>{r.pnl_usd == null ? '' : usd(r.pnl_usd)}</td>
               <td className="muted" style={{ whiteSpace: 'nowrap' }}>{r.made_at ? kstFull(r.made_at) : ''}</td></tr>))}</tbody>
@@ -47,7 +47,7 @@ export default function PinePage() {
       {d && (
         <div className="panel" style={{ marginTop: 10 }}>
           <b>{d.script}</b> <span className="muted">{d.coin} {d.interval} · {d.start} ~ {d.end} · {t('per trade ${usd}', { usd: d.size_usd })}</span>
-          {d.reject.length > 0 && <div className="down" style={{ marginTop: 6 }}>{t('Run refused')}: {d.reject.join(' · ')}</div>}
+          {d.reject.length > 0 && <div className="down" style={{ marginTop: 6 }}>{t('Run refused')}: {d.reject.map(srv).join(' · ')}</div>}
           <div className="muted" style={{ marginTop: 6 }}>
             {t('Conversion check: {events} script signals ({entries} entries) · {trades} engine trades', { events: d.check.events, entries: d.check.entries, trades: d.check.engine_trades ?? '—' })}
             {d.open && d.open.length > 0 && ` · ${t('{n} positions open at the end (not valued)', { n: d.open.length })}`}

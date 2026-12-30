@@ -110,7 +110,7 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
     let meta = read_json(&mark).unwrap_or(Value::Null);                                   // 없음·반쯤 쓰인 파일 = 처음부터
     let resume = !j.full && meta["key"] == key && wd.is_dir() && res.exists();
     let from = if resume { parse_iso(meta["end"].as_str().unwrap_or(""))? } else { day(j.start)? };
-    if resume && end <= from { return Ok("새 구간 없음".into()) }
+    if resume && end <= from { return Ok("no new span".into()) }
     let io = |e: std::io::Error| format!("{s}: {e}");
     std::fs::create_dir_all(&states).map_err(io)?;
     match std::fs::remove_file(&mark) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)), _ => {} }      // 도중에 죽으면 다음엔 처음부터(반쯤 진행된 폴더를 이어 쓰지 않게)
@@ -123,10 +123,10 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
         // 이어 돌릴 때 엔진 자본에 장부의 거래를 모두 센다(운영 값 = 격리한 날부터 → 그 앞 거래가 빠진다)
         replay(j, s, from, end, &out, Some(&wd.join("data")), |v| v["since"] = json!("1970-01-01"))?;
         let text = std::fs::read_to_string(&out).map_err(io)?;
-        let last: Value = serde_json::from_str(text.lines().last().unwrap_or("")).map_err(|e| format!("{s}: 재생 결과를 못 읽음 {e}"))?;
-        if !last["open"].is_object() || !last["open_rows"].is_array() { return Err(format!("{s}: 재생 결과의 마지막 줄이 보유 목록이 아님 — 중간에 끊긴 것으로 본다")) }
+        let last: Value = serde_json::from_str(text.lines().last().unwrap_or("")).map_err(|e| format!("{s}: could not read the replay result {e}"))?;
+        if !last["open"].is_object() || !last["open_rows"].is_array() { return Err(format!("{s}: the last line of the replay result is not the list of holdings — taken as cut off in between")) }
         std::fs::remove_file(&out).map_err(io)?;
-        if let Some(g) = last["funding_gaps"].as_object().filter(|g| !g.is_empty()) { return Err(format!("펀딩 자료가 보유 구간을 덮지 못함(그 뒤 펀딩 0 으로 계산됨) — 펀딩 파일 갱신 필요: {}", Value::Object(g.clone()))) }
+        if let Some(g) = last["funding_gaps"].as_object().filter(|g| !g.is_empty()) { return Err(format!("the funding data does not cover the holding (after it funding counted as 0) — the funding file needs an update: {}", Value::Object(g.clone()))) }
         Ok((ledger_trades(&wd.join("data/trades.db"))?, last))
     };
     let (mut trades, mut last) = one()?;
@@ -139,20 +139,20 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
         let mut holes = feed::kimp_holes(j.data, &trades, &coins)?;
         for _ in 0..ROUNDS {
             if holes.is_empty() { break }
-            if let Err(e) = if j.fetch { feed::kimp_windows(j.root, j.data, &holes, j.jobs) } else { Err("--no-fetch".into()) } { note = format!(" · ⚠️ 김프 이체 구간 1분봉 {}곳이 비어 1시간봉으로 어림({e})", holes.len()); break }
+            if let Err(e) = if j.fetch { feed::kimp_windows(j.root, j.data, &holes, j.jobs) } else { Err("--no-fetch".into()) } { note = format!(" · ⚠️ {} kimp transfer windows have no 1-minute bars, estimated on 1-hour bars ({e})", holes.len()); break }
             clear(&wd)?;
             copy_dir(&bak, &wd).map_err(io)?;
             (trades, last) = one()?;
             holes = feed::kimp_holes(j.data, &trades, &coins)?;      // 다시 돈 뒤의 거래로 다시 본다 — 마지막 회차 뒤에도
         }
         left = holes.len();
-        if left > 0 && note.is_empty() { note = format!(" · ⚠️ 김프 이체 구간 1분봉을 {ROUNDS}번 받아도 {left}곳이 빔 — 1시간봉으로 어림, 다음 결산에서 옛 거래가 달라질 수 있다") }
+        if left > 0 && note.is_empty() { note = format!(" · ⚠️ {left} kimp transfer windows still have no 1-minute bars after {ROUNDS} fetches — estimated on 1-hour bars, old trades may change in the next settlement") }
     }
     clear(&bak)?;
     let n = trades.len();
     replace(&res, &json!({"trades": trades, "open": last["open"], "open_rows": last["open_rows"], "end": iso_utc(end), "minute_guard": minute, "resumed_from": iso_utc(from), "unsettled": left}).to_string())?;
     replace(&mark, &json!({"key": key, "end": iso_utc(end)}).to_string())?;
-    Ok(format!("거래 {n}{}{note}", if resume { " · 이어 돌림" } else { "" }))
+    Ok(format!("trades {n}{}{note}", if resume { " · resumed" } else { "" }))
 }
 
 /// 주식 전략 하나 — 하루 계산이라 늘 새 지갑으로 처음부터.
@@ -180,15 +180,15 @@ pub fn all(j: &Job, coins: &[&str], stocks: &[&str], cfg: &Value) -> Res<()> {
             match rx.recv_timeout(Duration::from_secs(30)) {
                 Ok((s, r)) => {
                     left.remove(s);
-                    eprintln!("[결산] {s} {} {:.1}분 ({}/{n}) {}", if r.is_ok() { "끝" } else { "실패" }, min(), n - left.len(), r.as_deref().unwrap_or(""));
+                    eprintln!("[settlement] {s} {} {:.1} min ({}/{n}) {}", if r.is_ok() { "done" } else { "failed" }, min(), n - left.len(), r.as_deref().unwrap_or(""));
                     if let Err(e) = r { bad.push(format!("{s}: {e}")) }
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => eprintln!("[결산] {:.1}분 · 도는 중 {}: {}", min(), left.len(), left.iter().copied().collect::<Vec<_>>().join(", ")),
+                Err(mpsc::RecvTimeoutError::Timeout) => eprintln!("[settlement] {:.1} min · running {}: {}", min(), left.len(), left.iter().copied().collect::<Vec<_>>().join(", ")),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
     });
-    // 스레드가 답 없이 죽은 전략도 실패다
-    bad.extend(left.iter().map(|s| format!("{s}: 답 없이 끝남")));
-    if bad.is_empty() { Ok(()) } else { Err(format!("재생 실패 — {}", bad.join(" / "))) }
+    // a strategy whose thread died without an answer failed too
+    bad.extend(left.iter().map(|s| format!("{s}: ended without an answer")));
+    if bad.is_empty() { Ok(()) } else { Err(format!("the replay failed — {}", bad.join(" / "))) }
 }

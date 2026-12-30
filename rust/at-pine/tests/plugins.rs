@@ -57,31 +57,31 @@ fn a_bad_file_is_refused_with_its_line_and_the_others_stay() {
     let d = Dir::new("refused");
     let edit = |a: &str, b: &str| { let g = good("x"); assert!(g.contains(a)); g.replacen(a, b, 1).into_bytes() };
     let cases: Vec<(&str, Vec<u8>, &[&str])> = vec![
-        ("empty", vec![], &["1줄", "빈 파일"]), ("blank lines", b"\n\r\n  \n".to_vec(), &["1줄", "빈 파일"]),
-        ("huge", format!("{}//{}", good("x"), "x".repeat(300_000)).into_bytes(), &["1줄", "너무 큼"]),
-        ("not UTF-8", [good("x").as_bytes(), b"// \xff\n"].concat(), &["10줄", "UTF-8"]),
-        ("no header", BODY.into(), &["1줄: 머리말에 name 없음", "머리말에 what 없음", "머리말에 market 없음", "머리말에 interval 없음"]),
-        ("unknown key", edit("// what: a test", "// what: a test\n// coin: any"), &["4줄: 모르는 머리말 \"coin\""]),
-        ("key in capitals", edit("// name", "// Name"), &["2줄: 모르는 머리말 \"Name\"", "name 없음"]),
-        ("not a pair", edit("// what: a test", "// what: a test\n// some words"), &["4줄: 머리말은 한 줄에"]),
-        ("twice", edit("// what: a test", "// what: a test\n// market: perp"), &["5줄: market 를 두 번"]),
-        ("empty value", edit("a test", ""), &["3줄: what: 값이 비었"]),
-        ("control character", edit("a test", "a \u{1b}[31mtest"), &["3줄: what: 값이 비었"]),
-        ("market", edit("spot", "futures"), &["4줄: market: \"futures\"", "spot · perp"]),
-        ("interval", edit("1d", "15m"), &["5줄: interval: \"15m\"", "1h · 2h · 4h · 8h · 1d"]),
-        ("name of another file", good("y").into(), &["2줄: name: \"y\"", "\"x\""]),
-        ("name with a capital", edit("name: x", "name: X"), &["2줄: name: \"X\""]),
-        ("symbol", edit("close >", "request.security('SPY', '1D', close) >"), &["8줄: 종목 \"SPY\""]),
-        ("converter", edit("close >", "ta.nothing(close) >"), &["8줄: 모르는"]),
-        ("header and converter at once", edit("spot", "x").into_iter().chain(*b"y = ta.nothing(close)\n").collect(), &["4줄", "10줄"]),
+        ("empty", vec![], &["line 1:", "empty file"]), ("blank lines", b"\n\r\n  \n".to_vec(), &["line 1:", "empty file"]),
+        ("huge", format!("{}//{}", good("x"), "x".repeat(300_000)).into_bytes(), &["line 1:", "too large"]),
+        ("not UTF-8", [good("x").as_bytes(), b"// \xff\n"].concat(), &["line 10:", "UTF-8"]),
+        ("no header", BODY.into(), &["line 1: the header has no name", "the header has no what", "the header has no market", "the header has no interval"]),
+        ("unknown key", edit("// what: a test", "// what: a test\n// coin: any"), &["line 4: unknown header line \"coin\""]),
+        ("key in capitals", edit("// name", "// Name"), &["line 2: unknown header line \"Name\"", "has no name"]),
+        ("not a pair", edit("// what: a test", "// what: a test\n// some words"), &["line 4: a header line holds one"]),
+        ("twice", edit("// what: a test", "// what: a test\n// market: perp"), &["line 5: market is there twice"]),
+        ("empty value", edit("a test", ""), &["line 3: what: the value is empty"]),
+        ("control character", edit("a test", "a \u{1b}[31mtest"), &["line 3: what: the value is empty"]),
+        ("market", edit("spot", "futures"), &["line 4: market: \"futures\"", "spot · perp"]),
+        ("interval", edit("1d", "15m"), &["line 5: interval: \"15m\"", "1h · 2h · 4h · 8h · 1d"]),
+        ("name of another file", good("y").into(), &["line 2: name: \"y\"", "\"x\""]),
+        ("name with a capital", edit("name: x", "name: X"), &["line 2: name: \"X\""]),
+        ("symbol", edit("close >", "request.security('SPY', '1D', close) >"), &["line 8: names the symbol \"SPY\""]),
+        ("converter", edit("close >", "ta.nothing(close) >"), &["line 8: unknown"]),
+        ("header and converter at once", edit("spot", "x").into_iter().chain(*b"y = ta.nothing(close)\n").collect(), &["line 4:", "line 10:"]),
         ("version", edit("=6", "=4"), &["Pine v4"]),
-        ("strategy with a condition", edit("// what: a test", "// what: a test\n// hold: 3"), &["4줄: strategy()"]),
-        ("indicator without one", ind("").into(), &["2줄: indicator()", "RSI"]),
-        ("indicator that never closes", ind("// long: RSI<30\n").into(), &["6줄: 한쪽만"]),
-        ("indicator, no such plot", ind("// long: MACD<30\n// hold: 3\n").into(), &["6줄: plot \"MACD\"", "RSI"]),
-        ("four keys in one line", ind("// long: RSI<30   short: RSI>70   hold: 3\n").into(), &["6줄"]),
-        ("hold", ind("// long: RSI<30\n// hold: 0\n").into(), &["7줄: hold: \"0\""]),
-        ("a crash of the converter", edit("close >", &format!("{}close{} >", "(".repeat(100_000), ")".repeat(100_000))), &["1줄: 변환기가 견디지 못함"]),
+        ("strategy with a condition", edit("// what: a test", "// what: a test\n// hold: 3"), &["line 4: a strategy() script"]),
+        ("indicator without one", ind("").into(), &["line 2: this is an indicator()", "RSI"]),
+        ("indicator that never closes", ind("// long: RSI<30\n").into(), &["line 6: with entries on one side only"]),
+        ("indicator, no such plot", ind("// long: MACD<30\n// hold: 3\n").into(), &["line 6: no plot \"MACD\"", "RSI"]),
+        ("four keys in one line", ind("// long: RSI<30   short: RSI>70   hold: 3\n").into(), &["line 6:"]),
+        ("hold", ind("// long: RSI<30\n// hold: 0\n").into(), &["line 7: hold: \"0\""]),
+        ("a crash of the converter", edit("close >", &format!("{}close{} >", "(".repeat(100_000), ")".repeat(100_000))), &["line 1: the converter did not survive it"]),
     ];
     d.put("ok.pine", good("ok"));
     for (what, text, want) in cases {
@@ -97,7 +97,7 @@ fn a_bad_file_is_refused_with_its_line_and_the_others_stay() {
     std::os::unix::fs::symlink("nowhere", d.0.join("s/z.pine")).unwrap();
     let l = d.go();
     assert_eq!(names(&l), [("ok.pine", true), ("x.pine", false), ("z.pine", false)]);
-    assert!(l[1..].iter().all(|x| x.why[0].contains("못 읽음")), "{l:?}");
+    assert!(l[1..].iter().all(|x| x.why[0].contains("could not be read")), "{l:?}");
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn two_files_with_one_name_are_both_refused() {
     d.put("private/x.pine", good("x"));
     let l = d.go();
     assert_eq!(names(&l), [("private/x.pine", false), ("x.pine", false)]);
-    assert!(l[0].why == ["2줄: 같은 이름의 파일이 또 있음: x.pine"] && l[1].why == ["2줄: 같은 이름의 파일이 또 있음: private/x.pine"], "{l:?}");
+    assert!(l[0].why == ["line 2: there is another file of the same name: x.pine"] && l[1].why == ["line 2: there is another file of the same name: private/x.pine"], "{l:?}");
     assert_eq!(names(&d.with(false, "rustc")), [("x.pine", true)]);
 }
 
@@ -119,10 +119,10 @@ fn code_that_does_not_compile_never_reaches_the_crate() {
     let why = |l: Vec<Entry>| { assert!(!d.list().contains("mod ") && d.list().contains("make: None"), "{}", d.list()); l[0].why.join(" ") };
     d.rustc(&format!("case \"$*\" in *--extern*) echo 'error[E0001]: wrong'; exit 1;; esac\n{YES}"));      // the runtime builds, the plug-in does not
     let w = why(d.go());
-    assert!(w.contains("빌드되지 않음") && w.contains("error[E0001]: wrong"), "{w}");
+    assert!(w.contains("does not build") && w.contains("error[E0001]: wrong"), "{w}");
     d.rustc("exit 0");      // says yes and writes nothing
-    assert!(why(d.go()).contains("빌드 검사를 못 돌림"));
-    assert!(why(d.with(true, "/no/such/rustc")).contains("빌드 검사를 못 돌림"));
+    assert!(why(d.go()).contains("the build check could not be run"));
+    assert!(why(d.with(true, "/no/such/rustc")).contains("the build check could not be run"));
 }
 
 /// A byte-order mark and Windows line ends change nothing but the hash.

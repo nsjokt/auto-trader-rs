@@ -1,86 +1,81 @@
-/* chart_view.js — 코인·주식 공통 차트 뷰 모듈 (2026-07-03)
+/* chart_view.js — the chart view shared by coins and stocks (2026-07-03)
  *
- * 목적: 코인 tv_live 차트의 v5.2 뷰 코어(멀티팬·서버 registry 지표·드로잉)를 자산무관
- *       공통 모듈로 추출. 주식(:8050)이 먼저 채택(plan B) → 코인은 검증 후 이관.
+ * This module owns: one Lightweight Charts v5 chart with several panes · candles, line, Heikin-Ashi · volume · log scale ·
+ *   indicators computed by the server's registry (overlays + oscillators in panes made when first needed) ·
+ *   drawings (registry = chart_tools.js; list, preview, delete the nearest, kept per symbol) · legend and crosshair.
+ * The host page owns: fetching data · choosing symbol and exchange · strategy and bot overlays · price alerts · loading older bars · replay · the two-market split view.
  *
- * 역할(이 모듈이 소유): 단일 LWC v5 멀티팬 차트 · 캔들/라인/하이킨아시 · 볼륨 ·
- *   로그스케일 · 서버 drift-0 registry 지표 소비(오버레이 + 오실레이터 lazy 팬) ·
- *   드로잉(수평/추세/피보/평행채널/박스/텍스트/측정자 + 오브젝트트리 + 미리보기 +
- *   최근접삭제 + 심볼별 localStorage 영속) · 레전드/크로스헤어.
- *
- * 역할 아님(호스트가 담당): 데이터 fetch · 심볼/거래소 선택 · 전략/봇 오버레이 ·
- *   가격알림 · 과거봉 lazy-load · 리플레이 · 코인 split/funding 뷰.
- *
- * 인터페이스(입력/출력):
  *   const view = ChartView.create({
- *     priceEl,                     // 필수: 차트 컨테이너 DOM
- *     legendEl, objtreeEl, indEditEl,   // 선택: 부속 DOM
- *     computeUrl='/api/indicators/compute',       // 서버 registry 지표 엔드포인트(코인 계약)
- *     drawSync=false, drawUrl='/api/tv/drawings', // 선택: 그림 서버 저장(끄면 localStorage 만)
- *     persistNs='chart',           // localStorage 네임스페이스
- *     timeMode='unix',             // 'unix'(코인 연속축) | 'date'('YYYY-MM-DD' 세션갭 collapse)
- *     onIndErr([[지표, 까닭], …]){}             // 선택: 서버 계산이 실패한 지표(빈 목록 = 다 됨, 지표 '' = 전부)
- *     onLegend(candle){}           // 선택: 레전드 커스텀 훅(없으면 내장 레전드)
+ *     priceEl,                     // required: DOM element of the chart
+ *     legendEl, objtreeEl, indEditEl,   // optional: DOM elements beside it
+ *     computeUrl='/api/indicators/compute',       // address of the server's indicator registry
+ *     drawSync=false, drawUrl='/api/tv/drawings', // optional: keep drawings on the server (off = localStorage only)
+ *     persistNs='chart',           // localStorage namespace
+ *     timeMode='unix',             // 'unix' (continuous axis, coins) | 'date' ('YYYY-MM-DD', gaps between sessions closed)
+ *     tr(english, slots) => text   // optional: the page's translation; without it every text is English
+ *     onIndErr([[indicator, cause], …]){}       // optional: indicators the server could not compute (empty list = all fine, indicator '' = all of them)
+ *     onLegend(candle){}           // optional: own legend instead of the built-in one
  *   });
- *   view.setData(candles, {isNew, symbol, interval});  // candles=[{time,o,h,l,c,v}] time=LWC-ready
+ *   view.setData(candles, {isNew, symbol, interval});  // candles=[{time,o,h,l,c,v}], time as the chart library takes it
  *   view.setShow(key,on) · view.setParam(key,field,val) · view.setColor(key,color)
  *   view.setChartType('candle'|'line'|'ha') · view.setLog(on)
- *   view.setDrawMode(<chart_tools.js MODES 키>|'measure'|'alert'|null) · view.clearDraw()   — 그리기 도구 = chart_tools.js 등록표
- *   view.chart() // 하위 LWC chart(호스트가 자산곡선 등 sync에 활용)
+ *   view.setDrawMode(<key of MODES in chart_tools.js>|'measure'|'alert'|null) · view.clearDraw()
+ *   view.chart() // the library's chart (the host syncs other charts with it)
  *
- * 지표 키(전 superset — 호스트가 노출 subset만 토글):
- *   오버레이: ma1 ma2 ema bb dc sar vwap st   오실레이터(lazy팬): rsi macd adx stoch atr obv cci willr mfi xr
+ * Indicator keys (the host shows a part of them):
+ *   overlays: ma1 ma2 ema bb dc sar vwap st   oscillators (own pane): rsi macd adx stoch atr obv cci willr mfi xr
  */
 (function () {
   const LC = window.LightweightCharts;
-  if (!LC) { console.error('[chart_view] LightweightCharts(v5) 미로드'); return; }
-  const CT = window.ChartTools;      // 그리기 도구 등록표(dashboard/chart_tools.js — /chart_view.js 주소가 앞에 붙여 보낸다)
-  if (!CT) { console.error('[chart_view] ChartTools(chart_tools.js) 미로드'); return; }
-  const said = new Set(), lost = (what, e) => { if (!said.has(what)) { said.add(what); console.warn('[chart_view] ' + what + ' 실패', e); } };      // 그림 한 조각의 실패 — 차트는 계속, 종류마다 한 번만(매 프레임 부르는 자리가 있다)
+  if (!LC) { console.error('[chart_view] LightweightCharts (v5) is not loaded'); return; }
+  const CT = window.ChartTools;      // registry of drawing tools (dashboard/chart_tools.js — the address /chart_view.js sends it in front of this file)
+  if (!CT) { console.error('[chart_view] ChartTools (chart_tools.js) is not loaded'); return; }
+  const tr = (s, v) => CT.tr(s, v);
+  const said = new Set(), lost = (what, e) => { if (!said.has(what)) { said.add(what); console.warn('[chart_view] failed: ' + what, e); } };      // one piece of a drawing failed — the chart goes on, said once per kind (some callers run every frame)
 
-  // ── 그림 저장: 서버가 아직 '받았다'고 하지 않은 '변경' — 종목마다 하나. 화면을 떠나도 남고, 저장에 성공했을 때만 지운다 ──
-  // 화면의 목록을 통째로 보내지 않는다: 보내기 직전에 서버본을 읽어 이 화면이 한 일(ops = 더함·지움, all = 모두 지움을 누른 시각, ui = 바꾼 화면 설정의 그 칸)만 입혀 쓴다.
-  // 통째로 보내던 때는 다른 창이 그린 것을 지우고(S-A), 지운 것을 되살리고(S-B·S-D), 못 읽은 옛 그림을 지웠다(D1) — 같은 뿌리.
-  // 설정을 통째로 보내던 때는 저장본을 못 읽은 종목에서 봉 종류 하나만 바꿔도 앞 종목의 지표 전체가 이 종목을 덮었다(R2-A)
-  // shortcut: 읽기 시작부터 쓰기까지(보통 수십 ms, 읽기가 느리면 그만큼) 다른 창이 저장하면 그 저장은 덮인다 — 여럿이 함께 그리게 되면 서버가 변경을 받아 입히게 한다
+  // ── Saving drawings: the changes the server has not confirmed yet, one set per symbol. They stay when the page is left and go only after a successful save ──
+  // The list on the screen is never sent whole: right before sending, the server's copy is read and only what this page did is put onto it (ops = added and removed, all = when 'clear all' was pressed, ui = the screen settings that were changed).
+  // Sending it whole deleted what another window had drawn (S-A), brought back what was deleted (S-B, S-D) and deleted old drawings that could not be read (D1) — one root.
+  // Sending the settings whole let one change of the bar type, on a symbol whose copy could not be read, overwrite it with all indicators of the symbol before (R2-A)
+  // shortcut: a save of another window between this read and this write (usually tens of ms, longer when reading is slow) is overwritten — once several people draw together, let the server take the changes and apply them
   const PEND = {};
-  let drawView = null;      // 지금 화면 {note, saved} — 그림을 저장하는 뷰는 한 번에 하나
-  const pendErr = () => Object.values(PEND).map(p => p.err).filter(Boolean);
-  const okDraw = r => (r.ok ? r : Promise.resolve().then(() => r.json()).catch(e => ({ detail: '(까닭을 못 읽음: ' + e.message + ')' })).then(d => { throw new Error('HTTP ' + r.status + (d && d.detail ? ' ' + d.detail : '')); }));      // 서버가 댄 이유까지 화면에
+  let drawView = null;      // the view on the screen {note, saved} — one view at a time saves drawings
+  const pendErr = () => Object.values(PEND).map(p => p.err && p.err()).filter(Boolean);
+  const okDraw = r => (r.ok ? r : Promise.resolve().then(() => r.json()).catch(e => ({ error: '(' + tr('the cause could not be read: {why}', { why: e.message }) + ')' })).then(d => { throw new Error('HTTP ' + r.status + (d && d.error ? ': ' + d.error : '')); }));      // with the cause the server gave
   const readDraw = p => fetch(p.url + '?ns=' + encodeURIComponent(p.ns) + '&key=' + encodeURIComponent(p.key)).then(okDraw).then(r => r.json());
   const drawOf = s => (s && s.drawings) || s || {};
   const layersOf = s => (s && s.layers && (s.layers.ui || s.layers.strategy) ? s.layers : null);
   const isObj = x => !!x && typeof x === 'object';
   const uiDiff = (a, b) => { const o = {}; Object.keys(b).forEach(k => { const x = (a || {})[k], y = b[k]; if (!isObj(y)) { if (x !== y) o[k] = y; return; } const d = uiDiff(x, y); if (Object.keys(d).length) o[k] = d; }); return o; };
   const uiPut = (a, d) => { const o = Object.assign({}, a); Object.keys(d).forEach(k => { o[k] = isObj(d[k]) ? uiPut(o[k], d[k]) : d[k]; }); return o; };
-  const uiOn = (l, p) => (p && p.ui ? Object.assign({}, l || p.layers, { ui: uiPut((l || p.layers || {}).ui, p.ui) }) : l);      // 저장본의 설정 위에 아직 못 간 칸만
+  const uiOn = (l, p) => (p && p.ui ? Object.assign({}, l || p.layers, { ui: uiPut((l || p.layers || {}).ui, p.ui) }) : l);      // onto the saved settings, only the fields that were not sent yet
   function sendDraw(id) {
     const p = PEND[id]; if (!p) return;
     let v, all; p.busy = true;
     readDraw(p).then(s => {
       v = p.v; all = p.all;
       const has = CT.hasAny(drawOf(s));
-      if (!has && !p.copy) return;      // 화면 설정만 바꿨는데 이 종목의 저장본이 없다 — 설정만의 저장본은 만들지 않는다
-      return fetch(p.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },      // 서버에 아무것도 없으면 화면에 있던 것 전부가 새것이다
+      if (!has && !p.copy) return;      // only a screen setting changed and this symbol has no saved copy — none is made for settings alone
+      return fetch(p.url, { method: 'POST', headers: { 'Content-Type': 'application/json' },      // nothing on the server: everything on the screen is new
         body: JSON.stringify({ ns: p.ns, key: p.key, drawings: CT.apply(has ? drawOf(s) : p.copy, p.ops, p.all), layers: uiOn(layersOf(s), p) || p.layers }) }).then(okDraw);
     }).then(() => { p.tries = 0; if (p.all === all) p.all = 0; if (p.v === v) { delete PEND[id]; p.done(); if (drawView) drawView.saved(id); } })
-      .catch(e => { p.tries++; p.err = p.key + (p.copy ? ' 그림을' : ' 화면 설정을') + ' 서버에 저장하지 못함 — ' + e.message + ' · 이 화면을 열어 둔 동안 다시 보냄'; })
+      .catch(e => { p.tries++; const v = { sym: p.key, why: e.message }; p.err = () => (p.copy ? tr('{sym}: the drawings could not be saved to the server — {why} · sent again while this screen is open', v) : tr('{sym}: the screen settings could not be saved to the server — {why} · sent again while this screen is open', v)); })
       .finally(() => { p.busy = false; if (drawView) drawView.note(); if (PEND[id] === p) p.timer = setTimeout(() => sendDraw(id), p.tries ? Math.min(60, 5 * 2 ** (p.tries - 1)) * 1000 : 0); });
   }
   function queueDraw(id, o) {
     const p = PEND[id] || (PEND[id] = { v: 0, tries: 0, ops: {} }), ops = o.all ? {} : p.ops;
-    Object.keys(o.ops || {}).forEach(t => { delete ops[t]; ops[t] = o.ops[t]; });      // 같은 그림은 마지막에 한 일이 이긴다
+    Object.keys(o.ops || {}).forEach(t => { delete ops[t]; ops[t] = o.ops[t]; });      // the last thing done to a drawing wins
     if (p.ui && o.ui) o.ui = uiPut(p.ui, o.ui);
     Object.assign(p, o, { ops }); p.v++;
-    // 한 종목의 저장은 차례로 — 앞 저장이 늦게 도착해 새것을 덮지 않게(D8). 보내는 중이면 끝난 뒤 이어 보낸다
+    // saves of one symbol go one after another, so a late one cannot overwrite a newer one (D8). One that is under way is followed by the next
     if (!p.busy) { clearTimeout(p.timer); p.timer = setTimeout(() => sendDraw(id), 800); }
     return p;
   }
 
-  // v5 시리즈 어댑터 (addXxxSeries → addSeries(Type,opts,pane))
+  // markers of a series in v5 = a plugin, one per series
   const _mkPlugins = new WeakMap();
-  // 눈금·십자선 글자 = 한국시각(화면의 다른 글자와 같게). 봉의 time 은 UTC 초 그대로 둔다 — 표시 맞춤과 그림 저장이 그 값을 쓴다.
-  // dateOnly() = 시각이 없는 봉(주식 일·주·월봉): 날짜만 — 시각을 붙이면 없던 '09:00' 이 생긴다.
+  // Axis and crosshair text = Korean time, like every other time on the screens. The bars keep their UTC seconds: markers and saved drawings use them.
+  // dateOnly() = bars without a time of day (daily, weekly, monthly stock bars): the date only — a time would invent a '09:00'.
   // The month follows the language chosen on the screen (the page's lang attribute), not the browser's.
   function timeText(dateOnly) {
     const kst = t => new Date((t + 9 * 3600) * 1000).toISOString();
@@ -89,10 +84,10 @@
       tick: (t, type) => { const s = kst(t); return type === 0 ? s.slice(0, 4) : type === 1 ? new Date(s).toLocaleString(document.documentElement.lang || 'en', { month: 'short', timeZone: 'UTC' }) : type === 2 ? `${+s.slice(8, 10)}` : dateOnly() ? '' : s.slice(11, type === 4 ? 19 : 16); },
     };
   }
-  // 가격 눈금의 자릿수: 1 이상 = 소수 2자리(예전 그대로), 그 아래는 유효 숫자 4자리쯤 — webapp chartModel.pricePrecision 과 같은 규칙(시험이 견준다)
+  // Decimals of the price scale: 1 and up = 2, below that about 4 significant digits — the same rule as pricePrecision of webapp chartModel (a test compares them)
   function fitPrice(series, price) {
     const d = !(price > 0) || price >= 1 ? 2 : Math.min(10, Math.ceil(-Math.log10(price)) + 3);
-    if (series.options().priceFormat.precision !== d) series.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: +`1e-${d}` } });      // 10 ** -4 는 옛 V8 에서 0.00009999… 라 라이브러리가 0.2054 를 0.9995 로 찍는다
+    if (series.options().priceFormat.precision !== d) series.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: +`1e-${d}` } });      // 10 ** -4 is 0.00009999… in old V8, and the library then prints 0.2054 as 0.9995
   }
   function setMarkers(series, arr) {
     let h = _mkPlugins.get(series);
@@ -100,7 +95,7 @@
     else h.setMarkers(arr || []);
   }
 
-  // 지표 기본 스펙(전 superset). 호스트가 create 시 부분 override 가능.
+  // Indicator defaults (all of them); the host can override a part when creating the view.
   function defaultInd() {
     return {
       ma1: { show: false, period: 50, ma_type: 'SMA', color: '#f0b90b' },
@@ -129,7 +124,8 @@
   function create(opts) {
     const O = opts || {};
     const priceEl = O.priceEl;
-    if (!priceEl) { console.error('[chart_view] priceEl 필수'); return null; }
+    if (!priceEl) { console.error('[chart_view] priceEl is required'); return null; }
+    if (O.tr) CT.tr = O.tr;
     const $ = id => document.getElementById(id);
     const computeUrl = O.computeUrl || '/api/indicators/compute';
     const timeMode = O.timeMode || 'unix';
@@ -137,7 +133,7 @@
     const legendEl = O.legendEl || null, objtreeEl = O.objtreeEl || null;
     const indErr = l => { if (O.onIndErr) O.onIndErr(l); };
 
-    // 인스턴스 상태
+    // state of this view
     const S = {
       ind: Object.assign(defaultInd(), O.ind || {}),
       chartType: 'candle', logScale: false, volShow: true, skipInd: false,
@@ -149,7 +145,7 @@
       ov: {}, osc: {}, _indFp: '', _indSeq: 0, _indOk: 0, _indOf: '',
     };
 
-    // 시간 → 숫자(외삽용). unix=그대로, date='YYYY-MM-DD'→Date. (외삽은 unix 모드만 정확)
+    // time → number, for extending lines. unix = as it is, date = 'YYYY-MM-DD' → Date (extending is exact in unix mode only)
     function toNum(tm) {
       if (typeof tm === 'number') return tm;
       const s = '' + tm;
@@ -165,17 +161,17 @@
       return r;
     }
     const addCandle = (o, p) => S.cPrice.addSeries(LC.CandlestickSeries, o || {}, p);
-    // 봉 말고 다른 시리즈의 점이 바뀌거나 그 시리즈가 사라지면 시간축의 칸이 늘거나 줄지만, 라이브러리는 봉 자료가 바뀔 때만 표시의 칸을 다시 센다 → 다시 놓는다.
-    // 자리마다 넣으면 빠진다(잔액 선 → 지표의 늦은 답 → 저장된 그림: 12-25 검수 RF-1·C-1·R-1) — 봉 아닌 시리즈를 만드는 두 함수와 지우는 한 함수에서만 한다
+    // When points of a series other than the bars change, or that series goes, the time axis gains or loses slots, but the library recounts the markers' slots only when the bar data changes → place them again.
+    // Doing it caller by caller misses some (balance line → late indicator answer → saved drawings: 12-25 review RF-1, C-1, R-1), so it is done only in the two functions that create such series and the one that removes them
     const marks = () => { const h = S.markSer && _mkPlugins.get(S.markSer); return h ? h.markers() : []; };
     const reMark = () => { const a = marks(); if (a.length) setMarkers(S.markSer, a); };
-    const putMarks = arr => { const s = priceSer(), h = S.markSer !== s && _mkPlugins.get(S.markSer); if (h) { h.detach(); _mkPlugins.delete(S.markSer); } setMarkers(S.markSer = s, arr); };      // 표시는 지금 보이는 시리즈(봉 또는 선)에 — 자료 없는 봉 시리즈에 두면 선 차트에서 안 그려진다
+    const putMarks = arr => { const s = priceSer(), h = S.markSer !== s && _mkPlugins.get(S.markSer); if (h) { h.detach(); _mkPlugins.delete(S.markSer); } setMarkers(S.markSer = s, arr); };      // markers belong to the series that is shown (candles or line) — on an empty candle series they are not drawn in a line chart
     const watch = s => { ['setData', 'update'].forEach(k => { const f = s[k].bind(s); s[k] = (...a) => { const r = f(...a); reMark(); return r; }; }); return s; };
     const addHist = (o, p) => watch(S.cPrice.addSeries(LC.HistogramSeries, o || {}, p));
     const addLine = (o, p) => watch(S.cPrice.addSeries(LC.LineSeries, o || {}, p));
-    const rmSeries = s => { try { S.cPrice.removeSeries(s); } catch (e) { lost('선 지우기', e); } reMark(); };
+    const rmSeries = s => { try { S.cPrice.removeSeries(s); } catch (e) { lost('removing a line', e); } reMark(); };
 
-    // ── 오실레이터 lazy 팬 ──
+    // ── oscillators: a pane is made when first needed ──
     function ensureOsc(k) {
       if (S.osc[k]) return S.osc[k];
       const pi = S.cPrice.panes().length;
@@ -191,14 +187,14 @@
       else if (k === 'cci') s = { v: A({ color: '#26c6da', lineWidth: 2 }) };
       else if (k === 'willr') s = { v: A({ color: '#ab47bc', lineWidth: 2 }) };
       else if (k === 'mfi') s = { v: A({ color: '#ffa726', lineWidth: 2 }) };
-      else if (k === 'xr') { const pct = { priceFormat: { type: 'percent' } }; s = { r: H({ ...pct, color: 'rgba(120,123,134,0.45)' }), v: A({ ...pct, color: '#ffca28', lineWidth: 2, lastValueVisible: true }) }; }      // 막대 = 실제 폭, 선 = 그 봉이 열리기 전에 말한 폭
+      else if (k === 'xr') { const pct = { priceFormat: { type: 'percent' } }; s = { r: H({ ...pct, color: 'rgba(120,123,134,0.45)' }), v: A({ ...pct, color: '#ffca28', lineWidth: 2, lastValueVisible: true }) }; }      // columns = the real range, line = the range said before that bar opened
       else return null;
-      try { Object.values(s)[0].getPane().setHeight(104); } catch (e) { lost('지표 칸 높이', e); }
+      try { Object.values(s)[0].getPane().setHeight(104); } catch (e) { lost('height of an indicator pane', e); }
       S.osc[k] = { s }; return S.osc[k];
     }
     function dropOsc(k) { const o = S.osc[k]; if (!o) return; Object.values(o.s).forEach(rmSeries); delete S.osc[k]; }
 
-    // ── 그리기 도구의 자유 그림 부품(상자·글자·수직선·레이·포지션) — 그리는 법은 도구의 paint(d, P), P = 비트맵 좌표 ──
+    // ── free shapes of the drawing tools (box, text, vertical line, ray, position) — how to draw = the tool's paint(d, P), P = bitmap coordinates ──
     class ShapePrimitive {
       constructor(d, paint) { this.d = d; this.paint = paint; }
       attached(pr) { this._c = pr.chart; this._s = pr.series; this._ru = pr.requestUpdate; } updateAllViews() {}
@@ -206,30 +202,30 @@
         if (!self._c) return; const ts = self._c.timeScale(), hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio;
         const P = { x: t => { const v = ts.timeToCoordinate(t); return v == null ? null : v * hr; }, y: p => { const v = self._s.priceToCoordinate(p); return v == null ? null : v * vr; },
           hr, vr, W: sc.bitmapSize.width, H: sc.bitmapSize.height, ctx: sc.context };
-        try { self.paint(self.d, P); } catch (e) { lost('도형 그리기', e); }
+        try { self.paint(self.d, P); } catch (e) { lost('drawing a shape', e); }
       }); } }; } }]; }
     }
     const _esc = s => ('' + (s == null ? '' : s)).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c]));
     const drawKey = () => NS + '.draw.' + (S.curSym || 'x');
-    const drawSync = !!O.drawSync;   // 2026-10-09: 서버 영속 (/api/tv/drawings)
-    const _syncUrl = O.drawUrl || '/api/tv/drawings';   // 12-18: 다른 백엔드면 옵션으로(공개 정리)
+    const drawSync = !!O.drawSync;   // kept on the server (/api/tv/drawings)
+    const _syncUrl = O.drawUrl || '/api/tv/drawings';
     const drawId = () => _syncUrl + '|' + NS + '|' + S.curSym;
-    let readErr = '';      // 이 화면의 사정(읽기 실패·이름 모르는 봉) — 종목을 바꾸면 지운다. 저장 실패는 PEND 가 들고 있다
+    let readErr = '';      // what is wrong on this screen (reading failed, bars without a symbol) — gone when the symbol changes. Failed saves are kept in PEND
     const drawSay = m => { readErr = m; drawView.note(); };
     if (drawSync) drawView = {
       note: () => { if (O.onDrawErr) O.onDrawErr([readErr, ...pendErr()].filter(Boolean).join(' · ')); },
-      saved: id => { if (!S._drawReady && id === drawId()) loadDraw(); },      // 읽지 못한 채 그린 것이 저장됐다 — 서버의 옛 그림도 화면에 올린다
+      saved: id => { if (!S._drawReady && id === drawId()) loadDraw(); },      // something drawn while the copy could not be read is saved now — bring the server's older drawings onto the screen too
     };
-    const LS = {      // 이 브라우저의 사본 — 막힌 저장소에서도 그림은 그려져야 한다
+    const LS = {      // this browser's copy — drawing must work even where storage is blocked
       get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
-      set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { lost('이 브라우저에 저장', e); } },
+      set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { lost('saving in this browser', e); } },
       draw: () => { try { return JSON.parse(LS.get(drawKey()) || 'null'); } catch (e) { return null; } },
     };
-    // ── 그리기: 도구별 동작은 chart_tools.js 등록표(CT.TOOLS), 여기는 공통(추가·지우기·저장·복원·선택·편집·목록) ──
-    // 저장 형식은 옛것 그대로(CT.serialize) — 스타일(color·w·label)은 편집했을 때만 붙고, 편집 안 한 수평선은 숫자.
+    // ── drawings: what a tool does is in its entry (CT.TOOLS), here is what they share (add, remove, save, restore, choose, edit, list) ──
+    // the saved format is the old one (CT.serialize): a style (color, w, label) only after an edit, an unedited horizontal line is a number
     function serializeDraw() { return CT.serialize(S.drawings); }
     function priceSer() { return S.chartType === 'line' ? S.sLine : S.sCandle; }
-    function gfx(d) {      // 도구가 쓰는 그리기 부품 — 부품 = {kind, s, h}(지울 때 kind 로 공통 처리)
+    function gfx(d) {      // drawing functions for the tools — a part = {kind, s, h}, removed by its kind
       return {
         unix: timeMode === 'unix',
         priceLine: o => { const s = priceSer(); return { kind: 'pl', s, h: s.createPriceLine(o) }; },
@@ -245,17 +241,17 @@
     function removeParts(d) {
       (d.parts || []).forEach(x => { try {
         if (x.kind === 'pl') x.s.removePriceLine(x.h); else if (x.kind === 'ser') rmSeries(x.h); else if (x.kind === 'prim') x.s.detachPrimitive(x.h);
-      } catch (e) { lost('도형 지우기', e); } });
+      } catch (e) { lost('removing a shape', e); } });
     }
     function addShape(k, data, save) {
       const d = Object.assign({}, data);
-      try { d.parts = CT.TOOLS[k].build(d, gfx(d)); } catch (e) {      // LWC 클릭 콜백은 예외를 삼킨다
-        console.error('[chart_view] 그리기 실패', k, e); if (save) return null;
-        d.parts = [];      // 저장본에서 온 것은 못 그려도 목록에 남긴다 — 빼면 다음 저장이 서버에서도 지운다
+      try { d.parts = CT.TOOLS[k].build(d, gfx(d)); } catch (e) {      // the library's click callback swallows exceptions
+        console.error('[chart_view] drawing failed', k, e); if (save) return null;
+        d.parts = [];      // one from the saved copy stays in the list even when it cannot be drawn — without it the next save would delete it on the server too
       }
       S.drawings[k].push(d); if (save) saveDraw(); renderObjTree(); return d;
     }
-    // 봉 종류가 바뀌어 가격 시리즈가 갈리면(봉 ↔ 선) 앞 시리즈에 붙은 그림은 안 보이고 고를 수도 없다 → 지금 시리즈로 다시 붙인다(D7)
+    // A change of the bar type can change the price series (candles ↔ line); drawings on the old one can be neither seen nor chosen → attach them to the present one (D7)
     function moveDraw() {
       Object.keys(CT.TOOLS).forEach(k => S.drawings[k].forEach((d, i) => {
         if (!(d.parts || []).some(x => x.s)) return;
@@ -270,12 +266,12 @@
         items.forEach(it => addShape(it.key, it.data, false));
         const seen = {};
         items.forEach(it => { const i = seen[it.key] = (seen[it.key] == null ? 0 : seen[it.key] + 1); if (Object.keys(it.style).length) styleObj(it.key, i, it.style, false); });
-      } catch (e) { console.warn('[chart_view] 그림 복원 실패', e); }
+      } catch (e) { console.warn('[chart_view] restoring the drawings failed', e); }
     }
-    // 이 종목의 변경을 보낼 줄에 세운다. 저장이 끝나기 전에 창을 닫으면 다음에 '.unsent' 의 변경을 보고 이어서 보낸다
+    // Queues this symbol's changes. When the window is closed before the save is done, the next visit finds them in '.unsent' and sends them
     const layersNow = () => { try { return (typeof O.layerProvider === 'function' && O.layerProvider()) || {}; } catch (e) { return {}; } };
-    const seeUi = () => { S._ui = layersNow().ui || {}; };      // 바꾼 칸을 셀 기준 — 저장본에서 받은 설정·기본 지표는 사용자가 바꾼 것이 아니다
-    seeUi(); S._own = S._ui;      // 사용자의 설정 = 저장본에서 온 것 + 사용자가 바꾼 칸. 전략의 기본 지표는 보여 주기만 하므로 넣지 않는다
+    const seeUi = () => { S._ui = layersNow().ui || {}; };      // what changes are counted from — settings that came from the saved copy and default indicators are not the user's changes
+    seeUi(); S._own = S._ui;      // the user's settings = those of the saved copy + the fields the user changed. A strategy's default indicators are only shown, so they are not in it
     const putUi = ui => { if (drawSync && S.curSym && Object.keys(ui).length) queue({ ui }); };
     function queue(o) {
       const mark = drawKey() + '.unsent';
@@ -285,15 +281,15 @@
     function saveDraw(all) {
       const now = serializeDraw(), old = S._drawSeen; S._drawSeen = now;
       if (!drawSync) { LS.set(drawKey(), JSON.stringify(now)); return; }
-      if (!S.curSym) { drawSay('그린 것을 저장하지 않음 — 이 종목의 라이브 봉을 아직 받지 못해 어느 종목 것인지 알 수 없음'); return; }      // 그린 때의 종목으로 적는다 — 보내는 때(0.8초 뒤)에 읽으면 그사이 바꾼 종목의 그림을 덮었다
-      const ops = all ? {} : CT.diff(old, now), copy = S._drawReady ? now : CT.apply(LS.draw() || old, ops);      // 서버본을 읽기 전의 화면은 전부가 아니다 — 사본에도 변경만 입힌다
+      if (!S.curSym) { drawSay(tr('What you drew is not saved — the live bars of this symbol have not arrived yet, so it is unknown which symbol it belongs to')); return; }      // saved under the symbol it was drawn on — taking the symbol at sending time (0.8 s later) overwrote the drawings of the one chosen meanwhile
+      const ops = all ? {} : CT.diff(old, now), copy = S._drawReady ? now : CT.apply(LS.draw() || old, ops);      // before the server's copy is read the screen is not everything — the browser's copy gets only the changes too
       LS.set(drawKey(), JSON.stringify(copy));
       queue(all ? { all: Date.now(), copy } : { ops, copy });
     }
     function clearDraw(persist) {
       Object.values(S.drawings).forEach(arr => arr.forEach(removeParts));
       S.drawings = CT.empty();
-      if (persist) { const blind = !S._drawReady; S._drawN = (S._drawN || 0) + 1; S._drawReady = true; saveDraw(blind); if (drawSync && S.curSym) drawSay(''); }      // 모두 지움 = 보이던 것 전부. 서버본을 아직 못 읽었으면 그 옛 그림도(늦은 답이 되살리지 않게, D1b)
+      if (persist) { const blind = !S._drawReady; S._drawN = (S._drawN || 0) + 1; S._drawReady = true; saveDraw(blind); if (drawSync && S.curSym) drawSay(''); }      // clear all = everything that was shown, and when the server's copy was not read yet its older drawings too (so that a late answer does not bring them back, D1b)
       renderObjTree();
       if (O.indEditEl && O.indEditEl.dataset.sel) { O.indEditEl.style.display = 'none'; delete O.indEditEl.dataset.sel; }
     }
@@ -306,8 +302,8 @@
       return [[tFirst, at(tFirst)], [tLast, at(tLast)]];
     }
     function askText(cb) {
-      const e = O.indEditEl; if (!e) { const v = prompt('텍스트 라벨'); cb(v || null); return; }
-      e.innerHTML = '<h4>텍스트 라벨</h4><input id="_txtIn" style="width:190px;background:#2a2e39;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:4px 6px"> <div class="btns"><button class="tg" id="_txtOk">확인</button></div>';
+      const e = O.indEditEl; if (!e) { const v = prompt(tr('Text label')); cb(v || null); return; }
+      e.innerHTML = '<h4>' + _esc(tr('Text label')) + '</h4><input id="_txtIn" style="width:190px;background:#2a2e39;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:4px 6px"> <div class="btns"><button class="tg" id="_txtOk">' + _esc(tr('Confirm')) + '</button></div>';
       e.style.display = 'block';
       const i = e.querySelector('#_txtIn'); i.focus();
       const done = () => { const v = i.value.trim(); e.style.display = 'none'; cb(v || null); };
@@ -315,24 +311,24 @@
       i.onkeydown = ev => { if (ev.key === 'Enter') done(); if (ev.key === 'Escape') { e.style.display = 'none'; cb(null); } };
     }
     function loadDraw() {
-      clearDraw(false); shapeDone(); S.measureA = null;      // 앞 종목에서 찍다 만 점·열린 글자 칸은 버린다(고른 도구는 그대로, D4·D12)
+      clearDraw(false); shapeDone(); S.measureA = null;      // points begun on the symbol before and an open text box are dropped (the chosen tool stays, D4, D12)
       if (O.indEditEl) O.indEditEl.style.display = 'none';
-      const n = S._drawN = (S._drawN || 0) + 1, id = drawId();      // 늦게 온 앞 종목·앞 주기의 답은 버린다
+      const n = S._drawN = (S._drawN || 0) + 1, id = drawId();      // a late answer for the symbol or bar length before is dropped
       S._drawReady = false; S._drawSeen = null;
       if (drawSync) drawSay('');
-      if (drawSync && !S.curSym) return;      // 종목 이름을 모르는 봉 — 이름 없이 적어 둔 것은 어느 종목 것인지 모른다
+      if (drawSync && !S.curSym) return;      // bars without a symbol name — what was kept without a name belongs to no known symbol
       if (!drawSync) { restoreDraw(LS.draw()); return; }
       const left = LS.get(drawKey() + '.unsent');
-      if (!PEND[id] && left) {      // 지난번에 저장이 끝나기 전에 창이 닫혔다
-        let m = null; try { m = JSON.parse(left); } catch (e) { lost('못 보낸 그림 읽기(사본 전체를 다시 보냄)', e); }
-        if (m && m.all && !(Date.now() - m.all < 36e5)) { m.all = 0; drawSay('지난번에 누른 모두 지움은 서버에 닿지 못했고 한 시간이 넘어 적용하지 않음'); }      // 그사이 다른 기기에서 그린 것까지 말없이 지웠다(R2-B)
+      if (!PEND[id] && left) {      // last time the window was closed before the save was done
+        let m = null; try { m = JSON.parse(left); } catch (e) { lost('reading the unsent drawings (the whole copy is sent again)', e); }
+        if (m && m.all && !(Date.now() - m.all < 36e5)) { m.all = 0; drawSay(tr('The last \'clear all\' did not reach the server and is more than an hour old, so it is not applied')); }      // it silently deleted what another device had drawn meanwhile (R2-B)
         const copy = LS.draw() || {};
         queue(m && m.ops ? Object.assign(m, Object.keys(m.ops).length || m.all ? { copy } : {}) : { ops: CT.diff(null, copy), copy });
       }
       const kept = (PEND[id] && PEND[id].copy) || LS.draw();
       const show = s => { clearDraw(false); restoreDraw(s); S._drawSeen = serializeDraw(); };
-      const mine = s => { const p = PEND[id]; return p ? CT.apply(s, p.ops, p.all) : s; };      // 읽는 동안 그리고 지운 것도 함께
-      if (PEND[id]) show(mine(kept));      // 아직 못 간 변경이 든 사본 — 읽는 동안에도 보인다
+      const mine = s => { const p = PEND[id]; return p ? CT.apply(s, p.ops, p.all) : s; };      // with what was drawn and deleted while reading
+      if (PEND[id]) show(mine(kept));      // the copy with the unsent changes — shown while reading too
       readDraw({ url: _syncUrl, ns: NS, key: S.curSym }).then(s => {
         if (n !== S._drawN) return;
         const d = drawOf(s), p = PEND[id];
@@ -342,10 +338,10 @@
       }).catch(e => {
         if (n !== S._drawN) return;
         show(mine(kept));
-        drawSay('저장된 그림을 읽지 못함 — ' + e.message + (CT.hasAny(kept) ? ' · 이 브라우저의 사본을 보임' : '') + ' · 종목을 다시 고르면 다시 읽음');
+        drawSay([tr('The saved drawings could not be read — {why}', { why: e.message }), CT.hasAny(kept) ? tr('this browser\'s copy is shown') : '', tr('choose the symbol again to read them again')].filter(Boolean).join(' · '));
       });
     }
-    // 미리보기(추세/피보/채널) — freeze 가드: autoscale 차단 + rAF 코얼레스
+    // preview (trend, Fibonacci, channel) — against freezes: no autoscale, one draw per frame
     let drawPreview = null, _prevRAF = null, _prevPend = null;
     function clearPreview() { if (_prevRAF) { cancelAnimationFrame(_prevRAF); _prevRAF = null; } _prevPend = null; if (drawPreview) { rmSeries(drawPreview); drawPreview = null; } }
     function updatePreview(t2, p2) {
@@ -353,7 +349,7 @@
       _prevRAF = requestAnimationFrame(() => { _prevRAF = null; const d = _prevPend; if (!d || !S.drawTmp) return;
         if (!drawPreview) drawPreview = addLine({ color: '#ffeb3b', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null });
         const a = toNum(S.drawTmp.t) <= toNum(d.t2) ? [{ time: S.drawTmp.t, value: S.drawTmp.p }, { time: d.t2, value: d.p2 }] : [{ time: d.t2, value: d.p2 }, { time: S.drawTmp.t, value: S.drawTmp.p }];
-        try { drawPreview.setData(a); } catch (e) { lost('미리보기', e); } });
+        try { drawPreview.setData(a); } catch (e) { lost('preview', e); } });
     }
     let chPrev1 = null, chPrev2 = null, _chRAF = null, _chPend = null;
     function clearChPreview() { if (_chRAF) { cancelAnimationFrame(_chRAF); _chRAF = null; } _chPend = null; [chPrev1, chPrev2].forEach(s => { if (s) rmSeries(s); }); chPrev1 = chPrev2 = null; }
@@ -363,25 +359,25 @@
       _chRAF = requestAnimationFrame(() => { _chRAF = null; const d = _chPend; if (!d || !S.drawTmp) return;
         if (!S.drawTmp2) { if (!chPrev1) chPrev1 = _chSeries();
           const a = toNum(S.drawTmp.t) <= toNum(d.t) ? [{ time: S.drawTmp.t, value: S.drawTmp.p }, { time: d.t, value: d.p }] : [{ time: d.t, value: d.p }, { time: S.drawTmp.t, value: S.drawTmp.p }];
-          try { chPrev1.setData(a); } catch (e) { lost('미리보기', e); } }
+          try { chPrev1.setData(a); } catch (e) { lost('preview', e); } }
         else { const aa = toNum(S.drawTmp.t), bb = toNum(S.drawTmp2.t), slope = (bb !== aa) ? (S.drawTmp2.p - S.drawTmp.p) / (bb - aa) : 0;
           const off = d.p - (S.drawTmp.p + slope * (toNum(d.t) - aa));
           const e = _lineEndpoints(S.drawTmp.t, S.drawTmp.p, S.drawTmp2.t, S.drawTmp2.p, timeMode === 'unix' ? 'extended' : 'trend');
           if (!chPrev1) chPrev1 = _chSeries(); if (!chPrev2) chPrev2 = _chSeries();
-          try { chPrev1.setData([{ time: e[0][0], value: e[0][1] }, { time: e[1][0], value: e[1][1] }]); } catch (_e) { lost('미리보기', _e); }
-          try { chPrev2.setData([{ time: e[0][0], value: e[0][1] + off }, { time: e[1][0], value: e[1][1] + off }]); } catch (_e) { lost('미리보기', _e); } } });
+          try { chPrev1.setData([{ time: e[0][0], value: e[0][1] }, { time: e[1][0], value: e[1][1] }]); } catch (_e) { lost('preview', _e); }
+          try { chPrev2.setData([{ time: e[0][0], value: e[0][1] + off }, { time: e[1][0], value: e[1][1] + off }]); } catch (_e) { lost('preview', _e); } } });
     }
     function findNearest(x, y) {
       const ts = S.cPrice.timeScale(), sc = priceSer(), TH = 12; let best = null, bestD = TH;
       const P = { x: t => ts.timeToCoordinate(t), y: p => sc.priceToCoordinate(p) };
       Object.keys(CT.TOOLS).forEach(k => S.drawings[k].forEach((d, i) => {
-        let dd = null; try { dd = CT.TOOLS[k].hit(d, P, x, y); } catch (e) { lost('그림 고르기', e); }
+        let dd = null; try { dd = CT.TOOLS[k].hit(d, P, x, y); } catch (e) { lost('choosing a drawing', e); }
         if (dd != null && dd < bestD) { bestD = dd; best = { k, i }; }
       }));
       return best;
     }
     function deleteNearest(x, y) { const b = findNearest(x, y); if (!b) return false; objDelete(b.k, b.i); return true; }
-    // ── 그린 객체 편집(11-26 사용자 요청): 색·굵기·라벨을 제자리에서 바꾼다(재생성 안 함 → 순서·좌표 불변) ──
+    // ── editing a drawing (11-26, asked by the user): colour, width and label change in place (not made anew, so order and position stay) ──
     const PALETTE = ['#ffeb3b', '#ef5350', '#26a69a', '#2962ff', '#ab47bc', '#ffffff'];
     function styleObj(k, i, st, save) {
       const d = S.drawings[k][i]; if (!d) return; Object.assign(d, st);
@@ -390,7 +386,7 @@
         d.parts.forEach(x => { if (x.kind === 'pl' || x.kind === 'ser') x.h.applyOptions(lo); });
         if (CT.TOOLS[k].restyle) CT.TOOLS[k].restyle(d, d.parts);
         d.parts.forEach(x => { if (x.kind === 'prim' && x.h._ru) x.h._ru(); });
-      } catch (e) { lost('그림 모양 바꾸기', e); }
+      } catch (e) { lost('changing the look of a drawing', e); }
       if (save) { saveDraw(); renderObjTree(); }
     }
     function selectAt(x, y) {
@@ -398,14 +394,14 @@
       if (!b) { if (e.dataset.sel) { e.style.display = 'none'; delete e.dataset.sel; } return false; }
       const T = CT.TOOLS[b.k], d = S.drawings[b.k][b.i], lbl = !!T.label;
       const cur = d.label || (T.labelOf ? T.labelOf(d) : '') || '';
-      e.innerHTML = '<h4>그림 편집</h4><div class="prow" id="_deC">' + PALETTE.map(c => `<span data-dec="${c}" style="display:inline-block;width:18px;height:18px;border-radius:4px;cursor:pointer;background:${c};outline:${(d.color || '') === c ? '2px solid #d1d4dc' : 'none'}"></span>`).join('') + '</div>'
-        + '<div class="prow"><label>굵기</label><span>' + [1, 2, 3, 4].map(w => `<button class="tg" data-dew="${w}" style="${(d.w || 0) === w ? 'background:#2962ff' : ''}">${w}</button>`).join(' ') + '</span></div>'
-        + (lbl ? `<div class="prow"><label>라벨</label><input id="_deL" value="${_esc(cur)}"></div>` : '')
-        + '<div class="btns"><button class="tg" data-ded="1">삭제</button><button class="tg" data-dex="1">닫기</button></div>';
+      e.innerHTML = '<h4>' + _esc(tr('Edit drawing')) + '</h4><div class="prow" id="_deC">' + PALETTE.map(c => `<span data-dec="${c}" style="display:inline-block;width:18px;height:18px;border-radius:4px;cursor:pointer;background:${c};outline:${(d.color || '') === c ? '2px solid #d1d4dc' : 'none'}"></span>`).join('') + '</div>'
+        + '<div class="prow"><label>' + _esc(tr('Line width')) + '</label><span>' + [1, 2, 3, 4].map(w => `<button class="tg" data-dew="${w}" style="${(d.w || 0) === w ? 'background:#2962ff' : ''}">${w}</button>`).join(' ') + '</span></div>'
+        + (lbl ? `<div class="prow"><label>${_esc(tr('Label'))}</label><input id="_deL" value="${_esc(cur)}"></div>` : '')
+        + '<div class="btns"><button class="tg" data-ded="1">' + _esc(tr('Delete')) + '</button><button class="tg" data-dex="1">' + _esc(tr('Close')) + '</button></div>';
       e.dataset.sel = b.k + ':' + b.i;
       const r = priceEl.getBoundingClientRect(); e.style.left = Math.min(r.left + x + 12, window.innerWidth - 300) + 'px'; e.style.top = Math.min(r.top + y + 12, window.innerHeight - 200) + 'px';
       e.style.display = 'block';
-      e.onclick = ev => { const t = ev.target; ev.stopPropagation();   // 다시 그리면 t가 DOM에서 빠져 호스트가 '바깥 클릭'으로 닫음
+      e.onclick = ev => { const t = ev.target; ev.stopPropagation();   // redrawing takes t out of the DOM, and the host would close the box as a click outside
         if (t.dataset.dec) { styleObj(b.k, b.i, { color: t.dataset.dec }, true); selectAt(x, y); }
         else if (t.dataset.dew) { styleObj(b.k, b.i, { w: +t.dataset.dew }, true); selectAt(x, y); }
         else if (t.dataset.ded) { e.style.display = 'none'; delete e.dataset.sel; objDelete(b.k, b.i); }
@@ -418,18 +414,18 @@
       const d = S.drawings[k] && S.drawings[k][i]; if (!d) return;
       removeParts(d);
       S.drawings[k].splice(i, 1); saveDraw(); renderObjTree();
-      if (O.indEditEl && O.indEditEl.dataset.sel) { O.indEditEl.style.display = 'none'; delete O.indEditEl.dataset.sel; }   // 인덱스가 밀리므로 열린 편집 막대 닫기
+      if (O.indEditEl && O.indEditEl.dataset.sel) { O.indEditEl.style.display = 'none'; delete O.indEditEl.dataset.sel; }   // the indexes shift, so an open edit box is closed
     }
     function renderObjTree() {
       if (!objtreeEl) return; const rows = [];
       Object.keys(CT.TOOLS).forEach(k => S.drawings[k].forEach((d, i) => rows.push(
-        `<div class="otrow"><span class="oth">${_esc(CT.TOOLS[k].name(d, i))}</span><span class="otx" data-otk="${k}" data-oti="${i}" title="삭제">✕</span></div>`)));
+        `<div class="otrow"><span class="oth">${_esc(CT.TOOLS[k].name(d, i))}</span><span class="otx" data-otk="${k}" data-oti="${i}" title="${_esc(tr('Delete'))}">✕</span></div>`)));
       if (!rows.length) { objtreeEl.style.display = 'none'; objtreeEl.innerHTML = ''; return; }
-      objtreeEl.style.display = 'block'; objtreeEl.innerHTML = `<div class="othd">오브젝트 트리 (${rows.length})</div>` + rows.join('');
+      objtreeEl.style.display = 'block'; objtreeEl.innerHTML = `<div class="othd">${_esc(tr('Drawings'))} (${rows.length})</div>` + rows.join('');
     }
 
-    // ── 지표: 서버 drift-0 registry 단일 진실원 ──
-    const xrOn = () => S.ind.xr.show && S.curItv === '2h' && /^(BTC|ETH|SOL)USDT/.test(S.curSym);      // 예상 폭은 재 본 자리에서만(M99)
+    // ── indicators: the server's registry is the only source ──
+    const xrOn = () => S.ind.xr.show && S.curItv === '2h' && /^(BTC|ETH|SOL)USDT/.test(S.curSym);      // the expected range only where it was measured (M99)
     function _serverSpecs() {
       const I = S.ind, s = [];
       if (I.ma1.show) s.push({ id: 'ma1', type: 'ma', params: { period: I.ma1.period, ma_type: I.ma1.ma_type } });
@@ -454,27 +450,27 @@
     }
     function _recomputeIndicators() {
       const o = S.data, specs = _serverSpecs();
-      if (S._indOf !== S.lastKey) {      // 앞 종목의 선은 답을 기다리지 않고 비운다 — 답이 실패하거나 안 오면 새 종목의 봉 위에 남았다
+      if (S._indOf !== S.lastKey) {      // lines of the symbol before are emptied without waiting for the answer — when it failed or never came they stayed over the new symbol's bars
         S._indOf = S.lastKey; [S.ov, ...Object.values(S.osc).map(x => x.s)].flatMap(x => Object.values(x)).forEach(s => s.setData([])); indErr([]);
       }
-      if (!o.length || !specs.length) { S._indOk = ++S._indSeq; indErr([]); return; }      // 물을 것이 없어져도 앞 봉의 늦은 답은 버린다 — 예상 폭만 켠 채 주기를 바꾸면 앞 봉의 값이 새 봉에 그려졌다(Neon 12-25 4번)
+      if (!o.length || !specs.length) { S._indOk = ++S._indSeq; indErr([]); return; }      // a late answer for the bars before is dropped even when there is nothing left to ask — with only the expected range on, a change of the bar length drew old values over the new bars (Neon 12-25 no. 4)
       const fp = o.length + '|' + o.at(-1).time + '|' + o.at(-1).c + '|' + S.lastKey + '|' + JSON.stringify(specs);
       if (fp === S._indFp) return;
       const seq = ++S._indSeq, key = S.lastKey;
-      const bad = m => { if (key === S.lastKey && seq > S._indOk) indErr([['', m]]); };      // 다음 물음이 나갔어도, 그 뒤에 된 것이 없으면 실패를 말한다
+      const bad = m => { if (key === S.lastKey && seq > S._indOk) indErr([['', m]]); };      // a newer question may be out already: as long as none after this one succeeded, the failure is said
       const candles = o.map(x => ({ t: x.time, o: x.o, h: x.h, l: x.l, c: x.c, v: x.v }));
       fetch(computeUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candles, indicators: specs }), signal: AbortSignal.timeout(20000) })
         .then(r => r.json()).then(d => {
-          if (d.error || !d.results) { bad(d.error || '모르는 답'); return; }
+          if (d.error || !d.results) { bad(d.error || tr('unknown answer')); return; }
           if (seq !== S._indSeq) return;
-          const fail = _applyServerInd(d.results); S._indFp = fp; S._indOk = seq;      // 다 그린 뒤에 '됨' — 먼저 적으면 그리다 실패한 것을 bad 가 말하지 않는다
-          indErr(specs.map(x => [x.id, !d.results[x.id] ? '답에 없음' : d.results[x.id].error]).filter(x => x[1]).concat(fail ? [['', '그리기 실패 — ' + fail.message]] : []));
+          const fail = _applyServerInd(d.results); S._indFp = fp; S._indOk = seq;      // 'done' only after everything is drawn — set earlier, bad would keep quiet about a failure while drawing
+          indErr(specs.map(x => [x.id, !d.results[x.id] ? tr('not in the answer') : d.results[x.id].error]).filter(x => x[1]).concat(fail ? [['', tr('drawing failed — {why}', { why: fail.message })]] : []));
         }).catch(e => bad(e.message));
     }
     function _applyServerInd(R) {
       const g = (id, k) => { const r = R[id]; return (r && r.series && r.series[k]) || null; };
       let fail = null;
-      const set = (series, arr) => { try { series.setData(arr ? ld(arr) : []); } catch (e) { fail = fail || e; } };      // 하나가 안 그려져도 나머지는 그리고, 끝에 알린다
+      const set = (series, arr) => { try { series.setData(arr ? ld(arr) : []); } catch (e) { fail = fail || e; } };      // one that cannot be drawn does not stop the others; it is said at the end
       const I = S.ind, t = S.times;
       if (I.ma1.show) { S.ov.ma1.applyOptions({ color: I.ma1.color }); set(S.ov.ma1, g('ma1', 'value')); }
       if (I.ma2.show) { S.ov.ma2.applyOptions({ color: I.ma2.color }); set(S.ov.ma2, g('ma2', 'value')); }
@@ -498,7 +494,7 @@
       return fail;
     }
 
-    // ── 렌더 ──
+    // ── drawing the bars ──
     function _recompute() {
       const o = S.data; S.times = o.map(c => c.time);
       const disp = (S.chartType === 'ha') ? heikinAshi(o) : o;
@@ -508,7 +504,7 @@
       S.lastCandle = o.length ? { open: o.at(-1).o, high: o.at(-1).h, low: o.at(-1).l, close: o.at(-1).c } : null;
       S.sVol.setData(S.volShow ? o.map((x, i) => ({ time: S.times[i], value: x.v, color: x.c >= x.o ? 'rgba(38,166,154,0.45)' : 'rgba(239,83,80,0.45)' })) : []);
       const I = S.ind;
-      // skipInd = 대량봉(코인 전구간 백테 srBtCandles) 시 지표 생략 — setData freeze 방지.
+      // skipInd = no indicators over a very long series (the bars of a whole backtest) — setData would freeze the page
       if (S.skipInd) {
         [S.ov.ma1, S.ov.ma2, S.ov.ema, S.ov.bbu, S.ov.bbl, S.ov.dcu, S.ov.dcl, S.ov.sar, S.ov.vwap, S.ov.st].forEach(s => { s.setData([]); });
         OSCS.forEach(dropOsc); S._indOk = ++S._indSeq; indErr([]); return;
@@ -525,16 +521,16 @@
       _recomputeIndicators();
     }
     const ohlc = x => (x ? { open: x.o, high: x.h, low: x.l, close: x.c } : null);
-    const restBar = () => ohlc(S.data[S.legendAt]) || S.lastCandle;      // 십자선이 없을 때 머리말의 봉 = 리플레이 커서 봉, 아니면 끝 봉
+    const restBar = () => ohlc(S.data[S.legendAt]) || S.lastCandle;      // the legend's bar without a crosshair = the replay cursor's bar, else the last one
     function renderLegend(c) {
       if (O.onLegend) { O.onLegend(c); return; }
       if (!legendEl) return; if (!c) { legendEl.innerHTML = ''; return; }
       const cls = c.close >= c.open ? 'g' : 'r', ch = (c.close / c.open - 1) * 100;
       legendEl.innerHTML = `<span class="ttl">${S.curSym} · ${S.curItv}</span>　<span class="${cls}">${CT.pct(ch)}</span><br>O <span class="${cls}">${CT.px(c.open)}</span>　H <span class="${cls}">${CT.px(c.high)}</span>　L <span class="${cls}">${CT.px(c.low)}</span>　C <span class="${cls}">${CT.px(c.close)}</span>`;
     }
-    function applyLog() { try { S.cPrice.priceScale('right').applyOptions({ mode: S.logScale ? LC.PriceScaleMode.Logarithmic : LC.PriceScaleMode.Normal }); } catch (e) { lost('로그 눈금', e); } }
+    function applyLog() { try { S.cPrice.priceScale('right').applyOptions({ mode: S.logScale ? LC.PriceScaleMode.Logarithmic : LC.PriceScaleMode.Normal }); } catch (e) { lost('log scale', e); } }
 
-    // ── 초기화 ──
+    // ── set-up ──
     function initSingle() {
       const tt = timeText(() => S.dateOnly);
       S.cPrice = LC.createChart(priceEl, {
@@ -562,11 +558,11 @@
       S.ov.vwap = OV({ color: '#e040fb', lineWidth: 2 });
       S.ov.st = OV({ color: '#00bcd4', lineWidth: 2 });
 
-      // 선 차트의 점에는 종가뿐이라 머리말이 'NaN%' 였다 → 그 시각의 봉을 자료에서 찾는다
+      // a point of a line chart has a close only and the legend read 'NaN%' → the bar of that time is looked up in the data
       S.cPrice.subscribeCrosshairMove(p => { const c = p.seriesData && p.seriesData.get(priceSer()); renderLegend(!c ? restBar() : c.open == null ? ohlc(S.data.find(x => x.time === p.time)) || restBar() : c); });
       S.cPrice.subscribeCrosshairMove(p => { if (p.paneIndex) return; if (!S.drawTmp || !p.point || p.time === undefined) return; const pr = priceSer().coordinateToPrice(p.point.y); if (pr == null) return; const pv = (curTool() || {}).preview; if (pv === 'line') updatePreview(p.time, pr); else if (pv === 'channel') updateChPreview(p.time, pr); });
       S.cPrice.subscribeClick(onClick);
-      // 짧은 간격 두 클릭은 LWC가 dblclick으로만 보낸다 → 그리기 두 번째 점이 사라지던 원인(11-26). onClick은 그리기/측정 모드 아니면 무동작
+      // two quick clicks come from the library as one double click — that lost the second point of a drawing (11-26)
       if (S.cPrice.subscribeDblClick) S.cPrice.subscribeDblClick(onClick);
       priceEl.addEventListener('contextmenu', e => { if (S.drawMode && S.drawTmp) { shapeDone(); setDrawMode(null); e.preventDefault(); return; } const r = priceEl.getBoundingClientRect(); if (deleteNearest(e.clientX - r.left, e.clientY - r.top)) e.preventDefault(); });
       if (objtreeEl) objtreeEl.addEventListener('click', e => { const x = e.target.closest('.otx'); if (x) objDelete(x.dataset.otk, +x.dataset.oti); });
@@ -574,31 +570,31 @@
     }
     function onClick(p) {
       if (p.paneIndex) return;
-      // 측정자 — 두 점 % + 봉수
+      // measure: % and number of bars between two points
       if (S.drawMode === 'measure') {
         if (!p.point || p.time === undefined) return; const price = priceSer().coordinateToPrice(p.point.y); if (price == null) return;
-        if (!S.measureA) { S.measureA = { t: p.time, p: price }; if (O.measureEl) O.measureEl.textContent = '측정: 두 번째 점 클릭…'; }
-        else { const pct = (price / S.measureA.p - 1) * 100; let bars = '';
-          const a = toNum(S.measureA.t), b = toNum(p.time); bars = ' · ' + S.data.filter(c => { const tn = toNum(c.time); return (tn >= a && tn <= b) || (tn >= b && tn <= a); }).length + '봉';
-          if (O.measureEl) O.measureEl.textContent = `측정 Δ ${CT.pct(pct)}${bars} · ${CT.px(S.measureA.p)}→${CT.px(price)}`;
+        if (!S.measureA) { S.measureA = { t: p.time, p: price }; if (O.measureEl) O.measureEl.textContent = tr('Measure: click the second point…'); }
+        else { const pct = (price / S.measureA.p - 1) * 100; let bars = 0;
+          const a = toNum(S.measureA.t), b = toNum(p.time); bars = S.data.filter(c => { const tn = toNum(c.time); return (tn >= a && tn <= b) || (tn >= b && tn <= a); }).length;
+          if (O.measureEl) O.measureEl.textContent = tr('Measure Δ {pct} · {n} bars · {from}→{to}', { pct: CT.pct(pct), n: bars, from: CT.px(S.measureA.p), to: CT.px(price) });
           S.measureA = null; }
         return;
       }
       if (!S.drawMode) { if (p.point) selectAt(p.point.x, p.point.y); return; }
       if (!p.point || p.time === undefined) return;
       const price = priceSer().coordinateToPrice(p.point.y); if (price == null) return;
-      // 'alert' = 드로잉 아님 — 호스트(코인 가격알림) 콜백에 위임 후 모드 해제.
+      // 'alert' is no drawing — handed to the host (price alerts), then the mode ends
       if (S.drawMode === 'alert') { if (O.onAlert) O.onAlert(price); setDrawMode(null); return; }
       const mode = CT.MODES[S.drawMode], T = mode && CT.TOOLS[mode.tool]; if (!T) return;
       S.drawPts.push({ t: p.time, p: price });
-      if (S.drawPts.length === 1) S.drawTmp = S.drawPts[0]; else if (S.drawPts.length === 2) S.drawTmp2 = S.drawPts[1];   // 미리보기가 읽는 점
+      if (S.drawPts.length === 1) S.drawTmp = S.drawPts[0]; else if (S.drawPts.length === 2) S.drawTmp2 = S.drawPts[1];   // the points the preview reads
       if (S.drawPts.length < T.pts) return;
       const pts = S.drawPts.slice();
       const n = S._drawN;
       if (T.ask === 'text') askText(txt => { if (txt && n === S._drawN) addShape(mode.tool, T.from(pts, Object.assign({}, mode, { text: txt })), true); shapeDone(); });
       else { addShape(mode.tool, T.from(pts, mode), true); shapeDone(); }
     }
-    // 도형 완성 후에도 도구 유지(11-26 사용자: '다시 누르기 전까지') — 진행 중 점만 비운다. 끄기 = 같은 도구 재클릭·Esc·우클릭
+    // the tool stays chosen after a drawing is finished (11-26, the user: 'until pressed again'), only the points are cleared. Off = the same button again, Esc, right click
     function shapeDone() { S.drawTmp = null; S.drawTmp2 = null; S.drawPts = []; clearPreview(); clearChPreview(); }
     function curTool() { const m = CT.MODES[S.drawMode]; return m && CT.TOOLS[m.tool]; }
     function setDrawMode(m) {
@@ -610,10 +606,10 @@
 
     initSingle();
 
-    // ── 공개 API ──
+    // ── what the host can call ──
     return {
-      // candles: [{time,o,h,l,c,v}] (time=LWC-ready) 또는 [{t,o,h,l,c,v}](t=ISO/date, timeMode로 변환).
-      // meta: {isNew, symbol, interval, dateOnly, preserveZoom, zoomShift, skipIndicators} — dateOnly = 이 봉들은 시각이 없다(주식 일·주·월봉)
+      // candles: [{time,o,h,l,c,v}] (time as the library takes it) or [{t,o,h,l,c,v}] (t = ISO time or date, converted by timeMode)
+      // meta: {isNew, symbol, interval, dateOnly, preserveZoom, zoomShift, skipIndicators} — dateOnly = these bars have no time of day (daily, weekly, monthly stock bars)
       setData(candles, meta) {
         meta = meta || {};
         const sym = meta.symbol || '', itv = meta.interval || '';
@@ -627,14 +623,14 @@
         if (S.data.length) [S.sCandle, S.sLine].forEach(s => fitPrice(s, S.data[S.data.length - 1].c));
         S.skipInd = !!meta.skipIndicators;
         let sv = null;
-        if (!isNew && meta.preserveZoom) { try { sv = S.cPrice.timeScale().getVisibleLogicalRange(); } catch (e) { lost('보던 자리 지키기', e); } }
+        if (!isNew && meta.preserveZoom) { try { sv = S.cPrice.timeScale().getVisibleLogicalRange(); } catch (e) { lost('keeping the place on the axis', e); } }
         _recompute();
-        if (isNew) { try { S.cPrice.timeScale().fitContent(); } catch (e) { lost('화면 맞추기', e); } loadDraw(); }
-        else if (symNew) loadDraw();      // 라이브 봉 없이 백테 봉부터 온 새 종목 — 앞 종목의 그림을 남기지 않는다
-        else if (sv) { const sh = meta.zoomShift || 0; try { S.cPrice.timeScale().setVisibleLogicalRange({ from: sv.from + sh, to: sv.to + sh }); } catch (e) { lost('보던 자리 지키기', e); } }
+        if (isNew) { try { S.cPrice.timeScale().fitContent(); } catch (e) { lost('fitting the axis', e); } loadDraw(); }
+        else if (symNew) loadDraw();      // a new symbol whose backtest bars came before its live bars — the drawings of the one before must not stay
+        else if (sv) { const sh = meta.zoomShift || 0; try { S.cPrice.timeScale().setVisibleLogicalRange({ from: sv.from + sh, to: sv.to + sh }); } catch (e) { lost('keeping the place on the axis', e); } }
         renderLegend(restBar());
       },
-      // ⚡체결로 만든 끝 봉 하나 — 화면만이 아니라 자료(S.data)에도 넣는다. 화면에만 그리면 봉 종류·지표를 바꿀 때 그 봉이 사라졌다(묶음 12 검수 P-3)
+      // the last bar made from trades — into the data (S.data) as well: only on the screen it vanished when the bar type or an indicator changed (batch 12 review P-3)
       tick(b) {
         const o = S.data, last = o[o.length - 1]; if (last && b.time < last.time) return;
         if (last && b.time === last.time) o[o.length - 1] = b; else { o.push(b); S.times.push(b.time); }
@@ -643,11 +639,11 @@
         if (S.volShow) S.sVol.update({ time: b.time, value: b.v, color: b.c >= b.o ? 'rgba(38,166,154,0.45)' : 'rgba(239,83,80,0.45)' });
         S.lastCandle = ohlc(b);
       },
-      setLegendBar(i) { S.legendAt = i; renderLegend(restBar()); },      // 리플레이 커서 봉(null = 끝 봉)
+      setLegendBar(i) { S.legendAt = i; renderLegend(restBar()); },      // bar of the replay cursor (null = the last bar)
       setShow(key, on) { if (S.ind[key]) { S.ind[key].show = !!on; S._indFp = ''; _recompute(); } },
       setParam(key, field, val) { if (S.ind[key] && field in S.ind[key]) { S.ind[key][field] = val; S._indFp = ''; _recompute(); } },
       setColor(key, color) { if (S.ind[key]) { S.ind[key].color = color; S._indFp = ''; _recompute(); } },
-      // 벌크 지표 설정(코인 CFG/show 모델 → 모듈 ind 매핑용). volOn 지정 시 볼륨 토글도 반영.
+      // many indicator settings at once; volOn switches the volume too
       setIndConfig(indPartial, volOn) {
         Object.keys(indPartial || {}).forEach(k => { if (S.ind[k]) Object.assign(S.ind[k], indPartial[k]); });
         if (volOn !== undefined) S.volShow = !!volOn;
@@ -655,8 +651,8 @@
       },
       setShowVolume(on) { S.volShow = !!on; _recompute(); },
       setChartType(t) { const a = marks(), s0 = priceSer(); S.chartType = t; _recompute(); putMarks(a); if (priceSer() !== s0) moveDraw(); },
-      // 화면 설정은 그림과 같은 저장본에 있다 — 설정만 바꾸면 다음 읽기에 그린 때의 설정으로 되돌아갔다(D9). 바꾼 칸만 보내고 그림은 건드리지 않는다. seen = 사용자가 바꾼 것이 아님(저장본·기본 지표) → 기준만 옮긴다
-      saveLayers(seen, whole, wait) {      // whole = 사용자가 프리셋을 골랐다: 이미 그렇게 보이던 칸도 고른 것이다. wait = 새 종목의 봉을 기다리는 중 — 앞 종목에 저장하지 않되 사용자의 것으로는 기억한다
+      // Screen settings live in the same saved copy as the drawings — changing only a setting was undone by the next read (D9). Only the changed fields are sent, the drawings are not touched. seen = not changed by the user (saved copy, default indicators) → only the base moves
+      saveLayers(seen, whole, wait) {      // whole = the user chose a preset: fields that already looked like that count as chosen. wait = waiting for a new symbol's bars — not saved to the symbol before, but remembered as the user's
         const now = layersNow().ui || {}, ui = uiDiff(S._ui, now); seeUi(); if (seen) return;
         if (whole) ui.show = now.show;
         S._own = uiPut(S._own, ui); if (!wait) putUi(ui);
@@ -668,17 +664,17 @@
       getInd: () => S.ind,
       chart: () => S.cPrice,
       priceSeries: () => priceSer(),
-      candleSeries: () => S.cPrice,   // (별칭 없음 — chart 반환. priceSeries가 실제 시리즈)
-      addLine: opts => addLine(opts),   // 코인 compare/replay-equity 오버레이용(인스턴스 cPrice)
+      candleSeries: () => S.cPrice,   // returns the chart; the series itself = priceSeries
+      addLine: opts => addLine(opts),   // for the compare and balance lines
       removeSeries: rmSeries,
       setMarkers: putMarks,
-      markers: marks,   // 지금 그려진 표시 — 캔버스라 글자로는 못 읽는다
+      markers: marks,   // the markers now on the canvas, where they cannot be read as text
       priceScale: id => S.cPrice.priceScale(id),
     };
   }
 
-  // ── 정적 헬퍼: 코인 split/funding/돋보기 등 별도 차트가 공통 스타일·어댑터를 재사용 ──
-  function mkChart(el, opts) {      // opts.dateOnly = 날짜만(주식 일·주·월봉)
+  // ── helpers for the other charts (split view, magnifier): the same look ──
+  function mkChart(el, opts) {      // opts.dateOnly = dates only (daily, weekly, monthly stock bars)
     const { dateOnly, timeScale, ...rest } = opts || {}, tt = timeText(() => !!dateOnly);
     return LC.createChart(el, Object.assign({
       layout: { background: { type: 'solid', color: '#131722' }, textColor: '#d1d4dc', fontSize: 11, panes: { separatorColor: '#2a2e39', separatorHoverColor: 'rgba(41,98,255,0.35)', enableResize: true } },

@@ -33,7 +33,7 @@ fn one_broken_series_does_not_stop_the_others() {
     assert_eq!(w.stat(&key(ETH, "1h"))["last_closed"].as_i64(), Some(T0));
     drop(w);
     let reg = registry(&d, &two[..1]);
-    assert!(at_data::collect::Svc::open(Cfg { root: d.join("market"), registry: reg, ..Default::default() }, std::sync::Arc::new(at_data::door::Door::new(0.4, Box::new(|_, _| ()), now))).is_err(), "하나도 못 열면 뜨지 않는다");
+    assert!(at_data::collect::Svc::open(Cfg { root: d.join("market"), registry: reg, ..Default::default() }, std::sync::Arc::new(at_data::door::Door::new(0.4, Box::new(|_, _| ()), now))).is_err(), "when not one can be opened it does not start");
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn a_hole_inside_an_answer_is_told() {
     w.step();
     assert_eq!(w.stat(&key(BTC, "1m"))["last_closed"].as_i64(), Some(T0 + 2 * M));
     let a = w.s.alerts(now());
-    assert!(a.iter().any(|x| x.contains("중간에 빠진 봉 누적 1개")), "{a:?}");
+    assert!(a.iter().any(|x| x.contains("missing inside an exchange's answer: 1 so far")), "{a:?}");
 }
 
 /// 못 남긴 알림은 알린 것이 아니다 — 보관함을 다시 쓸 수 있게 되면 나간다.
@@ -59,8 +59,8 @@ fn an_alert_that_could_not_be_left_is_tried_again() {
     std::fs::remove_file(w.d.join("alert_outbox")).unwrap();
     at(now() + M);
     w.s.send(&w.s.alerts(now()));
-    assert!(outbox(&w).contains("중간에 빠진 봉"), "{:?}", outbox(&w));
-    assert!(w.s.alerts(now()).is_empty(), "남긴 뒤에는 되풀이하지 않는다");
+    assert!(outbox(&w).contains("missing inside an exchange's answer"), "{:?}", outbox(&w));
+    assert!(w.s.alerts(now()).is_empty(), "once noted it is not repeated");
 }
 /// 200 + 빈 목록만 오는 새 시리즈를 '받는 중'으로만 두지 않는다. 첫 봉이 닫힐 만큼(한 봉 + 5분)은 기다린다.
 #[test]
@@ -72,7 +72,7 @@ fn a_series_that_never_gets_a_bar_is_told() {
     run(20);
     assert_eq!(w.stat(&key(BTC, "1h"))["stale"], true);
     let a = w.s.alerts(now());
-    assert!(a.iter().any(|x| x.contains("하나도 안 옴")), "{a:?}");
+    assert!(a.iter().any(|x| x.contains("did not arrive at all")), "{a:?}");
 }
 
 #[test]
@@ -81,16 +81,16 @@ fn a_clock_that_cannot_be_read_is_told_and_untold() {
     let w = world("noclock", &[(BTC, "1h")], Some(T0), told, |u| if u.contains("/time") && DEAD.load(Relaxed) { down() } else { good(u) });
     let run = |mins: i64| for _ in 0..mins * 6 { at(now() + 10_000); w.step(); };
     run(5);
-    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("시계")));
+    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("clock")));
     DEAD.store(true, Relaxed);
     run(5);
-    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("시계")), "잠깐 못 잰 것은 알리지 않는다");
+    assert!(!w.s.alerts(now()).iter().any(|x| x.contains("clock")), "a short time without a reading is not reported");
     run(7);
     let a = w.s.alerts(now());
-    assert!(a.iter().any(|x| x.contains("거래소 시계를 못 잼")), "{a:?}");
+    assert!(a.iter().any(|x| x.contains("could not read the exchange's clock")), "{a:?}");
     DEAD.store(false, Relaxed);
     run(2);
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("해제: noclock")));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("cleared: noclock")));
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn a_second_look_that_comes_back_short_is_not_a_clean_bill() {
     at(T0 + 61_000);
     w.step();
     let s = w.stat(&key(BTC, "1h"));
-    assert!(s["last_error"].as_str().unwrap().contains("재확인") && s["last_error"].as_str().unwrap().contains("짧"), "{s}");
+    assert!(s["last_error"].as_str().unwrap().contains("again") && s["last_error"].as_str().unwrap().contains("short answer"), "{s}");
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn a_stock_that_keeps_failing_is_told() {
     for _ in 0..60 { at(now() + 1_000); w.step(); }
     let s = w.stat(&key(id, "1d"));
     assert!(s["errors_run"].as_u64() >= Some(3), "{s}");
-    assert!(w.s.alerts(now()).iter().any(|x| x.contains("연속 실패") && x.contains("옛 날짜")));
+    assert!(w.s.alerts(now()).iter().any(|x| x.contains("times in a row") && x.contains("old days are missing")));
 }
 
 #[test]
@@ -134,19 +134,19 @@ fn a_sudden_half_empty_price_list_is_not_the_whole_market() {
     N.store(1, Relaxed);
     at(T0 + 5_000);
     w.s.poll_prices();
-    assert_eq!(w.s.price(d), Ok((4.0, "all")), "짧은 답이 앞의 전체를 덮지 않는다");
+    assert_eq!(w.s.price(d), Ok((4.0, "all")), "a short answer does not overwrite the whole one before it");
     at(T0 + 20_000);
     w.s.poll_prices();
-    assert_eq!(w.s.price(d), Ok((7.0, "rest")), "낡으면 그 종목만 묻는다 — '없는 종목'이 아니다");
-    assert!(w.s.prices()["watch"]["binance_perp"]["last_error"].as_str().unwrap().contains("짧"));
+    assert_eq!(w.s.price(d), Ok((7.0, "rest")), "when it is old only that symbol is asked for — it is not 'no such symbol'");
+    assert!(w.s.prices()["watch"]["binance_perp"]["last_error"].as_str().unwrap().contains("short answer"));
     N.store(3, Relaxed);
     at(T0 + 100_000);
     w.s.poll_prices();
-    assert!(matches!(w.s.price(d), Err(No::Rejected(_))), "정말 빠진 종목");
+    assert!(matches!(w.s.price(d), Err(No::Rejected(_))), "a symbol that is really gone");
     N.store(1, Relaxed);
     at(T0 + 100_000 + H + 1_000);
     w.s.poll_prices();
-    assert!(matches!(w.s.price("BINANCE:BUSDT.PERP"), Err(No::Rejected(_))), "한 시간 넘게 짧으면 정말 줄어든 것이다");
+    assert!(matches!(w.s.price("BINANCE:BUSDT.PERP"), Err(No::Rejected(_))), "short for more than an hour means there really are fewer");
 }
 fn same<T>(x: T) -> T { x }
 
@@ -160,14 +160,14 @@ fn an_exchange_rate_that_is_old_or_in_another_unit_is_not_used() {
     f.write(&b).unwrap();
     f.close().unwrap();
     let w = world("fxold", &[(BTC, "1h")], Some(T0), |c| Cfg { fx: Some(p), ..told(c) }, |u| if u.contains("exchangerate-api") { ok(json!({"rates": {"KRW": 1.47}})) } else { down() });
-    assert_eq!(w.s.fx()["source"], "constant", "열흘 넘은 일봉·단위가 다른 답");
+    assert_eq!(w.s.fx()["source"], "constant", "a daily file of more than ten days, or an answer in another unit");
 }
 
 #[test]
 fn an_empty_list_of_symbols_is_not_a_delisting() {
     for (p, v) in [(Place::BnPerp, json!({"symbols": []})), (Place::BnSpot, json!({})), (Place::OkxPerp, json!({"code": "0", "data": []}))] { assert!((p.exchange().unwrap().listing("X").unwrap().1)(&v).is_err(), "{p:?} {v}") }
     let w = world("nolist", &[(BTC, "1h")], Some(T0), same, |u| if u.contains("exchangeInfo") { ok(json!({"symbols": [], "timezone": "UTC"})) } else { good(u) });
-    assert!(w.s.ensure(ETH, "1h").is_err_and(|e| e.contains("확인 실패")));
+    assert!(w.s.ensure(ETH, "1h").is_err_and(|e| e.contains("the check failed")));
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn a_backup_of_nothing_is_a_failure_and_is_told() {
     assert!(snapshot::export(&d.join("empty"), &d.join("to"), T0, false).is_err());
     let w = world("badcopy", &[(BTC, "1h")], Some(T0), |c| Cfg { snapshot: Some(c.root.parent().unwrap().join("instruments.yaml/x")), ..told(c) }, good);      // 파일 아래에는 폴더를 못 만든다
     w.s.keep_house(T0 / D * D + 16 * M);
-    assert!(outbox(&w).contains("정리 실패"), "{}", outbox(&w));
+    assert!(outbox(&w).contains("cleaning up failed"), "{}", outbox(&w));
 }
 
 #[test]
@@ -200,14 +200,14 @@ fn the_stock_day_says_when_it_cannot_look() {
     let d = dir("nodays");
     let mut w = Days::new(d.clone(), None);
     let m = w.step(T0);
-    assert!(m.len() == 1 && m[0].contains("rust"), "명세 폴더가 없으면 할 일이 없는 것이 아니라 못 보는 것이다: {m:?}");
+    assert!(m.len() == 1 && m[0].contains("rust"), "no spec folder does not mean nothing to do, it means not seeing: {m:?}");
     assert!(w.step(T0 + M).is_empty());
     std::fs::create_dir_all(d.join("rust")).unwrap();
     std::fs::write(d.join("rust/n.spec.json"), json!({"name": "n", "market": "US", "runtime": "rust", "account": "a", "state_path": "data/n.json", "data_dir": "data/x", "symbols": ["SPY"]}).to_string()).unwrap();
     let trade = |cost: Value| json!({"equity_curve": [["2099-01-01", 1.0]], "trades": [{"date": "2026-12-01", "ticker": "SPY", "side": "buy", "delta_usd": 10.0, "price": 5.0, "cost_usd": cost}]}).to_string();
     rusqlite::Connection::open(d.join("trades.db")).unwrap().execute_batch("CREATE TABLE x (a)").unwrap();
     std::fs::write(d.join("n.json"), trade(Value::Null)).unwrap();
-    assert!(w.step(T0 + 2 * M).iter().any(|x| x.contains("체결 0")), "비용을 모르는 체결을 0 으로 적지 않는다");
+    assert!(w.step(T0 + 2 * M).iter().any(|x| x.contains("trade 0")), "a trade of unknown cost is not written as 0");
     std::fs::write(d.join("n.json"), trade(json!(0.1))).unwrap();
     assert!(w.step(T0 + 3 * M).is_empty());
 }

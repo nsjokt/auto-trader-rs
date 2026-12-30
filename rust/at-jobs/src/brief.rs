@@ -13,9 +13,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const SYSTEM: &str = "너는 자동매매 시스템의 관측 어시스트다. 매수/매도 권유를 하지 않는다. 주어진 데이터만으로 현재 상태를 한국어로 간결히 요약한다. 수치를 지어내지 말고, 모르면 모른다고 한다. 합계·비율을 새로 계산하지 말고 데이터에 있는 값만 옮긴다.";
-const ASK: &str = "다음 포트폴리오 스냅샷을 10줄 이내로 요약하라. 한 줄 총평 + 전략별 한 줄 + 주의 1줄.\n";
-const ABOUT: &str = "capital_usd·totals·engines 는 코인 지갑만이다(capital_usd = 시작 자본). wallet 이 적힌 보유는 그 지갑의 돈이라 capital_usd 와 견주지 않는다";
+const SYSTEM: &str = "You are the observation assistant of an automatic trading system. You give no advice to buy or sell. Summarise the present state briefly, from the given data only. Do not make up numbers; say so when you do not know something. Do not work out new totals or ratios, only copy values that are in the data.";
+const ASK: &str = "Summarise the following portfolio snapshot in at most 10 lines: one line on the whole, one line per strategy, one line on what to watch out for.\n";
+const ABOUT: &str = "capital_usd, totals and engines cover the coin wallets only (capital_usd = starting capital). A holding that names a wallet is that wallet's money and is not compared with capital_usd";
 /// 구독 로그인만 쓴다 — 키가 보이면 프로그램이 그쪽(쓴 만큼 내는 요금)을 먼저 잡는다.
 const KEYS: [&str; 4] = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
@@ -25,7 +25,7 @@ fn strs(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_ma
 /// 원장 요약 + 화면 서버가 준 주식·수동 보유. 손익의 날 수 = 지금부터 거꾸로 24시간씩.
 pub fn snapshot(root: &Path, now: f64, board: &dyn Fn(&str) -> Res<Value>) -> Res<Value> {
     let c = report::ledger(root)?;
-    let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+    let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let since = |d: f64| iso_naive(((now - d * 86400.0) * 1e6) as i64);
     let own = format!("NOT ({})", crate::judge::TRADES_ONLY);      // 이자·자금 이동은 전략 손익이 아니다
     let mut totals = Map::new();
@@ -39,21 +39,21 @@ pub fn snapshot(root: &Path, now: f64, board: &dyn Fn(&str) -> Res<Value>) -> Re
     let paused = list(&c, "SELECT engine_name, paused_reason FROM engine_control WHERE paused_reason <> '' AND paused_reason NOT LIKE 'reconcile:%'", &[], &|r| Ok(json!({"engine": r.get::<_, String>(0)?, "reason": r.get::<_, String>(1)?})))?;
     let mut unread = vec![];
     let mut noted = vec![];
-    let part = |panel: &str, key: &str| board(panel).and_then(|v| if v[key].is_array() { Ok(v) } else { Err(format!("화면 서버의 답에 {key} 없음")) });      // 빈 목록과 '답에 없음'은 다르다
+    let part = |panel: &str, key: &str| board(panel).and_then(|v| if v[key].is_array() { Ok(v) } else { Err(format!("the web server's answer has no {key}")) });      // an empty list and 'not in the answer' are different things
     match part("positions", "equity") {
         Ok(v) => {
-            for p in v["equity"].as_array().into_iter().flatten() { open.push(json!({"engine": p["engine"], "symbol": p["symbol"], "size": p["usd"], "wallet": "주식 모의 지갑"})) }
+            for p in v["equity"].as_array().into_iter().flatten() { open.push(json!({"engine": p["engine"], "symbol": p["symbol"], "size": p["usd"], "wallet": "stock paper wallet"})) }
             unread.extend(strs(&v["unread"]));
             noted.extend(strs(&v["noted"]));
         }
-        Err(e) => unread.push(format!("주식 모의 지갑 — {e}")),
+        Err(e) => unread.push(format!("stock paper wallet — {e}")),
     }
     match part("manual", "positions") {
-        Ok(v) => for p in v["positions"].as_array().into_iter().flatten() { open.push(json!({"engine": "수동 모의 주문", "symbol": p["symbol"], "size": p["size_usd"], "wallet": "수동 모의 지갑"})) },
-        Err(e) => unread.push(format!("수동 모의 주문 — {e}")),
+        Ok(v) => for p in v["positions"].as_array().into_iter().flatten() { open.push(json!({"engine": "manual paper orders", "symbol": p["symbol"], "size": p["size_usd"], "wallet": "manual paper wallet"})) },
+        Err(e) => unread.push(format!("manual paper orders — {e}")),
     }
     let cfg = fs::read_to_string(root.join("config.yaml")).map_err(|e| format!("config.yaml: {e}"))?;
-    let mode = cfg.lines().find_map(|l| l.strip_prefix("mode:")).and_then(|v| v.split('#').next()).ok_or("config.yaml 에 mode 없음")?;
+    let mode = cfg.lines().find_map(|l| l.strip_prefix("mode:")).and_then(|v| v.split('#').next()).ok_or("config.yaml has no mode")?;
     let mut s = json!({"date": format!("{}+09:00", &iso_naive(((now + 9.0 * 3600.0) * 1e6) as i64)[..16]), "mode": mode.trim().trim_matches('"'), "capital_usd": report::setting(root, "account", "initial_capital_usd")?,
                        "strategies": strategies, "paused": paused, "open": open, "totals": totals, "about": ABOUT});
     if !unread.is_empty() { s["unread"] = json!(unread) }
@@ -67,11 +67,11 @@ fn triage(s: &Value, safety: &Res<Value>, engines: &HashSet<String>) -> Value {
     let items = safety.as_ref().ok().and_then(|v| v["items"].as_array()).unwrap_or(&empty);
     let pick = |want: Value| items.iter().filter(move |i| i["ok"] == want).map(|i| format!("{} — {}", i["text"].as_str().unwrap_or("?"), i["detail"].as_str().unwrap_or(""))).collect::<Vec<_>>();
     let (mut look, mut watch) = (pick(false.into()), pick(Value::Null));
-    if items.is_empty() { look.push(format!("안전장치를 확인하지 못함: {}", safety.as_ref().err().map_or("목록이 비었음", String::as_str))) }
-    look.extend(strs(&s["unread"]).iter().map(|x| format!("보유를 읽지 못함: {x}")));
-    watch.extend(s["open"].as_array().unwrap().iter().map(|p| format!("보유 {} ${} ({})", p["symbol"].as_str().unwrap_or("?"), p["size"].as_f64().map_or("?".into(), |x| crate::pricealert::num_text(x.round())), p["engine"].as_str().unwrap_or("?"))));
+    if items.is_empty() { look.push(format!("could not check the safety devices: {}", safety.as_ref().err().map_or("the list is empty", String::as_str))) }
+    look.extend(strs(&s["unread"]).iter().map(|x| format!("could not read the holdings: {x}")));
+    watch.extend(s["open"].as_array().unwrap().iter().map(|p| format!("holding {} ${} ({})", p["symbol"].as_str().unwrap_or("?"), p["size"].as_f64().map_or("?".into(), |x| crate::pricealert::num_text(x.round())), p["engine"].as_str().unwrap_or("?"))));
     watch.extend(strs(&s["noted"]));
-    watch.extend(s["paused"].as_array().unwrap().iter().filter(|p| engines.contains(p["engine"].as_str().unwrap())).map(|p| format!("새 진입 멈춤 {} — {}", p["engine"].as_str().unwrap(), p["reason"].as_str().unwrap())));
+    watch.extend(s["paused"].as_array().unwrap().iter().filter(|p| engines.contains(p["engine"].as_str().unwrap())).map(|p| format!("new entries stopped {} — {}", p["engine"].as_str().unwrap(), p["reason"].as_str().unwrap())));
     json!({"look": look, "watch": watch, "skip": pick(true.into())})
 }
 
@@ -121,7 +121,7 @@ pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(Str
             if Instant::now() > end {
                 unsafe { kill(-(p.id() as i32), 9); }
                 let _ = p.wait();      // 방금 죽인 것을 거둘 뿐 — 알릴 것은 시간 초과다
-                return Err(format!("응답 없음 {}초", limit.as_secs()));
+                return Err(format!("응답 없음 {}초", limit.as_secs()));      // Korean on purpose: the LLM ledgers store this text (frozen until their verdict)
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -137,25 +137,25 @@ pub fn tail(s: &str) -> String { let n = s.chars().count(); s.chars().skip(n.sat
 
 /// claude -p 한 번 — 내장 도구 끔 · 설정과 훅 안 읽음 · 빈 폴더 · 구독 로그인만.
 pub fn claude(bin: &str, model: &str, prompt: &str, limit: Duration) -> Res<String> {
-    let (raw, err) = cli(bin, &["-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence", "--setting-sources", ""], &KEYS, limit)?;
-    let v: Value = serde_json::from_str(&raw).map_err(|_| format!("claude 실패: {}", tail(if raw.is_empty() { &err } else { &raw })))?;
-    if v["is_error"] == true || v["subtype"] != "success" { return Err(format!("claude 실패: {}", tail(v["result"].as_str().unwrap_or("까닭 없음")))) }
-    v["result"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| "빈 답".into())
+    let (raw, err) = cli(bin, &["-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence", "--setting-sources", ""], &KEYS, limit).map_err(|e| if e.starts_with("응답 없음") { format!("no answer for {} s", limit.as_secs()) } else { e })?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| format!("claude failed: {}", tail(if raw.is_empty() { &err } else { &raw })))?;
+    if v["is_error"] == true || v["subtype"] != "success" { return Err(format!("claude failed: {}", tail(v["result"].as_str().unwrap_or("no reason")))) }
+    v["result"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(String::from).ok_or_else(|| "empty answer".into())
 }
 
 fn md(s: &Value, sorted: &Value, summary: &str, error: &Option<String>, odd: &[String]) -> String {
-    let list = |v: Vec<String>| if v.is_empty() { "- 없음\n".to_string() } else { v.iter().map(|x| format!("- {x}\n")).collect() };
+    let list = |v: Vec<String>| if v.is_empty() { "- none\n".to_string() } else { v.iter().map(|x| format!("- {x}\n")).collect() };
     let mut o = format!("# Morning Brief — {}\n", s["date"].as_str().unwrap());
-    for (k, t) in [("look", "볼 것"), ("watch", "지켜볼 것"), ("skip", "넘길 것")] { o += &format!("\n## {t}\n{}", list(strs(&sorted[k]))) }
+    for (k, t) in [("look", "Look at"), ("watch", "Keep an eye on"), ("skip", "Fine")] { o += &format!("\n## {t}\n{}", list(strs(&sorted[k]))) }
     if !summary.is_empty() {
-        o += &format!("\n## 요약\n{summary}\n");
-        if !odd.is_empty() { o += &format!("⚠️ 스냅샷에 없는 숫자: {}\n", odd.join(", ")) }
-    } else if let Some(e) = error { o += &format!("\n## 요약\n- ⚠️ LLM 요약을 못 받음: {e}\n") }
-    let row = |k: &str, t: &str| { let v = &s["totals"][k]; format!("{t}: {:+.2} USD ({}건)", v["pnl"].as_f64().unwrap(), v["n"]) };
-    o += &format!("\n## 손익\n{}", list(vec![row("d1", "24시간"), row("d7", "7일"), row("d30", "30일"), row("d90", "90일")]));
+        o += &format!("\n## Summary\n{summary}\n");
+        if !odd.is_empty() { o += &format!("⚠️ numbers that are not in the snapshot: {}\n", odd.join(", ")) }
+    } else if let Some(e) = error { o += &format!("\n## Summary\n- ⚠️ LLM summary not received: {e}\n") }
+    let row = |k: &str, t: &str| { let v = &s["totals"][k]; format!("{t}: {:+.2} USD ({} trades)", v["pnl"].as_f64().unwrap(), v["n"]) };
+    o += &format!("\n## P&L\n{}", list(vec![row("d1", "24 hours"), row("d7", "7 days"), row("d30", "30 days"), row("d90", "90 days")]));
     let of = |k: &str, f: &dyn Fn(&Value) -> String| list(s[k].as_array().unwrap().iter().map(f).collect());
-    if s["unread"].is_null() || s["open"][0].is_object() { o += &format!("\n## 미결제\n{}", of("open", &|p| format!("{} {} ${}", p["engine"].as_str().unwrap_or("?"), p["symbol"].as_str().unwrap_or("?"), if p["size"].is_null() { "?".into() } else { p["size"].to_string() }))) }
-    o + &format!("\n## 정지 중\n{}\n_mode={}_\n", of("paused", &|p| format!("{}: {}", p["engine"].as_str().unwrap(), p["reason"].as_str().unwrap())), s["mode"].as_str().unwrap())
+    if s["unread"].is_null() || s["open"][0].is_object() { o += &format!("\n## Open positions\n{}", of("open", &|p| format!("{} {} ${}", p["engine"].as_str().unwrap_or("?"), p["symbol"].as_str().unwrap_or("?"), if p["size"].is_null() { "?".into() } else { p["size"].to_string() }))) }
+    o + &format!("\n## Paused\n{}\n_mode={}_\n", of("paused", &|p| format!("{}: {}", p["engine"].as_str().unwrap(), p["reason"].as_str().unwrap())), s["mode"].as_str().unwrap())
 }
 
 /// 물음 → 답.
@@ -172,7 +172,7 @@ pub fn run(root: &Path, base: &str, now: f64, get: Get, llm: Option<Ask>) -> Res
     }
     let (mut engines, mut lost) = (HashSet::new(), vec![]);
     for p in report::files(&root.join("data/rust"), ".spec.json")? {
-        match at_engines::spec::read_json(&p).and_then(|v| v["name"].as_str().map(String::from).ok_or_else(|| format!("{}: name 없음", p.display()))) { Ok(n) => { engines.insert(n); } Err(e) => lost.push(format!("엔진 명세 — {e}")) }
+        match at_engines::spec::read_json(&p).and_then(|v| v["name"].as_str().map(String::from).ok_or_else(|| format!("{}: no name", p.display()))) { Ok(n) => { engines.insert(n); } Err(e) => lost.push(format!("engine spec — {e}")) }
     }
     let safety = board("safety");
     let sorted = triage(&s, &safety, &engines);
@@ -182,9 +182,9 @@ pub fn run(root: &Path, base: &str, now: f64, get: Get, llm: Option<Ask>) -> Res
     crate::replace(&dir.join(format!("{}.md", &s["date"].as_str().unwrap()[..10])), &text)?;
     crate::replace(&dir.join("latest.md"), &text)?;
     crate::replace(&dir.join("latest.json"), &json!({"snapshot": s, "summary": summary, "error": error, "odd": odd, "sorted": sorted}).to_string())?;
-    let mut bad: Vec<String> = error.into_iter().map(|e| format!("LLM 요약 — {e}")).collect();
-    if let Err(e) = safety { bad.push(format!("안전장치 — {e}")) }
+    let mut bad: Vec<String> = error.into_iter().map(|e| format!("LLM summary — {e}")).collect();
+    if let Err(e) = safety { bad.push(format!("safety devices — {e}")) }
     bad.extend(strs(&s["unread"]));
     bad.extend(lost);
-    if bad.is_empty() { Ok(format!("브리핑 저장 (LLM {})", if summary.is_empty() { "없음" } else { "있음" })) } else { Err(format!("브리핑은 저장, 못 받은 것 — {}", bad.join(" · "))) }
+    if bad.is_empty() { Ok(format!("briefing saved (LLM {})", if summary.is_empty() { "none" } else { "yes" })) } else { Err(format!("briefing saved, but some parts are missing — {}", bad.join(" · "))) }
 }

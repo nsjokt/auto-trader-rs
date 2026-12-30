@@ -34,7 +34,7 @@ struct Toll { venue: &'static str, lane: String, window_ms: i64, cap: f64, weigh
 
 /// 거래소 문서의 한도(2026-12-26 확인): 바이낸스 = IP 마다 분당 무게(선물 2,400·현물 6,000), OKX = 주소마다 2초당 횟수. 모르는 주소는 나가지 못한다 — 무게를 적어야 쓸 수 있다.
 fn toll(url: &str) -> Res<Toll> {
-    let no = || format!("요청 문이 모르는 주소: {}", url.split('?').next().unwrap_or(""));
+    let no = || format!("an address the request door does not know: {}", url.split('?').next().unwrap_or(""));
     let (host, path) = url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or_else(no)?;
     let (path, args) = path.split_once('?').unwrap_or((path, ""));
     let arg = |k: &str| args.split('&').find_map(|a| a.strip_prefix(k)?.strip_prefix('='));
@@ -118,8 +118,8 @@ impl Gate {
     /// 물어보기만 한다(세지 않음).
     pub fn look(&mut self, a: &Ask, now: i64) -> Turn {
         let t = match toll(&a.url) { Ok(t) => t, Err(e) => return Turn::No(e) };
-        if let Some((until, why)) = self.rest.get(t.venue).filter(|r| r.0 > now) { return Turn::No(format!("{} 쉬는 중({}초 남음): {why}", t.venue, (until - now) / 1000 + 1)) }
-        if let Some(x) = self.again.get(&a.key).filter(|x| x.next > now && x.bar == a.bar.map(|b| b.0)) { return Turn::No(format!("같은 질문은 {}초 뒤에", (x.next - now) / 1000 + 1)) }
+        if let Some((until, why)) = self.rest.get(t.venue).filter(|r| r.0 > now) { return Turn::No(format!("{} resting ({} s left): {why}", t.venue, (until - now) / 1000 + 1)) }
+        if let Some(x) = self.again.get(&a.key).filter(|x| x.next > now && x.bar == a.bar.map(|b| b.0)) { return Turn::No(format!("the same question again in {} s", (x.next - now) / 1000 + 1)) }
         let q = self.used.entry(t.lane).or_default();
         while q.front().is_some_and(|x| x.0 <= now - t.window_ms) { q.pop_front(); }
         // 보통 요청은 우리 몫의 절반까지만: 봉이 닫힌 순간 백필이 창을 다 채워 두었으면 엔진이 기다리는 봉이 1분 밀린다
@@ -173,8 +173,8 @@ pub struct Raw { pub status: u16, pub retry_after: Option<i64>, pub used: Option
 pub type Send_ = Box<dyn Fn(&[String], &mut dyn FnMut(usize, Raw)) + Send + Sync>;
 pub struct Door { gate: Mutex<Gate>, send: Send_, pub clock: fn() -> i64, kept: Mutex<HashMap<String, (i64, Value)>> }
 
-/// 묻지도 못했다(실패가 아니다)
-pub(crate) const NOT_YET: &str = "요청 차례가 오지 않음(우리 상한)";
+/// Not even asked (no failure)
+pub(crate) const NOT_YET: &str = "no turn for this request yet (our own limit)";
 /// 패닉을 여기서 멈춘다. None = 패닉(까닭은 Rust 가 표준 오류에 이미 적었다) — 부르는 쪽이 실패로 센다.
 pub(crate) fn guard<T>(f: impl FnOnce() -> T) -> Option<T> { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok() }
 
@@ -210,19 +210,19 @@ impl Door {
                 let used = raw.used;
                 // 보통 0.2초. 늦은 봉이 거래소 탓인지 뒤에서 알 수 있는 것은 이 줄뿐이다(12-27 자정의 11.3초는 까닭을 못 찾았다)
                 let took = (self.clock)() - now;
-                if took > SLOW_MS { eprintln!("늦은 답 {:.1}초: {}", took as f64 / 1e3, asks[i].key) }
-                let (got, r) = match read(raw) { Ok(v) => guard(|| use_it(i, v)).map_or_else(|| (Got::Failed, Err("답을 다루다 패닉".into())), |(useful, r)| (if useful { Got::Useful } else { Got::Useless }, r)), Err((g, e)) => (g, Err(e)) };
+                if took > SLOW_MS { eprintln!("slow answer {:.1} s: {}", took as f64 / 1e3, asks[i].key) }
+                let (got, r) = match read(raw) { Ok(v) => guard(|| use_it(i, v)).map_or_else(|| (Got::Failed, Err("panic while handling the answer".into())), |(useful, r)| (if useful { Got::Useful } else { Got::Useless }, r)), Err((g, e)) => (g, Err(e)) };
                 let (mut g, now) = (self.gate(), (self.clock)());
                 g.got(&asks[i], &got, now);
                 if let Some(w) = used { g.used(&asks[i].url, w, now) }
                 out[i] = Some(r);
             };
             guard(|| (self.send)(&go.iter().map(|i| asks[*i].url.clone()).collect::<Vec<_>>(), &mut take));
-            for k in 0..go.len() { take(k, Raw { err: "답 없음".into(), ..Default::default() }) }      // 답을 하나도 안 준 주소도 간격에 센다
+            for k in 0..go.len() { take(k, Raw { err: "no answer".into(), ..Default::default() }) }      // an address that gave no answer at all counts for the interval too
         }
-        out.into_iter().map(|r| r.unwrap_or_else(|| Err("묻지 않음".into()))).collect()
+        out.into_iter().map(|r| r.unwrap_or_else(|| Err("not asked".into()))).collect()
     }
-    pub fn one(&self, a: Ask, wait_ms: i64) -> Res<Value> { self.ask(&[a], wait_ms, |_, v| (!hollow(&v), Ok(v))).pop().unwrap_or_else(|| Err("묻지 않음".into())) }
+    pub fn one(&self, a: Ask, wait_ms: i64) -> Res<Value> { self.ask(&[a], wait_ms, |_, v| (!hollow(&v), Ok(v))).pop().unwrap_or_else(|| Err("not asked".into())) }
 
     /// keep_ms 동안은 받은 답을 다시 쓴다. name = 무엇을 기억하나.
     pub fn keep(&self, name: &str, keep_ms: i64, get: impl FnOnce() -> Res<Value>) -> Res<Value> {
@@ -240,11 +240,11 @@ impl Door {
     pub fn lend<T>(self: &Arc<Self>, f: impl FnOnce(Fetch) -> T) -> T {
         HERE.with(|h| *h.borrow_mut() = Some(self.clone()));
         let r = f(|url| {
-            let d = HERE.with(|h| h.borrow().clone()).ok_or("요청 문이 없음")?;
-            // 펀딩의 빈 목록은 "그 구간에 정산이 없음" 이라는 답이다 — 간격을 두면 같은 종목의 다른 구간까지 거절한다
-            let get = || d.ask(&[Ask { first: true, ..Ask::of(url.into()) }], 3_000, |_, v| (url.contains("funding") || !hollow(&v), Ok(v))).pop().unwrap_or_else(|| Err("묻지 않음".into()));
+            let d = HERE.with(|h| h.borrow().clone()).ok_or("no request door")?;
+            // an empty funding list is an answer, "no settlement in that span" — an interval for it would reject other spans of the same symbol
+            let get = || d.ask(&[Ask { first: true, ..Ask::of(url.into()) }], 3_000, |_, v| (url.contains("funding") || !hollow(&v), Ok(v))).pop().unwrap_or_else(|| Err("not asked".into()));
             if url.contains("/public/instruments") { return d.keep(url, INFO_KEEP_MS, get) }
-            get().and_then(|v| if url.contains("/ticker") && hollow(&v) { Err("현재가가 빈 답".into()) } else { Ok(v) })
+            get().and_then(|v| if url.contains("/ticker") && hollow(&v) { Err("empty answer for the last price".into()) } else { Ok(v) })
         });
         HERE.with(|h| *h.borrow_mut() = None);
         r
@@ -279,7 +279,7 @@ pub fn curl(urls: &[String], each: &mut dyn FnMut(usize, Raw)) {
         for l in std::io::BufReader::new(c.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?).lines() {
             let l = l?;
             let f: Vec<&str> = l.split('\t').collect();
-            let Some(i) = f.first().and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < urls.len()) else { eprintln!("curl: 모르는 줄 {l}"); continue };      // 그 주소는 ask 가 '답 없음'으로 센다
+            let Some(i) = f.first().and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < urls.len()) else { eprintln!("curl: unknown line {l}"); continue };      // ask counts that address as 'no answer'
             let (n, err) = (|k: usize| f.get(k).and_then(|x| x.trim().parse::<f64>().ok()), f.get(4).unwrap_or(&"").to_string());
             // 200 을 받고 본문이 끊긴 답은 받지 못한 것
             each(i, Raw { status: if err.is_empty() { n(1).unwrap_or(0.0) as u16 } else { 0 }, retry_after: n(2).map(|x| x as i64), used: n(3), body: std::fs::read(dir.join(i.to_string())).unwrap_or_default(), err });      // 파일이 없음 = 본문이 빔 → read 가 JSON 아님으로 거절한다

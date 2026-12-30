@@ -121,13 +121,13 @@ fn the_door_hears_what_the_caller_made_of_the_answer() {
     let r = d.ask(&asks, 0, |i, v| (i == 0, Ok(v)));
     assert_eq!(r, [Ok(json!([1])), Ok(json!([1]))]);
     let r = d.ask(&asks, 0, |_, v| (true, Ok(v)));                    // 둘째는 소용없는 답이었다 → 아직 다시 묻지 않는다
-    assert!(r[0].is_ok() && r[1].as_ref().unwrap_err().contains("같은 질문"), "{r:?}");
+    assert!(r[0].is_ok() && r[1].as_ref().unwrap_err().contains("the same question"), "{r:?}");
     let lost = [kl(8, 2, None)];
-    assert_eq!(d.ask(&lost, 0, |_, v| (true, Ok(v))), [Err("답 없음".into())]);
+    assert_eq!(d.ask(&lost, 0, |_, v| (true, Ok(v))), [Err("no answer".into())]);
     assert!(!d.free(&lost[0]));                                       // 답이 아예 안 온 주소도 간격에 센다
     let r = d.ask(&[kl(7, 2, None)], 0, |_, v| (true, Ok(v)));
     assert!(r[0].as_ref().unwrap_err().contains("Too many requests"), "{r:?}");      // 거절 본문을 버리지 않는다
-    assert!(d.ask(&asks[..1], 0, |_, v| (true, Ok(v)))[0].as_ref().unwrap_err().contains("쉬는 중"));
+    assert!(d.ask(&asks[..1], 0, |_, v| (true, Ok(v)))[0].as_ref().unwrap_err().contains("resting"));
     assert_eq!(*sent.lock().unwrap(), [2, 1, 1, 1]);
     let v = &d.status()["binance_perp"];
     assert_eq!((v["requests"]["hour"].as_u64(), v["ip_weight_1m"].as_f64(), v["resting"].as_bool(), v["until"].as_i64()), (Some(5), Some(2399.0), Some(true), Some(5 * H + 30_000)), "{v}");
@@ -149,10 +149,10 @@ fn lent_to_the_bot_functions_it_still_counts_and_remembers_contract_sizes() {
     }
     assert_eq!(sent.lock().unwrap().iter().filter(|u| u.contains("instruments")).count(), 1);
     assert!(d.lend(|get| at_runtime::direct::price(get, "OKX:XUSDT.PERP")).unwrap_err().contains("no such instrument"));
-    assert!(d.lend(|get| at_runtime::direct::price(get, "UPBIT:KRW-X.SPOT")).unwrap_err().contains("빈 답"));
-    assert!(d.lend(|get| at_runtime::direct::price(get, "UPBIT:KRW-X.SPOT")).unwrap_err().contains("같은 질문"));      // 빈 현재가는 소용없는 답이다(빈 펀딩과 다르다)
+    assert!(d.lend(|get| at_runtime::direct::price(get, "UPBIT:KRW-X.SPOT")).unwrap_err().contains("empty answer"));
+    assert!(d.lend(|get| at_runtime::direct::price(get, "UPBIT:KRW-X.SPOT")).unwrap_err().contains("the same question"));      // 빈 현재가는 소용없는 답이다(빈 펀딩과 다르다)
     let e = d.lend(|get| at_runtime::direct::price(get, "OKX:XUSDT.PERP")).unwrap_err();      // 200 에 담긴 오류도 간격에 센다
-    assert!(e.contains("같은 질문"), "{e}");
+    assert!(e.contains("the same question"), "{e}");
 }
 
 #[test]

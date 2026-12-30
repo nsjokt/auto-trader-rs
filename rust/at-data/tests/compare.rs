@@ -62,7 +62,7 @@ fn the_real_answer_gives_the_close_of_the_regular_session_and_not_the_evening_pr
     assert_eq!((x.by.url("005930", close(dec(29))), x.by.read(&v, close(dec(29))), v[6]["currentPrice"].as_f64()), ("https://api.stock.naver.com/chart/domestic/item/005930/minute?startDateTime=202612291530&endDateTime=202612291530".into(), Ok(181_100.0), Some(180_400.0)));
     let evening = json!(v.as_array().unwrap()[4..]);
     let e = x.by.read(&evening, close(dec(29))).unwrap_err();
-    assert!(e.contains("20261229153000") && e.contains("3줄") && e.contains("20261229154000"), "{e}");
+    assert!(e.contains("20261229153000") && e.contains("(3 lines") && e.contains("20261229154000"), "{e}");
     assert!(x.by.read(&v, close(dec(28))).is_err() && x.by.read(&v, close(day(2026, 11, 19))).is_err());
     // the exam day closes an hour later, and the first day of a year as usual
     assert!(x.by.url("005930", close(day(2026, 11, 19))).contains("=202611191630&") && x.by.url("005930", close(day(2027, 1, 4))).contains("=202701041530&"));
@@ -84,7 +84,7 @@ fn a_finished_session_is_compared_once_and_only_a_difference_is_told() {
         assert_eq!((&s["outcome"], &s["ours"], &s["theirs"], &s["why"], &s["again_at"]), (&json!(out), &json!(900.0), &json!(px), &json!(""), &Value::Null));
         let l = told(&w);
         assert_eq!(l.len(), (out == "different") as usize, "{l:?}");
-        if out == "different" { assert_eq!(l[0], format!("[marketdata] KR:005930.EQ 1d 2026-12-29 종가가 둘째 출처와 다름: 저장한 값 900 · naver_minute {px} — 어느 쪽이 맞는지 볼 것. 저장한 값이 틀렸으면 config/corrected_bars.txt 에 그날 줄을 더한다(docs/DEVELOPMENT.md)")) }
+        if out == "different" { assert_eq!(l[0], format!("[marketdata] KR:005930.EQ 1d 2026-12-29 the close differs from the second source: saved 900 · naver_minute {px} — see which one is right. If the saved one is wrong, add a line for that day to config/corrected_bars.txt (docs/DEVELOPMENT.md)")) }
         for h in 1..12 { at(done(d) + h * H); assert!(go(&w).is_empty() && told(&w).is_empty(), "once") }
         let s = w.stat(&key(ID, "1d"));
         assert!(stored(&w) == 900.0 && s["errors"] == 0 && s["stale"] == false && s["last_error"] == "", "{s}");
@@ -97,10 +97,10 @@ fn what_is_no_answer_is_not_compared_and_holds_nothing_up() {
     let d = dec(29);
     let cases: [(&str, Raw); 14] = [
         ("HTTP 500", Raw { status: 500, body: b"{}".to_vec(), ..Default::default() }), ("HTTP 404", Raw { status: 404, body: b"no".to_vec(), ..Default::default() }), ("timed out", Raw { err: "timed out".into(), ..Default::default() }),
-        ("HTTP 429", Raw { status: 429, retry_after: Some(300), ..Default::default() }), ("빈 답", ok(json!([]))), ("모르는 모양", ok(json!({"message": "x"}))), ("HTTP 200", Raw { status: 200, body: b"[{\"currentPrice\": NaN}]".to_vec(), ..Default::default() }),
-        ("마감 20261229153000 의 값이 없는 답(2줄", ok(json!([row(d, "1519", json!(900)), row(d, "1540", json!(900))]))), ("(1줄, \"20261229195900\"", ok(json!([row(d, "1959", json!(900))]))), ("20261228153000", ok(json!([row(dec(28), "1530", json!(900))]))),
-        ("마감가 이상 0", ok(json!([row(d, "1530", json!(0))]))), ("마감가 이상 \"900\"", ok(json!([row(d, "1530", json!("900"))]))), ("마감가 이상 null", ok(json!([row(d, "1530", Value::Null)]))),
-        ("둘 이상", ok(json!([row(d, "1530", json!(900)), row(d, "1530", json!(901))]))),
+        ("HTTP 429", Raw { status: 429, retry_after: Some(300), ..Default::default() }), ("empty answer", ok(json!([]))), ("unknown shape", ok(json!({"message": "x"}))), ("HTTP 200", Raw { status: 200, body: b"[{\"currentPrice\": NaN}]".to_vec(), ..Default::default() }),
+        ("the answer has no value for the close 20261229153000 (2 lines", ok(json!([row(d, "1519", json!(900)), row(d, "1540", json!(900))]))), ("(1 lines, \"20261229195900\"", ok(json!([row(d, "1959", json!(900))]))), ("20261228153000", ok(json!([row(dec(28), "1530", json!(900))]))),
+        ("odd closing price 0", ok(json!([row(d, "1530", json!(0))]))), ("odd closing price \"900\"", ok(json!([row(d, "1530", json!("900"))]))), ("odd closing price null", ok(json!([row(d, "1530", Value::Null)]))),
+        ("more than one value", ok(json!([row(d, "1530", json!(900)), row(d, "1530", json!(901))]))),
     ];
     for (why, raw) in cases {
         at(done(d));
@@ -156,7 +156,7 @@ fn halted_days_say_nothing_about_the_check() {
     let w = t.world("cmp_halt");
     for d in &l { at(done(*d)); go(&w); for m in [10, 50, 210] { at(done(*d) + m * M); go(&w); } assert!(told(&w).is_empty()) }
     let s = day_of(&w, l[8]);
-    assert!(l.len() == 9 && s["outcome"] == "not compared" && s["no_trade"] == true && s["why"].as_str().unwrap().contains("거래가 없던 날") && w.stat(&key(ID, "1d"))["second_source"]["missed_in_a_row"] == 0, "{s}");
+    assert!(l.len() == 9 && s["outcome"] == "not compared" && s["no_trade"] == true && s["why"].as_str().unwrap().contains("a day without trades") && w.stat(&key(ID, "1d"))["second_source"]["missed_in_a_row"] == 0, "{s}");
     t.first.lock().unwrap().insert(dec(28), (900.0, 0));      // the source repeats the day before without a volume although there was trading: one of its known faults
     t.price(dec(28), 930.0);
     at(done(dec(28)));
@@ -181,7 +181,7 @@ fn a_split_is_never_a_false_alarm() {
         let w = t.again(w, None);
         assert_eq!(go(&w), ["202612281530", "202612241530"], "the newest first");
         let s = day_of(&w, dec(24));
-        assert_eq!((&s["outcome"], &s["ours"], s["why"].as_str().unwrap().contains("단위")), (&json!(out), &json!(900.0), out != "equal"), "{ratio} {old}");
+        assert_eq!((&s["outcome"], &s["ours"], s["why"].as_str().unwrap().contains("unit")), (&json!(out), &json!(900.0), out != "equal"), "{ratio} {old}");
         assert!(day_of(&w, dec(28))["outcome"] == "equal" && told(&w).is_empty());
     }
     // on the day of the split both are in the new unit: another price is another price
@@ -195,7 +195,7 @@ fn a_split_is_never_a_false_alarm() {
     at(done(dec(28)));
     go(&w);
     let l = told(&w);
-    assert!(day_of(&w, dec(28))["outcome"] == "different" && l.len() == 1 && l[0].contains("저장한 값 450 · naver_minute 500"), "{l:?}");
+    assert!(day_of(&w, dec(28))["outcome"] == "different" && l.len() == 1 && l[0].contains("saved 450 · naver_minute 500"), "{l:?}");
     // a split our source does not know (yet): a ratio no day's trading makes. The largest move of a day is no split
     for (px, out) in [(450.0, "not compared"), (1800.0, "not compared"), (600.0, "not compared"), (630.0, "different"), (1280.0, "different")] {
         at(done(dec(29)));
@@ -312,7 +312,7 @@ fn a_session_without_a_stored_bar() {
     at(done(dec(28)));
     assert_eq!(go(&w), ["202612281530"]);
     let s = day_of(&w, dec(24));
-    assert!(s["outcome"] == "not compared" && s["ours"].is_null() && s["why"] == "저장된 봉이 없음" && s["asked"] == 0, "{s}");
+    assert!(s["outcome"] == "not compared" && s["ours"].is_null() && s["why"] == "no saved bar" && s["asked"] == 0, "{s}");
 }
 
 #[test]
@@ -331,12 +331,12 @@ fn five_sessions_without_a_comparison_are_told_once_and_the_recovery_too() {
         assert_eq!((&s["missed_in_a_row"], &s["dead"]), (&json!(i + 1), &json!(i >= 4)), "{d}");
         assert!(stored(&w) == 900.0 && w.stat(&key(ID, "1d"))["errors"] == 0);
     }
-    assert!(all.len() == 1 && all[0].0 == "2026-12-28" && all[0].1.starts_with("[marketdata] KR:005930.EQ 1d 둘째 출처와 5거래일 이상 내리 못 견줌 — 대조가 멈춘 것이니 볼 것. 마지막 까닭: HTTP 429"), "{all:?}");
+    assert!(all.len() == 1 && all[0].0 == "2026-12-28" && all[0].1.starts_with("[marketdata] KR:005930.EQ 1d not compared with the second source for 5 sessions or more in a row — the comparison has stopped, look into it. Last reason: HTTP 429"), "{all:?}");
     *t.down.lock().unwrap() = None;
     let d = day(2027, 1, 4);
     at(done(d));
     go(&w);
-    assert_eq!((told(&w), told(&w), &w.stat(&key(ID, "1d"))["second_source"]["dead"]), (vec!["[marketdata] KR:005930.EQ 1d 해제: second source".to_string()], vec![], &json!(false)));
+    assert_eq!((told(&w), told(&w), &w.stat(&key(ID, "1d"))["second_source"]["dead"]), (vec!["[marketdata] KR:005930.EQ 1d cleared: second source".to_string()], vec![], &json!(false)));
     // a door that never opens: the day is never asked for, and that is no comparison either
     at(done(dec(18)));
     let t = Two::default();
@@ -344,7 +344,7 @@ fn five_sessions_without_a_comparison_are_told_once_and_the_recovery_too() {
     let w = t.world("cmp_shut");
     let mut n = 0;
     for d in l { at(done(d)); n += go(&w).len(); all.extend(told(&w).into_iter().map(|a| (iso(d), a))) }
-    assert!(n == 1 && all.len() == 2 && all[1].0 == "2026-12-29" && all[1].1.contains("아직 묻지 않음"), "{n} {all:?}");
+    assert!(n == 1 && all.len() == 2 && all[1].0 == "2026-12-29" && all[1].1.contains("not asked yet"), "{n} {all:?}");
 }
 
 /// A day of the table of corrected bars is compared with the corrected close. A line added after a difference ends it without another question.
@@ -412,10 +412,10 @@ fn a_record_that_cannot_be_read_or_written_is_told() {
     assert!(out(&w).contains("second_source.json"));
     go(&w);
     let l = told(&w);
-    assert!(l.len() == 1 && l[0].starts_with("[marketdata] 둘째 출처 대조 기록 저장 못 함 — ") && day_of(&w, dec(29))["outcome"] == "equal" && told(&w).is_empty(), "{l:?}");
+    assert!(l.len() == 1 && l[0].starts_with("[marketdata] record of comparisons with the second source could not be saved — ") && day_of(&w, dec(29))["outcome"] == "equal" && told(&w).is_empty(), "{l:?}");
     std::fs::remove_dir(w.d.join("market/second_source.json")).unwrap();
     told(&w);
-    assert_eq!((told(&w), told(&w)), (vec!["[marketdata] 둘째 출처 대조 기록 해제: records".to_string()], vec![]));
+    assert_eq!((told(&w), told(&w)), (vec!["[marketdata] record of comparisons with the second source cleared: records".to_string()], vec![]));
 }
 
 /// While the second source keeps us waiting, bars go on being asked for and stored; and a market without one is never asked.

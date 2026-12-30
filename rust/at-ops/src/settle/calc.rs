@@ -91,14 +91,14 @@ fn daily(c: &[(i64, f64)], a: i64, z: i64) -> Vec<f64> {
 pub fn build(t: &[Trade], eq: &[(String, Curve, Value)]) -> Res<Value> {
     let mut by: BTreeMap<i64, f64> = BTreeMap::new();
     for x in t { *by.entry(x.closed.div_euclid(DAY_US)).or_default() += x.pnl }
-    let (a, z) = (*by.keys().next().ok_or("코인 거래가 하나도 없음")? - 1, *by.keys().next_back().ok_or("")?);      // 첫 청산 전날 = 시작 자본
+    let (a, z) = (*by.keys().next().ok_or("not one coin trade")? - 1, *by.keys().next_back().ok_or("")?);      // the day before the first close = starting capital
     let mut cap = WALLET;
     let coin: Curve = (a..=z).map(|d| { cap += by.get(&d).unwrap_or(&0.0); (d, cap) }).collect();
     let mut crypto = curve_stats(&coin, 365.0, &realized(t));
     crypto["trades"] = json!(t.len());
     let mut equity = Map::new();
     for (k, c, more) in eq {
-        if c.is_empty() { return Err(format!("{k}: 자본 곡선이 비어 있음")) }
+        if c.is_empty() { return Err(format!("{k}: the equity curve is empty")) }
         let mut s = curve_stats(c, 252.0, &[]);
         for (n, v) in more.as_object().into_iter().flatten() { s[n] = v.clone() }
         equity.insert(k.clone(), s);
@@ -107,10 +107,10 @@ pub fn build(t: &[Trade], eq: &[(String, Curve, Value)]) -> Res<Value> {
     let end = eq.iter().filter_map(|x| x.1.last()).map(|x| x.0).chain([z]).max().unwrap_or(z);
     let mut parts: Vec<(&str, Vec<f64>)> = vec![];
     let mut all = vec![("crypto", &coin, WALLET)];
-    for (k, c, more) in eq { all.push((k, c, more["wallet_usd"].as_f64().filter(|w| *w > 0.0).ok_or_else(|| format!("{k}: 지갑 크기 없음"))?)) }
+    for (k, c, more) in eq { all.push((k, c, more["wallet_usd"].as_f64().filter(|w| *w > 0.0).ok_or_else(|| format!("{k}: no wallet size"))?)) }
     for (k, c, size) in all {
         let c: Curve = c.iter().filter(|x| x.0 >= a).copied().collect();
-        let first = c.first().ok_or_else(|| format!("{k}: {} 뒤 자본이 없음", iso_day(a)))?.1;
+        let first = c.first().ok_or_else(|| format!("{k}: no capital after {}", iso_day(a)))?.1;
         parts.push((k, daily(&c, a, end).into_iter().map(|v| v / first * size).collect()));
     }
     let n = (end - a + 1) as usize;
@@ -133,7 +133,7 @@ pub fn build(t: &[Trade], eq: &[(String, Curve, Value)]) -> Res<Value> {
 
 /// 전략 → 엔진 하나의 시작 자본. 엔진마다 비중이 다르면 뺀다.
 pub fn seeds(cfg: &Value) -> Res<BTreeMap<&'static str, f64>> {
-    let base = cfg["isolation"]["base_capital_usd"].as_f64().ok_or("설정 isolation.base_capital_usd 없음")?;
+    let base = cfg["isolation"]["base_capital_usd"].as_f64().ok_or("config has no isolation.base_capital_usd")?;
     let mut w: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     for p in at_engines::spec::plans(cfg)?.iter().filter(|p| !p.decl.aux()) { w.entry(p.decl.id).or_default().push(p.weight) }
     Ok(w.into_iter().filter(|(_, v)| v[0] > 0.0 && v.iter().all(|x| *x == v[0])).map(|(k, v)| (k, base * v[0])).collect())
@@ -160,7 +160,7 @@ fn bench(c: &[(i64, f64)], apr: f64, name: &str) -> Value {
 
 /// 요약 줄마다 bench 를 붙인다. 두 거래소를 맞잡는 전략(김프)은 보유 비교가 뜻이 없어 예금만. price = 이름 → 일별 값(없으면 빈 것).
 pub fn add_bench(snap: &mut Value, t: &[Trade], cfg: &Value, mut price: impl FnMut(&str) -> Res<Curve>) -> Res<()> {
-    let apr = match &cfg["account"]["floor_apr_annual"] { Value::Null => 0.0, v => v.as_f64().ok_or_else(|| format!("설정 account.floor_apr_annual: 수가 아님({v})"))?.max(0.0) };
+    let apr = match &cfg["account"]["floor_apr_annual"] { Value::Null => 0.0, v => v.as_f64().ok_or_else(|| format!("config account.floor_apr_annual: not a number ({v})"))?.max(0.0) };
     let day = |v: &Value| days(v.as_str().unwrap_or(""));
     let mut cache: BTreeMap<String, Curve> = BTreeMap::new();
     let mut px = |n: &str| -> Res<Curve> { if !cache.contains_key(n) { cache.insert(n.into(), price(n)?); } Ok(cache[n].clone()) };
@@ -171,8 +171,8 @@ pub fn add_bench(snap: &mut Value, t: &[Trade], cfg: &Value, mut price: impl FnM
     };
     let end = day(&snap["crypto"]["end"])?;
     let from = day(&snap["crypto"]["start"])?;
-    put(&mut snap["crypto"], "BTC", "비트코인", from, end)?;
-    for v in snap["equity"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) { let (a, z) = (day(&v["start"])?, day(&v["end"])?); put(v, "SPY", "SPY(배당 재투자)", a, z)? }
+    put(&mut snap["crypto"], "BTC", "Bitcoin", from, end)?;
+    for v in snap["equity"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) { let (a, z) = (day(&v["start"])?, day(&v["end"])?); put(v, "SPY", "SPY (dividends reinvested)", a, z)? }
     let mut first: BTreeMap<&str, i64> = BTreeMap::new();
     let mut syms: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for x in t {
@@ -188,7 +188,7 @@ pub fn add_bench(snap: &mut Value, t: &[Trade], cfg: &Value, mut price: impl FnM
         let Some((st, cap)) = seed.iter().filter(|(k, _)| e.strip_prefix(**k).is_some_and(|x| x.starts_with('_'))).max_by_key(|(k, _)| k.len()) else { continue };
         if e.ends_with("_rebalance") { continue }
         let one = syms.get(e.as_str()).filter(|s| s.len() == 1).and_then(|s| s.first()).copied().unwrap_or("BTC");
-        let (name, label) = if at_engines::registry::find(st).is_some_and(|x| x.decl.hedge()) { ("", "") } else { (one, if one == "BTC" { "비트코인" } else { one }) };      // hedge = two markets against each other — not compared with holding one coin
+        let (name, label) = if at_engines::registry::find(st).is_some_and(|x| x.decl.hedge()) { ("", "") } else { (one, if one == "BTC" { "Bitcoin" } else { one }) };      // hedge = two markets against each other — not compared with holding one coin
         put(r, name, label, first[e.as_str()], end)?;
         if r["bench"].is_object() {
             let g = 1.0 + (r["pnl_usd"].as_f64().unwrap_or(0.0) + moved.get(*st).unwrap_or(&0.0)) / cap;      // 김프 원화 재조정 손익은 따로 적힌 같은 지갑의 줄
@@ -203,7 +203,7 @@ pub fn add_bench(snap: &mut Value, t: &[Trade], cfg: &Value, mut price: impl FnM
     if span(&b, a, z).is_some() && span(&s, a, z).is_some() {
         let (b, s) = (hold_through(&b, a, z), hold_through(&s, a, z));
         let mix: Curve = (a..=z).zip(b.iter().zip(&s)).map(|(d, (x, y))| (d, (x / b[0] + n * y / s[0]) / (1.0 + n))).collect();
-        let m = bench(&mix, apr, &format!("비트코인 1 : SPY {}", round(n, 1)));
+        let m = bench(&mix, apr, &format!("Bitcoin 1 : SPY {}", round(n, 1)));
         if !m.is_null() { snap["total"]["bench"] = m }
     }
     Ok(())

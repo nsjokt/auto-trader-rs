@@ -56,7 +56,7 @@ pub enum Job { Clock(Place), Bars(Vec<(Key, Ask)>, i64), Again(Key, Ask, i64), S
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 /// None = stocks: a session calendar, not an exchange clock.
 fn clock_of(p: Place) -> Option<Place> { p.exchange().map(|x| x.clock_of()) }
-fn no_pages(p: Place) -> String { format!("{} 는 봉을 쪽으로 주는 거래소가 아님", p.door()) }
+fn no_pages(p: Place) -> String { format!("{} is not an exchange that gives bars page by page", p.door()) }
 /// A venue of the door that only serves the comparison: when it refuses, a day is not compared and nothing else waits.
 fn only_checks(venue: &str) -> bool { Place::ALL.iter().any(|p| p.stocks().and_then(|s| s.second_source()).is_some_and(|x| x.by.name() == venue)) }
 /// Keys of the two alerts of the comparison: a day that differs, a check that is dead.
@@ -110,14 +110,14 @@ impl Svc {
         let mut w = Store { root: cfg.root.clone() }.writer()?;
         let mut st = State::default();
         let reg = yaml::read(&cfg.registry)?;
-        for x in reg["instruments"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("{}: 종목이 없음", cfg.registry.display()))? {
-            let id = x["inst_id"].as_str().ok_or_else(|| format!("등록부 결함: inst_id 없음 {x}"))?;
-            for tf in x["tfs"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("등록부 결함: {id} 봉 길이 없음"))? {
+        for x in reg["instruments"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("{}: no symbols", cfg.registry.display()))? {
+            let id = x["inst_id"].as_str().ok_or_else(|| format!("registry defect: no inst_id {x}"))?;
+            for tf in x["tfs"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("registry defect: {id} has no bar length"))? {
                 let k = (id.to_string(), tf.as_str().unwrap_or("").to_string());
-                let tick = if x["tick_size"].is_null() { 0.0 } else { x["tick_size"].as_f64().filter(|t| *t > 0.0).ok_or_else(|| format!("등록부 결함: {id} tick_size {}", x["tick_size"]))? };
-                let mut o = One::new(&k, tick).map_err(|e| format!("등록부 결함: {e}"))?;
+                let tick = if x["tick_size"].is_null() { 0.0 } else { x["tick_size"].as_f64().filter(|t| *t > 0.0).ok_or_else(|| format!("registry defect: {id} tick_size {}", x["tick_size"]))? };
+                let mut o = One::new(&k, tick).map_err(|e| format!("registry defect: {e}"))?;
                 if let (Some(_), Some(d)) = (o.place.stocks(), &cfg.files) { o.files_to = files_day(&d.join(format!("{}_1d.parquet", o.place.symbol(&o.base)))) }
-                if st.series.insert(k, o).is_some() { return Err(format!("등록부 결함: {id} 가 두 번")) }
+                if st.series.insert(k, o).is_some() { return Err(format!("registry defect: {id} is there twice")) }
             }
         }
         let auto = cfg.root.join("auto_registry.json");
@@ -125,21 +125,21 @@ impl Svc {
         for a in auto {
             let k = (a["inst_id"].as_str().unwrap_or("").to_string(), a["tf"].as_str().unwrap_or("").to_string());
             if st.series.contains_key(&k) { continue }
-            match One::new(&k, 0.0) { Ok(mut o) => { o.seed = a["seed"].as_i64().unwrap_or(SEED_MS);      /* 없음 = 등록할 때 이미 봉이 있던 시리즈 */ o.auto = Some(a); st.series.insert(k, o); } Err(e) => eprintln!("자동 등록을 건너뜀: {e}") }
+            match One::new(&k, 0.0) { Ok(mut o) => { o.seed = a["seed"].as_i64().unwrap_or(SEED_MS);      /* none = a series that already had bars when it was registered */ o.auto = Some(a); st.series.insert(k, o); } Err(e) => eprintln!("automatic registration skipped: {e}") }
         }
         let (now, mut bad) = ((door.clock)(), vec![]);
         st.series.retain(|k, o| {      // 한 종목의 파일이 깨져도 나머지는 모은다. 깨진 것을 빈 저장소로 보고 받으면 있던 봉을 잃으므로 뺀다
             let r = w.recover(&o.ser).and_then(|fixed| {
-                if fixed > 0 { eprintln!("{} 쓰다 끊긴 파일 {fixed}개 정리(repairs.jsonl)", mark(k)) }
+                if fixed > 0 { eprintln!("{} cleaned up {fixed} files whose writing broke off (repairs.jsonl)", mark(k)) }
                 if let Err(e) = w.settle(&o.ser, now) { o.st.settle_error = e }      // 잠금·합치기 실패가 기동을 막지 않는다
                 w.read(&o.ser)
             });
-            match r { Ok(r) => { o.rows = tail(r); true } Err(e) => { bad.push(format!("[marketdata] {} 저장소를 못 읽어 수집에서 뺌(고친 뒤 다시 시작해야 한다) — {e}", mark(k))); false } }
+            match r { Ok(r) => { o.rows = tail(r); true } Err(e) => { bad.push(format!("[marketdata] {} left out of the collection, its store could not be read (needs a restart after the repair) — {e}", mark(k))); false } }
         });
         if st.series.is_empty() { return Err(bad.join(" · ")) }
         for p in st.series.values().filter_map(|o| clock_of(o.place)) { st.clocks.entry(p).or_default(); }
         let table = cfg.corrected.as_deref().map_or(Ok(Default::default()), corrected::read);
-        if let Err(e) = &table { bad.push(format!("[marketdata] 고친 봉 표를 못 읽어 주식을 모으지 않음(코인은 그대로) — {e}")) }
+        if let Err(e) = &table { bad.push(format!("[marketdata] the table of corrected bars could not be read, no stocks are collected (coins go on) — {e}")) }
         let p = cfg.root.join(CHECKS);
         let seen = if p.exists() { std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Ok((compare::read(&t)?, t))) } else { Ok(Default::default()) };
         match seen {
@@ -156,7 +156,7 @@ impl Svc {
                 }
                 st.checks.0 = text;
             }
-            Err(e) => bad.push(format!("[marketdata] 둘째 출처와 견준 기록을 못 읽어 새로 시작함(같은 날을 한 번 더 묻고 알릴 수 있다) — {}: {e}", p.display())),
+            Err(e) => bad.push(format!("[marketdata] the record of comparisons with the second source could not be read, started anew (the same day may be asked for and reported once more) — {}: {e}", p.display())),
         }
         let s = Arc::new(Svc { cfg, door, corrected: table, st: Mutex::new(st), w: Mutex::new(w), fresh: Condvar::new(), reg: Mutex::new(()), px: Default::default(), beat: AtomicI64::new(now), unsent: AtomicBool::new(false) });
         s.send(&bad);
@@ -222,7 +222,7 @@ impl Svc {
             Job::Second(..) => (vec![], vec!["second".into()]),      // not a failure of the collection
         };
         let left = Mutex::new(tags);
-        if guard(|| self.job(job, &left)).is_none() { for k in &keys { self.failed(k, "패닉".into()) } }
+        if guard(|| self.job(job, &left)).is_none() { for k in &keys { self.failed(k, "panic".into()) } }
         for t in lock(&left).iter() { lock(&self.st).busy.remove(t); }
     }
     /// left = 아직 "받는 중" 인 것. 먼저 끝난 것은 여기서 뺀다.
@@ -230,8 +230,8 @@ impl Svc {
         match job {
             Job::Clock(p) => {
                 let t0 = self.now();
-                let r = p.exchange().and_then(|x| x.clock()).map(|(u, read)| self.door.ask(&[Ask { first: true, ..Ask::of(u) }], 0, |_, v| { let t = read(&v); (t.is_some(), t.ok_or_else(|| "시각 없음".into())) }));
-                match r.and_then(|mut r| r.pop()) { Some(Ok(srv)) => self.clocked(p, srv - (t0 + self.now()) / 2, t0), Some(Err(e)) if e != NOT_YET => eprintln!("{} 시계 재기 실패: {e}", p.door()), _ => {} }      // 오래 못 재면 alerts 가 알린다
+                let r = p.exchange().and_then(|x| x.clock()).map(|(u, read)| self.door.ask(&[Ask { first: true, ..Ask::of(u) }], 0, |_, v| { let t = read(&v); (t.is_some(), t.ok_or_else(|| "no time".into())) }));
+                match r.and_then(|mut r| r.pop()) { Some(Ok(srv)) => self.clocked(p, srv - (t0 + self.now()) / 2, t0), Some(Err(e)) if e != NOT_YET => eprintln!("{} reading the clock failed: {e}", p.door()), _ => {} }      // alerts() tells when this goes on for long
             }
             Job::Bars(asks, srv) => {
                 let (keys, asks): (Vec<Key>, Vec<Ask>) = asks.into_iter().unzip();
@@ -247,8 +247,8 @@ impl Svc {
             Job::Again(k, a, srv) => {
                 let r = self.door.ask(&[a], 0, |_, v| match self.again(&k, &v, srv) { Ok(n) => (n > 0, Ok(())), Err(e) => (false, Err(e)) }).pop();
                 let now = self.now();
-                if let Some(Err(e)) = &r { eprintln!("{} 재확인 실패 {e}", mark(&k)) }
-                self.with(&k, |o| { o.st.reverified = now; if let Some(Err(e)) = r { o.st.last_error = format!("재확인 {e}") } });
+                if let Some(Err(e)) = &r { eprintln!("{} checking again failed {e}", mark(&k)) }
+                self.with(&k, |o| { o.st.reverified = now; if let Some(Err(e)) = r { o.st.last_error = format!("checking again {e}") } });
             }
             Job::Stock(k, a) => {
                 if let Some(Err(e)) = self.door.ask(&[a], 0, |_, v| self.stock(&k, &v)).pop() { self.failed(&k, e) }
@@ -264,9 +264,9 @@ impl Svc {
         let what = self.with(k, |o| { let s = o.place.stocks()?; let c = s.calendar(); Some((s.second_source()?, c.session(d)?.1, d < c.last_done(now), o.ser.clone())) });
         let Some(Some((x, close, old, ser))) = what else { return };      // no longer collected
         let mut heard = false;
-        let got = self.door.ask(&[a], 0, |_, v| { heard = true; let r = x.by.read(&v, close); (r.is_ok(), r) }).pop().unwrap_or_else(|| Err("묻지 않음".into()));
+        let got = self.door.ask(&[a], 0, |_, v| { heard = true; let r = x.by.read(&v, close); (r.is_ok(), r) }).pop().unwrap_or_else(|| Err("not asked".into()));
         let got = got.and_then(|t| Ok((t, Store { root: self.cfg.root.clone() }.actions(&ser)?.iter().any(|a| a.split > 0.0 && a.open_time > close))));
-        if let Err(e) = &got { eprintln!("{} {} 둘째 출처 {} 와 아직 못 견줌: {e}", mark(k), cal::iso(d), x.by.name()) }
+        if let Err(e) = &got { eprintln!("{} {} not yet compared with the second source {}: {e}", mark(k), cal::iso(d), x.by.name()) }
         self.with(k, |o| if let Some(c) = o.checks.get_mut(&d) { c.hear(got, x.within, heard && old) });      // what an old day has lost does not come back
         self.save_checks(&mut lock(&self.st));
     }
@@ -279,7 +279,7 @@ impl Svc {
     fn with<T>(&self, k: &Key, f: impl FnOnce(&mut One) -> T) -> Option<T> { lock(&self.st).series.get_mut(k).map(f) }
     fn failed(&self, k: &Key, e: String) {
         if e == NOT_YET { return }      // 묻지 않았다 — 다음 바퀴(0.2초)에 다시 뽑힌다
-        eprintln!("{} 수집 실패 {e}", mark(k));
+        eprintln!("{} collecting failed {e}", mark(k));
         self.with(k, |o| { o.st.errors += 1; o.st.errors_run += 1; o.st.last_error = e.chars().take(200).collect() });
     }
 
@@ -317,7 +317,7 @@ impl Svc {
             o.rows.extend(new.into_iter().filter(|r| l.is_none_or(|l| r.open_time > l)));      // 그새 재확인이 저장소에서 다시 읽어 넣었을 수 있다
             o.rows = tail(std::mem::take(&mut o.rows));
         });
-        if a.rejected > 0 { eprintln!("{} {}봉 격리: {}", mark(k), a.rejected, a.why) }
+        if a.rejected > 0 { eprintln!("{} {} bars set aside: {}", mark(k), a.rejected, a.why) }
         self.fresh.notify_all();
         (a.added > 0, Ok(()))
     }
@@ -327,7 +327,7 @@ impl Svc {
         let Some((place, ser, tick, first, last, known)) = self.with(k, |o| (o.place, o.ser.clone(), o.tick, o.rows.first().map(|r| r.open_time), o.last(), o.rows.iter().rev().take_while(|r| o.last().is_some_and(|l| r.open_time > l - AGAIN_BARS * o.ser.step)).count())) else { return Ok(0) };
         let rows: Vec<Row> = place.exchange().ok_or_else(|| no_pages(place))?.read_bars(v, false, self.now())?.into_iter().filter(|r| first.is_some_and(|f| r.open_time >= f) && last.is_some_and(|l| r.open_time <= l)).collect();
         let n = rows.len();
-        if n < known { return Err(format!("답이 짧음 — 저장된 {known}봉 가운데 {n}봉만 옴")) }
+        if n < known { return Err(format!("short answer — of {known} saved bars only {n} came")) }
         let mut w = lock(&self.w);
         let a = w.append(&ser, rows, tick, srv)?;
         let all = if a.added > 0 { Some(tail(w.read(&ser)?)) } else { None };      // 아직 안 잠긴 날의 구멍이 메워졌다. 저장 잠금을 쥔 채 바꾼다 — 놓으면 그새 들어온 새 봉을 옛 목록으로 덮는다
@@ -338,8 +338,8 @@ impl Svc {
     fn stock(&self, k: &Key, v: &Value) -> (bool, Res<()>) {
         let now = self.now();
         let Some((place, base, ser, seed, own)) = self.with(k, |o| { o.st.last_run = now; (o.place, o.base.clone(), o.ser.clone(), o.seed, o.auto.is_none()) }) else { return (false, Ok(())) };
-        let table = match &self.corrected { Ok(t) => t, Err(e) => return (false, Err(format!("고친 봉 표: {e}"))) };      // without it a wrong bar would be stored for good
-        let mut y = match place.stocks().ok_or_else(|| format!("{} 는 주식 시장이 아님", place.door())).and_then(|s| s.source().read(s, &base, v)) { Ok(y) => y, Err(e) => return (false, Err(e)) };
+        let table = match &self.corrected { Ok(t) => t, Err(e) => return (false, Err(format!("table of corrected bars: {e}"))) };      // without it a wrong bar would be stored for good
+        let mut y = match place.stocks().ok_or_else(|| format!("{} is not a stock market", place.door())).and_then(|s| s.source().read(s, &base, v)) { Ok(y) => y, Err(e) => return (false, Err(e)) };
         let odd = table.get(&k.0).map_or(vec![], |l| corrected::lay(&mut y, l)).join(" · ");
         let (sym, off) = (place.symbol(&base), ser.calendar().map_or(vec![], |c| y.off_calendar(c, c.day_of(seed))));
         let mut w = lock(&self.w);
@@ -361,8 +361,8 @@ impl Svc {
             if files.is_ok() && kept.is_ok() && rows.is_ok() { o.st.errors_run = 0 }
             if let Ok(r) = &rows { o.rows = tail(r.clone()) }
             if let Some(t) = to { o.files_to = t }
-            o.st.off = off.first().map_or(String::new(), |d| format!("{} 등 {}일", cal::iso(*d), off.len()));
-            if !off.is_empty() { o.st.last_error = format!("달력은 쉬는 날인데 거래된 봉이 옴: {}", o.st.off) }
+            o.st.off = off.first().map_or(String::new(), |d| format!("{} and others, {} days", cal::iso(*d), off.len()));
+            if !off.is_empty() { o.st.last_error = format!("traded bars came for a day the calendar has closed: {}", o.st.off) }
             o.st.odd = odd;
             if let Ok(a) = &kept { o.st.appended += a.added; o.st.rejected += a.rejected; o.st.lost += a.locked; if a.rejected > 0 { o.st.last_error = a.why.clone() } }
             !o.behind(now)
@@ -377,7 +377,7 @@ impl Svc {
         let c = st.clocks.entry(p).or_default();
         (c.drift, c.at) = (Some(drift), now);
         (c.bad, c.ok) = if drift.abs() > CLOCK_BAD_MS { (c.bad + 1, 0) } else { (0, if drift.abs() < CLOCK_OK_MS { c.ok + 1 } else { 0 }) };
-        if !c.paused && c.bad >= CLOCK_N { c.paused = true; eprintln!("{} 시계 편차 {drift}ms {CLOCK_N}회 — 수집 중단", p.door()) } else if c.paused && c.ok >= CLOCK_N { c.paused = false; eprintln!("{} 시계 복귀 {drift}ms — 수집 재개", p.door()) }
+        if !c.paused && c.bad >= CLOCK_N { c.paused = true; eprintln!("{} clock off by {drift}ms {CLOCK_N} times — collection stopped", p.door()) } else if c.paused && c.ok >= CLOCK_N { c.paused = false; eprintln!("{} clock is back {drift}ms — collection goes on", p.door()) }
     }
 
     /// 등록된 시리즈인가, 아니면 거래소에 있는지 확인해 자동 등록한다. Ok(true) = 봉이 있다, Ok(false) = 받는 중, Err = 거절.
@@ -391,13 +391,13 @@ impl Svc {
             let mut st = lock(&self.st);
             if let Some((why, _)) = st.refused.get(&k).filter(|r| r.1 > now) { return Err(why.clone()) }
             st.added.retain(|t| *t > now - 60_000);
-            if st.added.len() >= AUTO_PER_MIN { return Err(format!("분당 자동 등록 상한 {AUTO_PER_MIN}(잠시 뒤 다시)")) }
+            if st.added.len() >= AUTO_PER_MIN { return Err(format!("limit of automatic registrations per minute {AUTO_PER_MIN} (try again in a moment)")) }
         }
         let full = lock(&self.st).series.values().filter(|o| o.auto.is_some()).count() >= AUTO_MAX;
-        let r = if full { Err((format!("자동 등록 상한 {AUTO_MAX}"), REJECT_MS)) } else { One::new(&k, 0.0).map_err(|e| (e, REJECT_MS)).and_then(|o| self.listed(o.place, &o.base).map(|_| o)) };
+        let r = if full { Err((format!("limit of automatic registrations {AUTO_MAX}"), REJECT_MS)) } else { One::new(&k, 0.0).map_err(|e| (e, REJECT_MS)).and_then(|o| self.listed(o.place, &o.base).map(|_| o)) };
         let mut o = match r {
             Ok(o) => o,
-            Err((why, ms)) => { eprintln!("자동 등록 거부 {id} {tf}: {why}"); lock(&self.st).refused.insert(k, (why.clone(), now + ms)); return Err(why) }
+            Err((why, ms)) => { eprintln!("automatic registration rejected {id} {tf}: {why}"); lock(&self.st).refused.insert(k, (why.clone(), now + ms)); return Err(why) }
         };
         o.rows = tail(lock(&self.w).read(&o.ser)?);      // 그만뒀다가 다시 찾은 시리즈는 저장된 것을 바로 준다
         o.seed = now - AUTO_BARS * o.ser.step * if o.place.stocks().is_some() { 3 } else { 2 } / 2;
@@ -410,21 +410,21 @@ impl Svc {
         st.series.insert(k, o);
         st.added.push(now);
         self.save_auto(&st)?;
-        eprintln!("자동 등록 {id} {tf} — 과거 {AUTO_BARS}봉부터");
+        eprintln!("automatic registration {id} {tf} — from {AUTO_BARS} bars back");
         Ok(ready)
     }
 
     /// 거래소에 지금 거래되는 종목인가. Err = (까닭, 얼마 뒤 다시 볼까) — 확인을 못 한 것은 1분 뒤 다시.
     fn listed(&self, p: Place, base: &str) -> Result<(), (String, i64)> {
         let sym = p.symbol(base);
-        let none = || (format!("{} 에 {sym} 없음", p.door()), REJECT_MS);
-        let fail = |e: String| if e.contains("HTTP 404") { none() } else { (format!("확인 실패 {e}"), 60_000) };
+        let none = || (format!("{} has no {sym}", p.door()), REJECT_MS);
+        let fail = |e: String| if e.contains("HTTP 404") { none() } else { (format!("the check failed {e}"), 60_000) };
         if let Some(s) = p.stocks() { return self.door.one(Ask::of(s.source().url(&sym, self.now()).map_err(fail)?), 3_000).and_then(|v| s.source().read(s, base, &v)).map(|_| ()).map_err(fail) }
         if self.contracts(p, base).map_err(fail)?.is_some() { Ok(()) } else { Err(none()) }
     }
     /// 수량 1이 코인 몇 개인가. None = 지금 거래되지 않는 종목.
     pub(crate) fn contracts(&self, p: Place, base: &str) -> Res<Option<f64>> {
-        let (url, read) = p.exchange().and_then(|x| x.listing(base)).ok_or("종목 정보가 없는 거래소")?;
+        let (url, read) = p.exchange().and_then(|x| x.listing(base)).ok_or("an exchange without symbol information")?;
         let v = self.door.keep(&format!("listed {url}"), HOUR, || self.door.one(Ask { first: true, ..Ask::of(url.clone()) }, 3_000).and_then(|v| read(&v)).map(|m| json!(m)));
         let v = match v { Err(e) if e.contains("-1121") || e.contains("51001") => return Ok(None), v => v? };      // 거래소가 "그런 종목 없음" 이라고 답함
         Ok(v[p.symbol(base)].as_f64())
@@ -439,10 +439,10 @@ impl Svc {
     pub fn keep_house(&self, now: i64) {
         let (hour, day, at) = (now.div_euclid(HOUR), now.div_euclid(cal::DAY_MS), now.rem_euclid(cal::DAY_MS) / 60_000);
         let turn = |what: &'static str, n: i64| lock(&self.st).done.insert(what, n) != Some(n);
-        let told = |r: Res<()>| if let Err(e) = r { self.send(&[format!("[marketdata] 정리 실패: {e}")]) };
+        let told = |r: Res<()>| if let Err(e) = r { self.send(&[format!("[marketdata] cleaning up failed: {e}")]) };
         if turn("auto", hour) {
             let mut st = lock(&self.st);
-            st.series.retain(|k, o| { let keep = o.auto.as_ref().is_none_or(|a| now - a["last_req"].as_i64().unwrap_or(now) <= AUTO_IDLE_DAYS * cal::DAY_MS); if !keep { eprintln!("{} 자동 등록 수집 중단({AUTO_IDLE_DAYS}일 동안 찾는 곳 없음)", mark(k)) } keep });
+            st.series.retain(|k, o| { let keep = o.auto.as_ref().is_none_or(|a| now - a["last_req"].as_i64().unwrap_or(now) <= AUTO_IDLE_DAYS * cal::DAY_MS); if !keep { eprintln!("{} automatic registration, collection ended (nobody asked for it for {AUTO_IDLE_DAYS} days)", mark(k)) } keep });
             told(self.save_auto(&st));
         }
         if at >= 5 && turn("lock", day) {
@@ -453,7 +453,7 @@ impl Svc {
             }
         }
         if let Some(to) = self.cfg.snapshot.as_ref().filter(|_| at >= 15 && turn("copy", day)) {
-            told(snapshot::export(&self.cfg.root, to, now, (day + 3).rem_euclid(7) == 6).map(|c| { println!("스냅샷 {c:?}"); if !c.mismatch.is_empty() { self.send(&[format!("[marketdata] 스냅샷 해시 불일치 {}건 — {:?}", c.mismatch.len(), &c.mismatch[..c.mismatch.len().min(3)])]) } }));
+            told(snapshot::export(&self.cfg.root, to, now, (day + 3).rem_euclid(7) == 6).map(|c| { println!("snapshot {c:?}"); if !c.mismatch.is_empty() { self.send(&[format!("[marketdata] snapshot: {} hashes, the copy does not match — {:?}", c.mismatch.len(), &c.mismatch[..c.mismatch.len().min(3)])]) } }));
         }
     }
 
@@ -465,33 +465,33 @@ impl Svc {
         for (k, o) in &st.series {
             let s = &o.st;
             let mut count = |what, n: usize, msg: String| if n > 0 { cur.insert((what, mark(k)), (n.to_string().len().to_string(), msg)); };
-            count("conflict", s.conflicts, format!("충돌 누적 {}건(저장 안 함, conflicts.jsonl)", s.conflicts));
-            count("rejected", s.rejected, format!("관문 결함으로 거부 누적 {}봉 — {}", s.rejected, s.last_error));
-            count("late", s.late, format!("엔진 대기 기한(마감 +{}초) 뒤에 온 봉 누적 {}개", LATE_WAIT_MS / 1000, s.late));
-            count("gaps", s.gaps, format!("거래소 답의 중간에 빠진 봉 누적 {}개", s.gaps));
-            count("lost", s.lost, format!("잠긴 날에 뒤늦게 와 저장 못 한 봉 누적 {}개 — 저장소에 구멍", s.lost));
+            count("conflict", s.conflicts, format!("{} conflicts so far (not saved, conflicts.jsonl)", s.conflicts));
+            count("rejected", s.rejected, format!("{} bars rejected by the gate so far — {}", s.rejected, s.last_error));
+            count("late", s.late, format!("bars that came after the engines' waiting time (close +{} s): {} so far", LATE_WAIT_MS / 1000, s.late));
+            count("gaps", s.gaps, format!("bars missing inside an exchange's answer: {} so far", s.gaps));
+            count("lost", s.lost, format!("bars that came too late for a locked day and could not be saved: {} so far — a hole in the store", s.lost));
             let mut on = |what, yes: bool, val: String, msg: String| if yes { cur.insert((what, mark(k)), (val, msg)); };
-            on("holes", s.holes > 0, s.holes.to_string(), format!("저장소의 잠긴 날에 빠진 봉 {}개(최근 {AGAIN_BARS}봉을 거래소와 대조)", s.holes));
-            on("settle", !s.settle_error.is_empty(), s.settle_error.clone(), format!("잠금·합치기 실패 — {}", s.settle_error));
-            on("closed", !s.off.is_empty(), s.off.clone(), format!("달력은 쉬는 날인데 거래된 봉이 옴: {} — 그 봉은 저장하지 않음, 휴장일 표를 고칠 것(docs/DEVELOPMENT.md)", s.off));
-            on("corrected", !s.odd.is_empty(), s.odd.clone(), format!("고친 봉 표를 볼 것(config/corrected_bars.txt): {}", s.odd));
-            on("errors", s.errors_run >= 3, String::new(), format!("수집 {}회 연속 실패 — {}", s.errors_run, s.last_error));
-            on(blind(k).0, compare::dead(&o.checks), String::new(), format!("둘째 출처와 {}거래일 이상 내리 못 견줌 — 대조가 멈춘 것이니 볼 것. 마지막 까닭: {}", compare::DEAD, o.checks.values().next_back().map_or("", |c| &c.why)));
-            on("stale", o.stale(now), String::new(), o.last().map_or("봉이 하나도 안 옴 — 거래소가 빈 답만 준다".into(), |l| format!("봉 지연 — 마지막 확정 {} UTC", at_core::fill::py_naive_str(l * 1000))));
+            on("holes", s.holes > 0, s.holes.to_string(), format!("{} bars missing on locked days of the store (the last {AGAIN_BARS} bars compared with the exchange)", s.holes));
+            on("settle", !s.settle_error.is_empty(), s.settle_error.clone(), format!("locking or merging failed — {}", s.settle_error));
+            on("closed", !s.off.is_empty(), s.off.clone(), format!("traded bars came for a day the calendar has closed: {} — they are not saved, correct the holiday table (docs/DEVELOPMENT.md)", s.off));
+            on("corrected", !s.odd.is_empty(), s.odd.clone(), format!("look at the table of corrected bars (config/corrected_bars.txt): {}", s.odd));
+            on("errors", s.errors_run >= 3, String::new(), format!("collecting failed {} times in a row — {}", s.errors_run, s.last_error));
+            on(blind(k).0, compare::dead(&o.checks), String::new(), format!("not compared with the second source for {} sessions or more in a row — the comparison has stopped, look into it. Last reason: {}", compare::DEAD, o.checks.values().next_back().map_or("", |c| &c.why)));
+            on("stale", o.stale(now), String::new(), o.last().map_or("bars did not arrive at all — the exchange gives only empty answers".into(), |l| format!("bars are late — last finished one {} UTC", at_core::fill::py_naive_str(l * 1000))));
         }
-        for (k, o) in &st.series { for (d, c) in o.checks.iter().filter(|x| x.1.out == Outcome::Different) { cur.insert(differs(k, *d), (String::new(), format!("종가가 둘째 출처와 다름: 저장한 값 {} · {} {} — 어느 쪽이 맞는지 볼 것. 저장한 값이 틀렸으면 config/corrected_bars.txt 에 그날 줄을 더한다(docs/DEVELOPMENT.md)", c.ours.unwrap_or(f64::NAN), o.place.stocks().and_then(|s| s.second_source()).map_or("", |x| x.by.name()), c.theirs.unwrap_or(f64::NAN)))); } }
-        if !st.checks.1.is_empty() { cur.insert(("records", "둘째 출처 대조 기록".into()), (String::new(), format!("저장 못 함 — {}", st.checks.1))); }
+        for (k, o) in &st.series { for (d, c) in o.checks.iter().filter(|x| x.1.out == Outcome::Different) { cur.insert(differs(k, *d), (String::new(), format!("the close differs from the second source: saved {} · {} {} — see which one is right. If the saved one is wrong, add a line for that day to config/corrected_bars.txt (docs/DEVELOPMENT.md)", c.ours.unwrap_or(f64::NAN), o.place.stocks().and_then(|s| s.second_source()).map_or("", |x| x.by.name()), c.theirs.unwrap_or(f64::NAN)))); } }
+        if !st.checks.1.is_empty() { cur.insert(("records", "record of comparisons with the second source".into()), (String::new(), format!("could not be saved — {}", st.checks.1))); }
         for s in st.series.values().filter_map(|o| o.place.stocks()) {
             let c = s.calendar();
-            if let (Some(n), Some(to)) = (c.days_left(now).filter(|n| *n <= CALENDAR_WARN_DAYS), c.known_to()) { cur.insert(("calendar", format!("{} 주식", s.country())), ((n < 0).to_string(), format!("휴장일 표가 {} 에서 {} — 그 뒤의 봉은 받지 못한다. 표를 이을 것(docs/DEVELOPMENT.md)", cal::iso(to), if n < 0 { "끝났음" } else { "끝남" }))); }
+            if let (Some(n), Some(to)) = (c.days_left(now).filter(|n| *n <= CALENDAR_WARN_DAYS), c.known_to()) { cur.insert(("calendar", format!("{} stocks", s.country())), ((n < 0).to_string(), format!("the holiday table {1} on {0} — bars after that cannot be fetched. Extend the table (docs/DEVELOPMENT.md)", cal::iso(to), if n < 0 { "ended" } else { "ends" }))); }
         }
-        for (p, c) in st.clocks.iter().filter(|x| x.1.paused) { cur.insert(("clock", p.door().into()), (String::new(), format!("시계 편차 {}ms — 수집 중단", c.drift.unwrap_or(0)))); }
-        for (p, c) in st.clocks.iter().filter(|x| now - x.1.at > 600_000 && !rest.get(x.0.door()).is_some_and(|r| r["resting"] == true)) { cur.insert(("noclock", p.door().into()), (String::new(), format!("거래소 시계를 못 잼 — {}부터 우리 시계로 확정을 판정", if c.at == 0 { "시작할 때".into() } else { at_core::fill::py_naive_str(c.at * 1000) }))); }
-        for (v, s) in rest.iter().filter(|x| x.1["resting"] == true && !only_checks(x.0)) { cur.insert(("rest", v.to_string()), (String::new(), format!("거래소가 막음 — 쉬는 중: {}", s["why"].as_str().unwrap_or("")))); }
+        for (p, c) in st.clocks.iter().filter(|x| x.1.paused) { cur.insert(("clock", p.door().into()), (String::new(), format!("clock off by {}ms — collection stopped", c.drift.unwrap_or(0)))); }
+        for (p, c) in st.clocks.iter().filter(|x| now - x.1.at > 600_000 && !rest.get(x.0.door()).is_some_and(|r| r["resting"] == true)) { cur.insert(("noclock", p.door().into()), (String::new(), format!("could not read the exchange's clock — since {} finished bars are judged by our own clock", if c.at == 0 { "the start".into() } else { at_core::fill::py_naive_str(c.at * 1000) }))); }
+        for (v, s) in rest.iter().filter(|x| x.1["resting"] == true && !only_checks(x.0)) { cur.insert(("rest", v.to_string()), (String::new(), format!("blocked by the exchange — resting: {}", s["why"].as_str().unwrap_or("")))); }
         if self.unsent.swap(false, Relaxed) { st.told.clear() }      // 지난번에 못 남겼다 — 지금 있는 이상을 모두 다시
         let mut out = vec![];
         for (k, (val, msg)) in &cur { if st.told.get(k) != Some(val) { out.push(format!("[marketdata] {} {msg}", k.1)); st.told.insert(k.clone(), val.clone()); } }
-        st.told.retain(|k, _| { let gone = !cur.contains_key(k) && ["errors", "stale", "closed", "corrected", "clock", "noclock", "settle", "rest", "second source", "records"].contains(&k.0); if gone { out.push(format!("[marketdata] {} 해제: {}", k.1, k.0)) } !gone });
+        st.told.retain(|k, _| { let gone = !cur.contains_key(k) && ["errors", "stale", "closed", "corrected", "clock", "noclock", "settle", "rest", "second source", "records"].contains(&k.0); if gone { out.push(format!("[marketdata] {} cleared: {}", k.1, k.0)) } !gone });
         let State { series, told, .. } = &mut *st;
         for (k, o) in series {
             for (d, c) in &mut o.checks { c.told = told.contains_key(&differs(k, *d)) }
@@ -503,7 +503,7 @@ impl Svc {
     /// 알림 보관함에 남긴다(보내는 것은 예약 작업).
     pub fn send(&self, lines: &[String]) {
         if lines.is_empty() { return }
-        let text = lines.iter().take(20).cloned().chain((lines.len() > 20).then(|| format!("[marketdata] 외 {}건", lines.len() - 20))).collect::<Vec<_>>().join("\n");
+        let text = lines.iter().take(20).cloned().chain((lines.len() > 20).then(|| format!("[marketdata] and {} more", lines.len() - 20))).collect::<Vec<_>>().join("\n");
         eprintln!("{text}");
         if let Some(d) = &self.cfg.state { if let Err(e) = at_runtime::desk::alert(d, self.now() as f64 / 1000.0, "info", &text) { eprintln!("{e}"); self.unsent.store(true, Relaxed) } }
     }
@@ -513,7 +513,7 @@ impl Svc {
         let (s, mut told) = (self.clone(), false);
         std::thread::spawn(move || loop {
             let t = std::time::Instant::now();
-            if guard(|| f(&s)).is_none() && !std::mem::replace(&mut told, true) { guard(|| s.send(&[format!("[marketdata] {what} 이 패닉 — 계속 다시 하지만 그 일이 안 되고 있을 수 있음(로그를 볼 것)")])); }
+            if guard(|| f(&s)).is_none() && !std::mem::replace(&mut told, true) { guard(|| s.send(&[format!("[marketdata] {what}: panic — it is tried again and again, but this work may not be getting done (look at the log)")])); }
             std::thread::sleep(gap.saturating_sub(t.elapsed()));
         });
     }
@@ -522,13 +522,13 @@ impl Svc {
     pub fn run(self: &Arc<Self>) {
         self.watch(Duration::from_secs(10), || std::process::exit(1));
         let mut n = 0u64;
-        self.every("정리", Duration::from_secs(60), move |s| { n += 1; if n > 1 { s.keep_house(s.now()) } });
+        self.every("housekeeping", Duration::from_secs(60), move |s| { n += 1; if n > 1 { s.keep_house(s.now()) } });
         let mut n = 0u64;
-        self.every("알림 점검", Duration::from_secs(60), move |s| { n += 1; if n > 2 { s.send(&s.alerts(s.now())) } });      // 기동 직후 밀린 봉은 알리지 않는다
+        self.every("alert check", Duration::from_secs(60), move |s| { n += 1; if n > 2 { s.send(&s.alerts(s.now())) } });      // bars that are behind right after the start are not reported
         if let Some(d) = self.cfg.state.clone() {
             let (mut days, mut old) = (crate::day::Days::new(d.clone(), self.cfg.logs.clone()), crate::archive::Archive::new(d));
-            self.every("주식의 하루", Duration::from_secs(10), move |s| s.send(&days.step(s.now())));
-            self.every("자료 잇기", Duration::from_secs(60), move |s| s.send(&old.step(&s.door)));
+            self.every("the day of the stocks", Duration::from_secs(10), move |s| s.send(&days.step(s.now())));
+            self.every("extending the data files", Duration::from_secs(60), move |s| s.send(&old.step(&s.door)));
         }
         loop {
             guard(|| for j in self.plan(self.now()) { let s = self.clone(); std::thread::spawn(move || s.work(j)); });
@@ -545,7 +545,7 @@ impl Svc {
     /// /bars 의 몸통. 저장된 최근 1,000봉으로 안 되면 저장소 전체를 읽는다.
     pub fn bars(&self, k: &Key, ask: query::Ask, adjust: &str) -> Res<Value> {
         let now = self.now();
-        let (ser, mut rows) = self.with(k, |o| (o.ser.clone(), o.rows.clone())).ok_or("등록 안 된 시리즈")?;
+        let (ser, mut rows) = self.with(k, |o| (o.ser.clone(), o.rows.clone())).ok_or("a series that is not registered")?;
         let store = Store { root: self.cfg.root.clone() };
         if ask.start.is_some_and(|s| rows.first().is_some_and(|r| s < r.open_time)) || ask.n.is_some_and(|n| n > CACHE_N as i64) { rows = store.read(&ser)? }
         let b = query::bars(&rows, ser.step, ser.calendar(), ask, now);
@@ -579,10 +579,10 @@ impl Svc {
     /// 시각이 아니라 본 횟수로 잰다: 맥이 자고 깨면 시각은 몇 시간을 뛰지만 횟수는 하나 는다. beat 는 잠금 밖에 있다(잠금에 걸려 멈춘 것도 알아보게).
     pub fn watch(self: &Arc<Self>, gap: Duration, mut die: impl FnMut() + Send + 'static) {
         let (mut seen, mut same) = (0, 0);
-        self.every("멈춤 감시", gap, move |s| {
+        self.every("stall watch", gap, move |s| {
             let b = s.beat.load(Relaxed);
             (seen, same) = (b, if b == seen { same + 1 } else { 0 });
-            if same >= STUCK { same = 0; guard(|| s.send(&["[marketdata] 수집 고리가 5분 넘게 멈춤 — 프로세스를 끝내고 다시 뜬다".into()])); die() }
+            if same >= STUCK { same = 0; guard(|| s.send(&["[marketdata] the collection loop has stood still for more than 5 minutes — ending the process, it starts again".into()])); die() }
         });
     }
     /// 거래소마다: 시계 편차·멈춤(시계가 어긋났거나 거래소가 막아 쉬는 중)과 요청 수·무게.
@@ -598,15 +598,15 @@ pub const COLUMNS: [&str; 7] = ["open_time", "open", "high", "low", "close", "ba
 /// The stocks a registry file lists, in its order: (market, base). A line that is no instrument of ours is an error, as it is for the service.
 pub fn registered_stocks(registry: &std::path::Path) -> Res<Vec<(Place, String)>> {
     let v = yaml::read(registry)?;
-    let all = v["instruments"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("{}: 종목이 없음", registry.display()))?;
-    let ids = all.iter().map(|x| x["inst_id"].as_str().and_then(venue::parse_id).ok_or_else(|| format!("등록부 결함: 모르는 종목 {}", x["inst_id"]))).collect::<Res<Vec<_>>>()?;
+    let all = v["instruments"].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("{}: no symbols", registry.display()))?;
+    let ids = all.iter().map(|x| x["inst_id"].as_str().and_then(venue::parse_id).ok_or_else(|| format!("registry defect: unknown symbol {}", x["inst_id"]))).collect::<Res<Vec<_>>>()?;
     Ok(ids.into_iter().filter(|x| x.0.stocks().is_some()).map(|(p, b)| (p, b.to_string())).collect())
 }
 
 impl One {
     fn new(k: &Key, tick: f64) -> Res<One> {
-        let (place, base) = venue::parse_id(&k.0).ok_or_else(|| format!("{}: 모르는 종목 모양", k.0))?;
-        if !place.collects() || !venue::has_tf(place, &k.1) { return Err(format!("{} 의 {} 봉은 모으지 않는다", place.door(), k.1)) }
+        let (place, base) = venue::parse_id(&k.0).ok_or_else(|| format!("{}: unknown symbol shape", k.0))?;
+        if !place.collects() || !venue::has_tf(place, &k.1) { return Err(format!("{1} bars of {0} are not collected", place.door(), k.1)) }
         let (v, m) = place.folder();
         let ser = Series::new(v, m, base, &k.1)?;
         Ok(One { place, base: base.into(), ser, tick, rows: vec![], seed: SEED_MS, files_to: i64::MAX, st: Stat::default(), auto: None, checks: Checks::new() })

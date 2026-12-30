@@ -46,7 +46,7 @@ impl Discord {
     pub fn say(&self, user: &str, lv: &str, text: &str) -> Reply {
         let (mark, color, _) = level(lv).unwrap_or(("", 0x95A5A6, false));
         let mut t = redact(&format!("{mark} [{}] {text}", lv.to_uppercase()));
-        if t.chars().count() > DESC_MAX { t = t.chars().take(DESC_MAX - 6).collect::<String>() + " …(잘림)" }
+        if t.chars().count() > DESC_MAX { t = t.chars().take(DESC_MAX - 7).collect::<String>() + " …(cut)" }
         let v = json!({"username": user, "embeds": [{"description": t, "color": color}]});
         self.curl(10, &format!("header = \"Content-Type: application/json\"\ndata-raw = {}\n", q(&v.to_string())))
     }
@@ -68,7 +68,7 @@ impl Discord {
         let (body, tail) = out.rsplit_once('\n').unwrap_or(("", ""));
         let (code, wait) = tail.split_once(' ').unwrap_or(("0", ""));
         let code = if o.status.success() { code.parse().unwrap_or(0) } else { 0 };
-        Reply { code, wait: (!wait.is_empty()).then(|| wait.into()), body: redact(&if code == 0 { String::from_utf8_lossy(&o.stderr).trim().replace(&self.url, "<주소>") } else { body.into() }) }
+        Reply { code, wait: (!wait.is_empty()).then(|| wait.into()), body: redact(&if code == 0 { String::from_utf8_lossy(&o.stderr).trim().replace(&self.url, "<address>") } else { body.into() }) }
     }
 }
 /// curl 설정 글의 따옴표 묶음(폼 값 안의 따옴표도 같은 규칙이다).
@@ -107,7 +107,7 @@ fn secret(t: &str, prev: char) -> Option<(usize, &'static str)> {
 
 pub fn outbox() -> PathBuf { std::env::var_os("ALERT_OUTBOX_DIR").filter(|d| !d.is_empty()).map_or("data/alert_outbox".into(), PathBuf::from) }
 fn letters(dir: &Path) -> Res<Vec<PathBuf>> {
-    let mut v = fs::read_dir(dir).and_then(|l| l.map(|e| Ok(e?.path())).collect::<std::io::Result<Vec<_>>>()).map_err(|e| format!("알림 보관함 {}: {e}", dir.display()))?;
+    let mut v = fs::read_dir(dir).and_then(|l| l.map(|e| Ok(e?.path())).collect::<std::io::Result<Vec<_>>>()).map_err(|e| format!("alert box {}: {e}", dir.display()))?;
     v.retain(|p| p.extension().is_some_and(|x| x == "json"));
     v.sort();
     Ok(v)
@@ -116,9 +116,9 @@ fn letters(dir: &Path) -> Res<Vec<PathBuf>> {
 static SEQ: AtomicU32 = AtomicU32::new(0);
 /// 알림 하나를 남긴다. 다 쓴 뒤 이름을 바꿔 단다 — 비우는 쪽이 반쯤 쓴 파일을 읽지 않게.
 pub fn put(dir: &Path, now: f64, source: &str, lv: &str, text: &str) -> Res<()> {
-    let e = |x: std::io::Error| format!("알림 보관함 {}: {x}", dir.display());
+    let e = |x: std::io::Error| format!("alert box {}: {x}", dir.display());
     fs::create_dir_all(dir).map_err(e)?;
-    if letters(dir)?.len() >= MAX { return Err(format!("알림 보관함이 가득 참({MAX}개) — 못 남김: {}", redact(text))) }
+    if letters(dir)?.len() >= MAX { return Err(format!("the alert box is full ({MAX}) — could not leave: {}", redact(text))) }
     let name = dir.join(format!("{:013}_jobs{}_{:06}", (now * 1000.0) as i64, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let tmp = name.with_extension("tmp");
     fs::write(&tmp, json!({"t": now, "level": lv, "text": text, "source": source}).to_string()).and_then(|_| fs::rename(&tmp, name.with_extension("json"))).map_err(e)
@@ -131,26 +131,26 @@ pub struct Flushed { pub sent: usize, pub left: usize, pub dropped: usize, pub b
 pub fn flush(dir: &Path, now: f64, post: Option<Post>) -> Res<Flushed> {
     let mut out = Flushed::default();
     if !dir.is_dir() { return Ok(out) }
-    let lock = File::options().append(true).create(true).open(dir.join(".lock")).map_err(|e| format!("알림 보관함 잠금: {e}"))?;
+    let lock = File::options().append(true).create(true).open(dir.join(".lock")).map_err(|e| format!("lock of the alert box: {e}"))?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Ok(Flushed { busy: true, left: letters(dir)?.len(), ..out }),
-        Err(TryLockError::Error(e)) => return Err(format!("알림 보관함 잠금: {e}")),
+        Err(TryLockError::Error(e)) => return Err(format!("lock of the alert box: {e}")),
     }
     let mut fails = 0;
     for p in letters(dir)? {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let raw = match fs::read(&p) { Ok(b) => b, Err(e) => { eprintln!("알림 보관함: 이번에 못 읽음({name}) — 다음에 다시: {e}"); continue } };      // 읽기 오류는 깨진 파일이 아니다
+        let raw = match fs::read(&p) { Ok(b) => b, Err(e) => { eprintln!("alert box: could not be read this time ({name}) — again next time: {e}"); continue } };      // a read error is not a broken file
         let v: Value = serde_json::from_slice(&raw).unwrap_or_default();
         let (Some(t), Some((_, _, urgent)), Some(text), true) = (v["t"].as_f64().filter(|t| (0.0..1e11).contains(t)), v["level"].as_str().and_then(level), v["text"].as_str(), v["source"].is_null() || v["source"].is_string()) else {
-            eprintln!("알림 보관함의 못 읽는 파일을 치움({name}): {}", redact(&String::from_utf8_lossy(&raw).chars().take(200).collect::<String>()));
+            eprintln!("an unreadable file of the alert box was put aside ({name}): {}", redact(&String::from_utf8_lossy(&raw).chars().take(200).collect::<String>()));
             fs::rename(&p, p.with_extension("bad")).map_err(|e| format!("{name}: {e}"))?;
             out.dropped += 1;
             continue
         };
-        let gone = || match fs::remove_file(&p) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{name} 을 못 지움: {e}")), _ => Ok(()) };
+        let gone = || match fs::remove_file(&p) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not delete {name}: {e}")), _ => Ok(()) };
         if now - t > MAX_AGE_S {
-            eprintln!("알림 보관함: 48시간 넘게 못 간 알림을 버림 — {}", redact(text));
+            eprintln!("alert box: dropped an alert that could not be sent for more than 48 hours — {}", redact(text));
             gone()?;
             out.dropped += 1;
             continue
@@ -159,7 +159,7 @@ pub fn flush(dir: &Path, now: f64, post: Option<Post>) -> Res<Flushed> {
         let at = iso_naive(((t + 9.0 * 3600.0) * 1e6) as i64);
         // 데스크·예약 실행기는 모든 알림을 여기로 보낸다 → 바로 나가면 늦은 것이 아니다
         let on_time = now - t < ON_TIME_S && (name.contains("_desk") || name.contains("_jobs"));
-        let late = if on_time { String::new() } else { format!("⏪ 늦게 전달(원래 {} {} KST) ", &at[5..10], &at[11..16]) };
+        let late = if on_time { String::new() } else { format!("⏪ delivered late (written {} {} KST) ", &at[5..10], &at[11..16]) };
         let (user, lv, text) = (v["source"].as_str().filter(|s| !s.is_empty()).unwrap_or("auto_trader"), v["level"].as_str().unwrap_or(""), late + text);
         let mut r = post(user, lv, &text);
         if let (false, true, Some(s)) = (r.ok(), urgent, r.again()) { std::thread::sleep(Duration::from_secs_f64(s)); r = post(user, lv, &text) }
@@ -169,7 +169,7 @@ pub fn flush(dir: &Path, now: f64, post: Option<Post>) -> Res<Flushed> {
             fails = 0;
             std::thread::sleep(GAP);
         } else {
-            eprintln!("디스코드 미전송({name}): HTTP {} {}", r.code, r.body.chars().take(200).collect::<String>());
+            eprintln!("not sent to Discord ({name}): HTTP {} {}", r.code, r.body.chars().take(200).collect::<String>());
             if r.code == 400 { continue }        // 이 글을 거절. 디스코드는 살아 있으니 뒤의 것을 막지 않는다
             fails += 1;
             if on_time || fails >= STOP_AFTER { break }      // 늦음 표시가 없는 알림은 순서가 뜻이다('정상' 뒤에 '멈춤'이 가면 안 된다) → 다음 차례에 이것부터

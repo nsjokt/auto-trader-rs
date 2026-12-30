@@ -55,7 +55,7 @@ impl Need {
                         if f == 0 { continue }
                         for c in x.calls.get(&f).into_iter().flatten() {
                             let y = &l.calls[*c];
-                            if y.lost { self.fails.push(Fail::new(l.infos[y.stm].line, "버린 그림의 인자 안에서 부르는 함수가 판단을 바꿈")) }
+                            if y.lost { self.fails.push(Fail::new(l.infos[y.stm].line, "a function called inside the arguments of a dropped drawing changes the decision")) }
                             if let Some((o, p)) = y.within { q.push(N::Var(u, l.funs[l.calls[o].fun].params[p])) }
                             q.push(N::Call(u, *c));
                             q.push(N::Eff(u, y.stm));
@@ -63,13 +63,13 @@ impl Need {
                     }
                     N::Var(u, v) => {
                         if !self.var.insert((u, v)) { continue }
-                        if v == BK && u != 0 { self.fails.push(Fail::new(l.infos[l.secs[u - 1].0].line, "request.security 안에서 포지션·주문을 봄")) }
+                        if v == BK && u != 0 { self.fails.push(Fail::new(l.infos[l.secs[u - 1].0].line, "request.security looks at the position or the orders")) }
                         for s in x.sets.get(&v).into_iter().flatten() { q.push(N::Stm(u, *s)) }
                         for s in x.effects.get(&v).into_iter().flatten() { q.push(N::Eff(u, *s)) }
                         let g = l.group(v);
                         for s in x.muts.get(&g).into_iter().flatten() { q.push(if x.local.get(&g) == Some(&l.infos[*s].owner) { N::Stm(u, *s) } else { N::Eff(u, *s) }) }
                         if let Some(f) = l.vars[v].param {
-                            let p = l.funs[f].params.iter().position(|y| *y == v).expect("인자");
+                            let p = l.funs[f].params.iter().position(|y| *y == v).expect("argument");
                             for c in x.calls.get(&f).into_iter().flatten() { if self.call.contains(&(u, *c)) { if let Some(a) = &l.calls[*c].args[p] { self.deps(l, u, &a.d, &mut q) } } }
                         }
                     }
@@ -105,9 +105,9 @@ impl Gen<'_> {
         for (n, t) in &e.d.state { self.state.entry(owner).or_default().insert(n.clone(), t.clone()); }
         let (mut out, mut rest) = (String::new(), e.code.as_str());
         while let Some((a, b)) = rest.split_once('\u{1}') {
-            let (k, b) = b.split_once('\u{2}').expect("자리");
+            let (k, b) = b.split_once('\u{2}').expect("slot");
             out += a;
-            out += &self.site(owner, k.parse().expect("자리"));
+            out += &self.site(owner, k.parse().expect("slot"));
             rest = b;
         }
         out + rest
@@ -117,7 +117,7 @@ impl Gen<'_> {
         let y = &l.calls[c];
         let f = &l.funs[y.fun];
         let mut args = vec![];
-        for (p, a) in y.args.iter().enumerate() { if self.var.contains(&f.params[p]) { let a = a.as_ref().expect("인자를 채움"); args.push((f.params[p], self.exp(owner, a))) } }
+        for (p, a) in y.args.iter().enumerate() { if self.var.contains(&f.params[p]) { let a = a.as_ref().expect("the arguments are filled"); args.push((f.params[p], self.exp(owner, a))) } }
         if f.obj { return format!("Obj::new(T{} {{ {} }})", y.fun, args.iter().map(|(v, a)| format!("{}: {a}", safe(&l.vars[*v].name))).collect::<Vec<_>>().join(", ")) }
         if self.seen.insert(y.fun) { self.todo.push(y.fun) }
         self.state.entry(owner).or_default().insert(format!("c{c}"), format!("F{}", y.fun));
@@ -197,7 +197,7 @@ impl Gen<'_> {
             Kind::While(c, body) => { wln!(o, "{p}while {} {{", self.exp(owner, c)); self.block(o, unit, owner, body, ind + 1); "}".into() }
             Kind::Break => "break;".into(),
             Kind::Continue => "continue;".into(),
-            Kind::Plot(k, e) => { let i = self.plots.iter().position(|x| x == k).expect("고른 그림"); format!("out[{i}] = {};", self.exp(owner, e)) }
+            Kind::Plot(k, e) => { let i = self.plots.iter().position(|x| x == k).expect("the chosen plot"); format!("out[{i}] = {};", self.exp(owner, e)) }
             Kind::Sec(e) => format!("r_ = Some({});", self.exp(owner, e)),
         };
         wln!(o, "{p}{t}");
@@ -215,9 +215,9 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
     for (k, (t, id)) in l.plots.iter().enumerate() {
         let mut n = need.clone();
         n.run(&l, &x, vec![N::Eff(0, *id)]);
-        if n.fails.is_empty() { need = n; plots.push(k) } else { let f = &n.fails[0]; dropped.push(format!("그림 {t:?}({}줄) — {f}", l.infos[*id].line)); why.extend(n.fails) }
+        if n.fails.is_empty() { need = n; plots.push(k) } else { let f = &n.fails[0]; dropped.push(format!("plot {t:?} (line {}) — {f}", l.infos[*id].line)); why.extend(n.fails) }
     }
-    if !orders && plots.is_empty() { return if why.is_empty() { Err(vec![Fail::new(1, "주문도 plot 값도 없음")]) } else { done(why) } }
+    if !orders && plots.is_empty() { return if why.is_empty() { Err(vec![Fail::new(1, "neither orders nor a plot value")]) } else { done(why) } }
 
     let mut gen = Gen { l: &l, stm: need.stm.iter().map(|x| x.1).collect(), var: need.var.iter().map(|x| x.1).collect(), hist: need.hist.iter().map(|x| x.1).collect(), need: &need, plots: plots.clone(), g: BTreeMap::new(), state: BTreeMap::new(), todo: vec![], seen: HashSet::new() };
     let units: BTreeSet<usize> = need.stm.iter().map(|x| x.0).chain([0]).collect();
@@ -225,7 +225,7 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
     for u in &units {
         let mut b = String::new();
         gen.block(&mut b, *u, 0, &l.funs[0].body, 2);
-        if *u == 0 { w!(main, "    fn unit0(&mut self, g: &mut G, out: &mut [f64]) {{\n{b}    }}\n") } else { w!(main, "    fn unit{u}(&mut self, g: &mut G) -> {} {{\n        let mut r_ = None;\n{b}        r_.expect(\"식을 계산함\")\n    }}\n", rust(&l.secs[u - 1].1, &l.funs)) };
+        if *u == 0 { w!(main, "    fn unit0(&mut self, g: &mut G, out: &mut [f64]) {{\n{b}    }}\n") } else { w!(main, "    fn unit{u}(&mut self, g: &mut G) -> {} {{\n        let mut r_ = None;\n{b}        r_.expect(\"the expression is evaluated\")\n    }}\n", rust(&l.secs[u - 1].1, &l.funs)) };
     }
     let mut funs = BTreeMap::new();
     while let Some(f) = gen.todo.pop() {
@@ -243,19 +243,19 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
     // 버린 것
     let mut by: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for (n, line) in &l.drops { by.entry(n).or_default().insert(*line); }
-    for (n, v) in by { let v: Vec<String> = v.into_iter().map(|x| x.to_string()).collect(); dropped.push(format!("{n} ({}줄)", v.join(", "))) }
+    for (n, v) in by { let v: Vec<String> = v.into_iter().map(|x| x.to_string()).collect(); dropped.push(format!("{n} (line {})", v.join(", "))) }
     dropped.extend(l.notes.iter().cloned());
 
     let mut o = String::new();
-    wln!(o, "// 생성물 — `at-pine convert {}` (Pine v{}). 고치지 말고 원문을 고쳐 다시 변환한다.", origin.replace(char::is_control, " "), l.version);
-    for d in &dropped { wln!(o, "// 버림·고정: {}", d.replace(['\n', '\r'], " ")); }
+    wln!(o, "// Generated — `at-pine convert {}` (Pine v{}). Do not edit: change the source and convert it again.", origin.replace(char::is_control, " "), l.version);
+    for d in &dropped { wln!(o, "// dropped or fixed: {}", d.replace(['\n', '\r'], " ")); }
     o += "#![allow(unused, non_snake_case, non_camel_case_types, unreachable_code, while_true, clippy::all)]\nuse at_pine::broker::{Broker, Conf, Fee, Size};\nuse at_pine::{rt::*, ta};\nuse std::rc::Rc;\n\n#[derive(Clone, Debug)]\npub struct Inputs {";
     for i in &l.inputs { w!(o, " pub {}: {},", safe(&i.name), i.ty); }
     o += " }\nimpl Default for Inputs { fn default() -> Self { Inputs {";
     for i in &l.inputs { w!(o, " {}: {},", safe(&i.name), i.def); }
     o += " } } }\nimpl Inputs {\n    pub fn set(&mut self, k: &str, v: &str) -> Result<(), String> {\n        match k {\n";
     for i in &l.inputs { wln!(o, "            {:?} => self.{} = parse_{}(k, v)?,", i.name, safe(&i.name), i.ty); }
-    o += "            _ => return Err(format!(\"모르는 입력 {k}\")),\n        }\n        Ok(())\n    }\n}\n";
+    o += "            _ => return Err(format!(\"unknown input {k}\")),\n        }\n        Ok(())\n    }\n}\n";
     for (k, f) in l.funs.iter().enumerate().filter(|f| f.1.obj) {
         wln!(o, "/// {}\n#[derive(Clone)]\nstruct T{k} {{ {} }}", f.name, f.params.iter().filter(|v| gen.var.contains(v)).map(|v| format!("{}: {}", safe(&l.vars[*v].name), rust(&l.vars[*v].ty, &l.funs))).collect::<Vec<_>>().join(", "));
     }

@@ -61,7 +61,7 @@ pub fn lex(src: &str) -> Result<(u32, Vec<Tok>), Fail> {
                     if c.get(k).is_some_and(|x| x.is_ascii_digit()) { int = false; i = k; while i < c.len() && c[i].is_ascii_digit() { i += 1 } }
                 }
                 let s: String = c[st..i].iter().collect();
-                out.push(Tok { t: T::Num(s.parse().map_err(|_| Fail::new(line, format!("수 {s}")))?, int), line });
+                out.push(Tok { t: T::Num(s.parse().map_err(|_| Fail::new(line, format!("number {s}")))?, int), line });
                 continue;
             }
             if ch.is_ascii_alphabetic() || ch == '_' {
@@ -69,14 +69,14 @@ pub fn lex(src: &str) -> Result<(u32, Vec<Tok>), Fail> {
                 out.push(Tok { t: T::Name(c[st..i].iter().collect()), line });
                 continue;
             }
-            let op = OPS.iter().find(|o| { let o: Vec<char> = o.chars().collect(); c[i..].starts_with(&o) }).ok_or_else(|| Fail::new(line, format!("모르는 글자 {ch:?}")))?;
+            let op = OPS.iter().find(|o| { let o: Vec<char> = o.chars().collect(); c[i..].starts_with(&o) }).ok_or_else(|| Fail::new(line, format!("unknown character {ch:?}")))?;
             i += op.len();
             nest += match *op { "(" | "[" => 1, ")" | "]" => -1, _ => 0 };
             out.push(Tok { t: T::Op(op), line });
         }
     }
-    if let Some((_, _, l)) = open_str { return Err(Fail::new(l, "닫히지 않은 따옴표")) }
-    if nest != 0 { return Err(Fail::new(out.last().map_or(0, |t| t.line), "괄호 짝이 안 맞음")) }
+    if let Some((_, _, l)) = open_str { return Err(Fail::new(l, "a quote that is not closed")) }
+    if nest != 0 { return Err(Fail::new(out.last().map_or(0, |t| t.line), "the brackets do not pair up")) }
     let line = out.last().map_or(0, |t| t.line);
     out.push(Tok { t: T::Nl, line });
     for _ in 0..depth { out.push(Tok { t: T::Out, line }) }

@@ -1,7 +1,7 @@
 /** Board calculation helpers — drawing only (P&L only adds up the values the server gave). */
 import { pnlClass, signed } from '../lib/format';
 import type { KeyboardEvent } from 'react';
-import { msg, t } from '../i18n';
+import { msg, srv, t } from '../i18n';
 export type Pt = [number, number];
 export const scale = (d0: number, d1: number, r0: number, r1: number) => (v: number) => (d1 === d0 ? (r0 + r1) / 2 : r0 + ((v - d0) / (d1 - d0)) * (r1 - r0));
 export const poly = (p: Pt[]) => p.map(q => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
@@ -34,15 +34,15 @@ export const ageText = (iso: string, now: number) => {
 };
 const REASON: Record<string, string> = { manual_close: msg('Closed by hand'), stop_loss: msg('Stop'), tp_trail: msg('Target'), take_profit: msg('Target'), time_stop: msg('Time limit'), sma_exit: msg('Trend broken'), catastrophic_sl: msg('Emergency stop'), liquidated: msg('Liquidated'),
   stop: msg('Stop'), tp: msg('Target'), trail: msg('Trailing target'), time: msg('Time limit'), signal: msg('Decision changed'), rebalance: msg('Rebalance') };      // second line = LLM decision ledger (scripts/live_judge/book.py) · stock rebalancing
-export const reasonKo = (r: string | null) => (!r ? '—' : r.startsWith('stop_loss') ? t('Stop') : r.startsWith('calendar') || r.startsWith('time_') ? t('Expiry') : REASON[r] ? t(REASON[r]) : r);
+export const reasonKo = (r: string | null) => (!r ? '—' : r.startsWith('stop_loss') ? t('Stop') : r.startsWith('calendar') || r.startsWith('time_') ? t('Expiry') : REASON[r] ? t(REASON[r]) : srv(r));
 const WORD: Record<string, string> = { ok: msg('normal'), failed: msg('Failed'), partial: msg('partly failed'), active: msg('Active'), paused: msg('Paused'), off: msg('Off'), none: msg('None'), bad: msg('mismatch'), stale: msg('late'), error: msg('error'),
   trend: msg('trend'), revert: msg('reversion'), flat: msg('Flat'), long: msg('Long'), short: msg('Short'), swing: msg('hedge'), equity: msg('stock') };
 /** Code values that used to appear on screen as is (state, parity, mode, side) → words. Unknown values pass through, a missing one is a dash. */
-export const ko = (s: string | null | undefined) => (!s ? '—' : WORD[s] ? t(WORD[s]) : s);
+export const ko = (s: string | null | undefined) => (!s ? '—' : WORD[s] ? t(WORD[s]) : srv(s));
 const BLOCK: Record<string, string> = { TRADING_HALTED: msg('Fully paused'), TRADING_REDUCING: msg('Taking reduce-only orders'), RATE_LIMIT_EXCEEDED: msg('Over the 1-minute order limit'), SIZE_INVALID: msg('Order amount error'),
   COIN_NOTIONAL_EXCEEDED: msg('Over the per-coin limit'), STRATEGY_POSITIONS_EXCEEDED: msg('Strategy position count limit'), LIMITS_UNAVAILABLE: msg('Cannot check limits'), LEDGER_ERROR: msg('Ledger error'), BAD_REQUEST: msg('Bad request') };
-/** Reason for a blocked entry: standard codes (core/risk_manager.BLOCK_CODES) into words; old records with no code show their text (only the one old English phrase is spelled out). */
-export const blockKo = (code: string | null, reason: string) => (code ? (BLOCK[code] ? t(BLOCK[code]) : code) : reason.replace(/BTC 24h drop (\S+) — emergency pause/, t('BTC 24h drop $1 — new entries paused')));
+/** Reason for a blocked entry: standard codes (core/risk_manager.BLOCK_CODES) into words; old records with no code show their text (from the language pack; one old English phrase is spelled out). */
+export const blockKo = (code: string | null, reason: string) => (code ? (BLOCK[code] ? t(BLOCK[code]) : code) : srv(reason.replace(/BTC 24h drop (\S+) — emergency pause/, t('BTC 24h drop $1 — new entries paused'))));
 /** US regular session = New York 09:30~16:00 as KST hours (decimal, daylight saving applied). */
 export function usSession(now: Date): [number, number] {
   const ny = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(now));

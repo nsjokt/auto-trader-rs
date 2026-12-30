@@ -22,8 +22,8 @@ fn once(url: &str) -> Res<(u16, String)> {
     let o = Command::new("curl").args(["-q", "-sS", "--compressed", "-m", "30", "--max-filesize", "33554432", "-A", "generic-client", "-w", "\n%{http_code}", url]).output().map_err(|e| format!("curl: {e}"))?;
     if !o.status.success() { return Err(format!("{url}: {}", String::from_utf8_lossy(&o.stderr).trim())) }
     let t = String::from_utf8(o.stdout).map_err(|e| format!("{url}: {e}"))?;
-    let (body, code) = t.rsplit_once('\n').ok_or("curl 답 모양")?;
-    Ok((code.parse().map_err(|_| format!("{url}: 상태 {code}"))?, body.into()))
+    let (body, code) = t.rsplit_once('\n').ok_or("shape of curl's answer")?;
+    Ok((code.parse().map_err(|_| format!("{url}: status {code}"))?, body.into()))
 }
 
 /// 200 이고 거절이 아닌 JSON 만.
@@ -31,7 +31,7 @@ pub fn json(get: Get, url: &str) -> Res<Value> {
     let (code, body) = get(url)?;
     if code != 200 { return Err(format!("{url}: HTTP {code} {}", body.chars().take(200).collect::<String>())) }
     let v = serde_json::from_str(&body).map_err(|e| format!("{url}: {e}"))?;
-    if refused(&v) { return Err(format!("{url}: 거절 {}", body.chars().take(200).collect::<String>())) }
+    if refused(&v) { return Err(format!("{url}: rejected {}", body.chars().take(200).collect::<String>())) }
     Ok(v)
 }
 /// 거래소는 거절도 HTTP 200 으로 준다: OKX = code 가 "0" 이 아닌 숫자 글자, Bybit = retCode 가 0 이 아님.
@@ -56,7 +56,7 @@ pub fn many(urls: &[String], rate: u32, secs: u32) -> Vec<(u16, String, Option<f
     let text = match run() { Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(), Err(e) => { eprintln!("curl: {e}"); String::new() } };      // 답이 하나도 없음 = 아래에서 모두 0
     let mut rest = &text[..];
     urls.iter().map(|_| {
-        let Some((body, t)) = rest.split_once(MARK) else { return (0, "curl 이 답을 남기지 않음".into(), None) };
+        let Some((body, t)) = rest.split_once(MARK) else { return (0, "curl left no answer".into(), None) };
         let (tail, next) = t.split_once('\n').unwrap_or((t, ""));
         rest = next;
         let (head, why) = tail.split_once('\t').unwrap_or((tail, ""));

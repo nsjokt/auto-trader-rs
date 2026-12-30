@@ -11,7 +11,7 @@ import { chartData } from '../chart/data';
 import { pnlClass, pnlText, signed, usd } from '../lib/format';
 import { dayOnly } from '../lib/time';
 import { keys, ko, press, reasonKo } from '../board/lib';
-import { msg, t as tr, getLang } from '../i18n';
+import { msg, srv, t as tr, getLang } from '../i18n';
 import {
   Bar, IND_DEFS, PRESETS, applyPreset, presetFor, coinOf, fmtPx, holdTxt, stopText, indFromCfg, kstShort, lazyDecision,
   isBotOrder, loadInd, mergeByTime, okOrThrow, orderWord, overlayFor, parseDeepLink, posPnlPct, saveInd, stratForEngine, utcSec, IndState, LivePos,
@@ -111,8 +111,8 @@ export default function ChartPage() {
         persistNs: 'tvchart', timeMode: 'unix', drawSync: true,
         ind: { ma1: { color: '#f0b90b' }, ma2: { color: '#2962ff' } },
         layerProvider: () => ({ ui: { show: indRef.current.show, CFG: indRef.current.cfg, chartType: indRef.current.chartType, logScale: indRef.current.logScale } }),
-        onDrawErr: setDrawErr,
-        onIndErr: (l: [string, string][]) => setIndErr(l.map(([k, m]) => `${tr(IND_DEFS.find(d => d.k === (/^(ma\d|ema)$/.test(k) ? 'ma' : k))?.name ?? msg('Indicator'))}: ${m}`).join(' · ')),
+        onDrawErr: setDrawErr, tr,
+        onIndErr: (l: [string, string][]) => setIndErr(l.map(([k, m]) => `${tr(IND_DEFS.find(d => d.k === (/^(ma\d|ema)$/.test(k) ? 'ma' : k))?.name ?? msg('Indicator'))}: ${srv(m)}`).join(' · ')),
         onLayers: (l: any) => {
           if (preset.current) return;      // showing the strategy's default indicators — so the saved settings do not revert them
           const ui = l.ui || {};
@@ -458,7 +458,7 @@ export default function ChartPage() {
         <aside className="cside panel" style={split ? { display: 'none' } : undefined}>
           {mode === 'strategy' && meta.operating !== false ? <Link to="/" className="muted" title={tr('The values the engine actually compared at its last decision — this screen does not recompute the conditions')}>{tr('Entry conditions → Board \'Why no entry\'')}</Link> : null}
           {mode === 'strategy' && pos && !pos.err && x.srOn() ? <div className="muted">{tr('The holding values below are the last ones read — not refreshed during the overlay')}</div> : null}
-          {mode === 'strategy' && pos ? (pos.err ? <div className="down">{tr('Could not read trades and holdings — {why}', { why: pos.err.slice(0, 80) })}</div> : pos.ps.length ? pos.ps.map((p, i) => {
+          {mode === 'strategy' && pos ? (pos.err ? <div className="down">{tr('Could not read trades and holdings — {why}', { why: srv(pos.err).slice(0, 80) })}</div> : pos.ps.length ? pos.ps.map((p, i) => {
             const u = posPnlPct(p, pos.last), lng = p.side === 'long';
             return (
               <div key={i} className="cpos">
@@ -486,7 +486,7 @@ export default function ChartPage() {
           <button className={tab === 'trades' ? 'on' : ''} onClick={() => setTab('trades')}>{ordersOnly ? tr('Orders {n} · {m} since isolation', { n: trades.length, m: since.length }) : trades.length ? tr('Trades {n} · {m} since isolation {pnl}', { n: trades.length, m: since.length, pnl: tot == null ? tr('P&L unknown') : signed(tot, 0) }) : tr('Trades') + ' '}</button>
         </div>
         <div className="tscroll">
-          {tab === 'pos' && posErr ? <div className="down">{tr('Holdings refresh failed — {state} ({why})', { state: posd ? tr('below is the last list read') : tr('not read yet'), why: String(posErr.message).slice(0, 80) })}</div> : null}
+          {tab === 'pos' && posErr ? <div className="down">{tr('Holdings refresh failed — {state} ({why})', { state: posd ? tr('below is the last list read') : tr('not read yet'), why: srv(String(posErr.message)).slice(0, 80) })}</div> : null}
           {tab === 'pos' && posd?.positions_error ? <div className="down">{tr('Some holdings unreadable — {why}', { why: posd.positions_error })}</div> : null}
           {tab === 'pos' ? ((posd?.positions || []).length ? (
             <table><thead><tr><th>{tr('Symbol')}</th><th>{tr('Side · entry')}</th><th>{tr('Now')}</th></tr></thead><tbody>
@@ -499,15 +499,15 @@ export default function ChartPage() {
                     <td>{u == null ? <span className="muted">{sizeText(p.size_usd)}</span> : <b className={pnlClass(u)}>{pnlText(u, null)}</b>}</td>
                   </tr>);
               })}</tbody></table>) : posErr && !posd ? null : <div className="muted">{posd ? tr('No open positions') : tr('Loading holdings…')}</div>) : null}
-          {tab === 'watch' && quoteErr ? <div className="down">{quotes ? tr('Could not read prices — below are the last values read ({why})', { why: String(quoteErr.message).slice(0, 80) }) : tr('Could not read prices — ({why})', { why: String(quoteErr.message).slice(0, 80) })}</div> : null}
+          {tab === 'watch' && quoteErr ? <div className="down">{quotes ? tr('Could not read prices — below are the last values read ({why})', { why: srv(String(quoteErr.message)).slice(0, 80) }) : tr('Could not read prices — ({why})', { why: srv(String(quoteErr.message)).slice(0, 80) })}</div> : null}
           {tab === 'watch' ? (
             <table><thead><tr><th>{tr('Symbol')}</th><th>{tr('Price')}</th><th>24h</th></tr></thead><tbody>
               {watch.map(c => (
                 <tr key={c} className={c === coin ? 'sel' : ''} {...keys(() => setCoin(c))}>
-                  <td><b>{c}</b></td><td>{q[c]?.price != null ? Number(q[c].price).toLocaleString(undefined, Number(q[c].price) < 1 ? { maximumSignificantDigits: 6 } : undefined) : quotes?.errors?.[c] ? <span className="down" title={quotes.errors[c]}>{tr('unreadable')}</span> : ''}</td>{/* below 1, 6 significant digits — the default (3 decimals) wrote 0.28567 as 0.286 and anything under 0.0005 as 0 (N-2) */}
+                  <td><b>{c}</b></td><td>{q[c]?.price != null ? Number(q[c].price).toLocaleString(undefined, Number(q[c].price) < 1 ? { maximumSignificantDigits: 6 } : undefined) : quotes?.errors?.[c] ? <span className="down" title={srv(quotes.errors[c])}>{tr('unreadable')}</span> : ''}</td>{/* below 1, 6 significant digits — the default (3 decimals) wrote 0.28567 as 0.286 and anything under 0.0005 as 0 (N-2) */}
                   <td className={pnlClass(q[c]?.chg_pct)}>{q[c]?.chg_pct != null ? `${signed(q[c].chg_pct!, 2)}%` : ''}</td>
                 </tr>))}</tbody></table>) : null}
-          {tab === 'trades' && mode === 'strategy' && trdErr ? <div className="down">{tr('Could not read trades — {why}', { why: String(trdErr.message).slice(0, 80) })}</div> : null}
+          {tab === 'trades' && mode === 'strategy' && trdErr ? <div className="down">{tr('Could not read trades — {why}', { why: srv(String(trdErr.message)).slice(0, 80) })}</div> : null}
           {tab === 'trades' ? (mode !== 'strategy' ? <div className="muted">{tr('Shown in strategy mode')}</div> : trades.length ? (
             <table><thead><tr><th>{ordersOnly ? tr('Order') : tr('Exit')}</th><th>{tr('Side')}</th><th>{ordersOnly ? tr('Fill price') : tr('Entry price')}</th><th>{tr('Exit price')}</th><th>{tr('P&L')}</th></tr></thead><tbody>
               {trades.map((t, i) => (

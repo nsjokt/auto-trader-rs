@@ -10,7 +10,7 @@ const MARK: &str = "@version=";
 
 /// 스크립트 페이지 주소 → 'AbCd1234-Some-Name'. 다른 사이트·다른 페이지는 거부.
 pub fn slug(url: &str) -> Res<String> {
-    let bad = || format!("{url}: TradingView 스크립트 페이지 주소가 아님(https://www.tradingview.com/script/…)");
+    let bad = || format!("{url}: not the address of a TradingView script page (https://www.tradingview.com/script/…)");
     let (host, path) = url.strip_prefix("https://").and_then(|r| r.split_once('/')).ok_or_else(bad)?;
     let s = path.strip_prefix("script/").ok_or_else(bad)?.split(['/', '?', '#']).next().unwrap_or("");
     if !(host == "tradingview.com" || host.ends_with(".tradingview.com")) || s.is_empty() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_%".contains(&c)) { return Err(bad()) }
@@ -40,8 +40,8 @@ pub fn source(html: &str) -> Res<String> {
     let mut l = found.into_iter();
     match (l.next(), l.next()) {
         (Some(s), None) => Ok(s.replace("\r\n", "\n")),
-        (None, _) => Err("못 받음: 페이지에 소스가 실려 있지 않다 — 보호·초대 전용이면 여기서 끝이다(우회하지 않는다). 공개 스크립트면 화면에서 소스를 복사해 파일로".into()),
-        _ => Err("못 받음: 페이지에 서로 다른 소스가 둘 이상 실려 있어 어느 것인지 모른다".into()),
+        (None, _) => Err("not received: the page does not carry the source — for a protected or invite-only script this is the end (no way around it is taken). For an open script, copy the source from the screen into a file".into()),
+        _ => Err("not received: the page carries two or more different sources, so which one is meant is unknown".into()),
     }
 }
 
@@ -50,7 +50,7 @@ pub fn save(root: &Path, slug: &str, get: Get) -> Res<PathBuf> {
     std::thread::sleep(Duration::from_secs(2));      // 여러 개를 이어 받아도 요청 사이가 2초를 넘게
     let url = format!("https://www.tradingview.com/script/{slug}/");
     let (code, body) = get(&url)?;
-    if code != 200 { return Err(format!("못 받음: {url} HTTP {code}")) }
+    if code != 200 { return Err(format!("not received: {url} HTTP {code}")) }
     let text = source(&body).map_err(|e| format!("{url}: {e}"))?;
     let f = root.join(format!("results/pine/{slug}.pine"));
     std::fs::create_dir_all(root.join("results/pine")).map_err(|e| format!("{}: {e}", f.display()))?;

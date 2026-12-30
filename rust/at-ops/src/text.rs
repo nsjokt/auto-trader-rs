@@ -59,7 +59,7 @@ pub fn meta(s: &str) -> Res<Map<String, Value>> {
     if s.is_empty() { return Ok(Map::new()) }
     if let Ok(Value::Object(m)) = serde_json::from_str(s) { return Ok(m) }
     let mut p = Lit { s, i: 0 };
-    match p.value() { Some(Value::Object(m)) if p.rest().is_empty() => Ok(m), _ => Err(format!("거래 metadata 를 못 읽음: {}", s.chars().take(80).collect::<String>())) }
+    match p.value() { Some(Value::Object(m)) if p.rest().is_empty() => Ok(m), _ => Err(format!("could not read the metadata of a trade: {}", s.chars().take(80).collect::<String>())) }
 }
 
 struct Lit<'a> { s: &'a str, i: usize }

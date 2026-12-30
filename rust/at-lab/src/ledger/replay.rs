@@ -20,7 +20,7 @@ impl Market {
     pub fn open(&self, c: &str, t: i64) -> Option<f64> { self.cut(c, t, t + 1).first().map(|b| b.1[0]) }
     /// (a, b] 에 정산된 펀딩률의 합
     pub fn rate(&self, c: &str, a: i64, b: i64) -> Res<f64> {
-        let v = &self.funding.iter().find(|x| x.0 == c).ok_or_else(|| format!("{c}: 펀딩 자료 없음"))?.1;
+        let v = &self.funding.iter().find(|x| x.0 == c).ok_or_else(|| format!("{c}: no funding data"))?.1;
         Ok(v.iter().filter(|x| x.0 > a && x.0 <= b).map(|x| x.1).sum())
     }
 }
@@ -59,7 +59,7 @@ pub fn coins(seq: &Seq, k: usize, m: &Market, mut rule: Option<&mut Blocked>) ->
         }
         for e in apply(&mut book, &J::Obj(dec), &|c| m.open(c, t), t)? { if let Event::Close(p, x) = e { out.push(exit_record(&p, &x, &name, &fund)) } }
     }
-    if out.iter().any(|x| x.get("funding_missing") != Some(&false.into())) { return Err("재생: 펀딩 자료가 없어 0 으로 센 청산이 있음".into()) }
+    if out.iter().any(|x| x.get("funding_missing") != Some(&false.into())) { return Err("replay: some exits have no funding data and count it as 0".into()) }
     Ok(out)
 }
 /// 미국 장부 재생: D 의 판단은 다음 거래일 시가에. 그날 회차가 없으면 그 판단은 버린다.
@@ -75,7 +75,7 @@ pub fn us(seq: &Seq, k: usize, m: &Market) -> Res<Vec<J>> {
         for (c, p) in std::mem::take(&mut book) {
             match us::settle_daily(&p, m.cut(&c, p.entry_ms, d + 1), *d)? { Ok(q) => book.push((c, q)), Err(x) => out.push(us::exit(&p, &x, &name)) }
         }
-        let next = (d.div_euclid(DAY) + 1..).find(|x| cal::is_trading_day(*x)).ok_or("다음 거래일 없음")?;
+        let next = (d.div_euclid(DAY) + 1..).find(|x| cal::is_trading_day(*x)).ok_or("no next trading day")?;
         wait = Some((next * DAY, J::Obj(us::SYMBOLS.iter().map(|c| (c.to_string(), if unseen.iter().any(|u| u == c) { J::Null } else { decision(seq, i, k, c) })).collect())));
     }
     Ok(out)
@@ -89,21 +89,21 @@ fn kept<T>(p: &Path, get: &dyn Fn() -> Res<J>, read: &dyn Fn(&J) -> Res<T>) -> R
     js::parse(&std::fs::read_to_string(p).map_err(|x| e(x.to_string()))?).and_then(|j| read(&j)).map_err(e)
 }
 fn rows(j: &J) -> Res<Vec<Bar>> {
-    let v = j.arr().iter().map(|r| { let r = r.arr(); let mut b = [0.0; 5]; for (i, x) in b.iter_mut().enumerate() { *x = r.get(i + 1).and_then(J::n).ok_or("봉 모양")? } Ok((r.first().and_then(J::i).ok_or("봉 시각")?, b)) }).collect::<Res<Vec<Bar>>>()?;
-    match v.iter().find(|(_, x)| !(x[..4].iter().all(|x| x.is_finite() && *x > 0.0) && x[1] >= x[2])) { Some(b) => Err(format!("이상한 봉 {}", iso_ms(b.0))), None => Ok(v) }
+    let v = j.arr().iter().map(|r| { let r = r.arr(); let mut b = [0.0; 5]; for (i, x) in b.iter_mut().enumerate() { *x = r.get(i + 1).and_then(J::n).ok_or("shape of a bar")? } Ok((r.first().and_then(J::i).ok_or("time of a bar")?, b)) }).collect::<Res<Vec<Bar>>>()?;
+    match v.iter().find(|(_, x)| !(x[..4].iter().all(|x| x.is_finite() && *x > 0.0) && x[1] >= x[2])) { Some(b) => Err(format!("odd bar {}", iso_ms(b.0))), None => Ok(v) }
 }
 /// 1분봉이 [a, b) 를 빈틈없이 덮나. 빠진 분을 '손절에 안 걸림' 으로 세지 않는다.
 fn minutes(j: &J, a: i64, b: i64) -> Res<Vec<Bar>> {
     let v = rows(j)?;
-    if let Some(t) = (a..b).step_by(M as usize).zip(v.iter().map(|x| Some(x.0)).chain(std::iter::repeat(None))).find(|(t, x)| Some(*t) != *x).map(|x| x.0) { return Err(format!("{} 1분봉이 없음", iso_ms(t))) }
-    if v.last().is_some_and(|x| x.0 >= b) { return Err("1분봉이 끝을 넘음".into()) }
+    if let Some(t) = (a..b).step_by(M as usize).zip(v.iter().map(|x| Some(x.0)).chain(std::iter::repeat(None))).find(|(t, x)| Some(*t) != *x).map(|x| x.0) { return Err(format!("{} has no 1-minute bars", iso_ms(t))) }
+    if v.last().is_some_and(|x| x.0 >= b) { return Err("1-minute bars go past the end".into()) }
     Ok(v)
 }
 /// 펀딩이 (a, b] 에 적어도 8시간마다 있나.
 fn payments(j: &J, a: i64, b: i64) -> Res<Vec<(i64, f64)>> {
-    let v = j.arr().iter().map(|r| match r.arr() { [t, x] => t.i().zip(x.n().filter(|x| x.is_finite())).ok_or_else(|| format!("이상한 펀딩 {}", r.dumps())), _ => Err(format!("펀딩 모양 {}", r.dumps())) }).collect::<Res<Vec<_>>>()?;
+    let v = j.arr().iter().map(|r| match r.arr() { [t, x] => t.i().zip(x.n().filter(|x| x.is_finite())).ok_or_else(|| format!("odd funding {}", r.dumps())), _ => Err(format!("shape of the funding {}", r.dumps())) }).collect::<Res<Vec<_>>>()?;
     let mut last = a;
-    for t in v.iter().map(|x| x.0).chain([b]) { if t < last || t - last > 8 * 60 * M + M { return Err(format!("{} 뒤의 펀딩이 비었거나 순서가 뒤바뀜", iso_ms(last))) } last = t }
+    for t in v.iter().map(|x| x.0).chain([b]) { if t < last || t - last > 8 * 60 * M + M { return Err(format!("funding after {} is empty or out of order", iso_ms(last))) } last = t }
     Ok(v)
 }
 /// [a, b) 의 1분봉과 펀딩을 바이낸스 선물에서.
@@ -116,7 +116,7 @@ pub fn load_coins(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
             let (mut out, mut s) = (vec![], a);
             loop {
                 let r = ask(get, &format!("{FAPI}/fapi/v1/fundingRate?symbol={c}USDT&startTime={s}&endTime={b}&limit=1000"))?;
-                for x in r.arr() { out.push(J::Arr(vec![x.int("fundingTime")?.into(), x.get("fundingRate").ok_or("펀딩 모양")?.float()?.into()])) }
+                for x in r.arr() { out.push(J::Arr(vec![x.int("fundingTime")?.into(), x.get("fundingRate").ok_or("shape of the funding")?.float()?.into()])) }
                 match r.arr().last() { Some(x) if r.arr().len() == 1000 => s = x.int("fundingTime")? + 1, _ => return Ok(J::Arr(out)) }
             }
         }, &|j| payments(j, a, b))?));
@@ -131,14 +131,14 @@ pub fn load_us(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
     for s in us::SYMBOLS {
         m.bars.push((s.into(), kept(&cache.join(format!("{s}_{}_{}.json", cal::iso(a), cal::iso(b))), &|| Ok(J::Arr(us::daily_bars(get, s, a, b).iter().map(bar_j).collect())), &|j| {
             let v = rows(j)?;
-            match (a..=b).filter(|d| cal::is_trading_day(*d)).find(|d| !v.iter().any(|x| x.0 == d * DAY)) { Some(d) => Err(format!("{} 일봉이 없음", cal::iso(d))), None => Ok(v) }
+            match (a..=b).filter(|d| cal::is_trading_day(*d)).find(|d| !v.iter().any(|x| x.0 == d * DAY)) { Some(d) => Err(format!("{} has no daily bars", cal::iso(d))), None => Ok(v) }
         })?));
     }
     Ok(m)
 }
 /// 회차별 판단. 쓸 판단이 나온 회차(ok·partial)만 — 나머지는 실패로 둔다.
 pub fn seq(js: &[J]) -> Res<Vec<(i64, J)>> {
-    let v = js.iter().map(|j| Ok((cycle_ms(j.str("cycle")?)?, if super::judged(j) { j.get("decisions").cloned().ok_or("판단 줄에 decisions 없음")? } else { J::Obj(vec![]) }))).collect::<Res<Vec<_>>>()?;
-    if v.windows(2).any(|w| w[1].0 <= w[0].0) { return Err("회차가 시간순이 아님".into()) }      // 거슬러 가면 옛 보유를 먼 날 가격으로 닫는다
+    let v = js.iter().map(|j| Ok((cycle_ms(j.str("cycle")?)?, if super::judged(j) { j.get("decisions").cloned().ok_or("a decision line has no decisions")? } else { J::Obj(vec![]) }))).collect::<Res<Vec<_>>>()?;
+    if v.windows(2).any(|w| w[1].0 <= w[0].0) { return Err("the cycles are not in time order".into()) }      // going back would close an old holding at the price of a far day
     Ok(v)
 }

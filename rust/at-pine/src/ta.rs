@@ -4,7 +4,7 @@ use crate::rt::*;
 use crate::EPS;
 
 const KEEP: usize = 20_000;
-fn int(n: f64, what: &str) -> usize { let n = n.trunc(); assert!(n >= 1.0 && n <= KEEP as f64, "{what} 의 길이 {n}"); n as usize }
+fn int(n: f64, what: &str) -> usize { let n = n.trunc(); assert!(n >= 1.0 && n <= KEEP as f64, "length {n} of {what}"); n as usize }
 
 /// na 를 뺀 과거.
 #[derive(Default)]
@@ -135,7 +135,7 @@ impl Ext {
 impl Pivot {
     pub fn f(&mut self, x: f64, l: f64, r: f64, d: f64) -> f64 {
         let (l, r) = (l.trunc(), r.trunc());
-        assert!(l >= 0.0 && r >= 0.0, "ta.pivot 의 봉 수 {l}·{r}");
+        assert!(l >= 0.0 && r >= 0.0, "bar counts {l} and {r} of ta.pivot");
         let (l, r) = (l as usize, r as usize);
         self.0.put(x);
         let Some(w) = self.0.tail(l + r + 1) else { return NAN };
@@ -160,7 +160,7 @@ impl Since { pub fn f(&mut self, c: bool) -> f64 { self.0 = if c { Some(0.0) } e
 /// valuewhen — 조건이 참이던 봉의 값(na 도 한 번으로 센다).
 pub struct When<A>(Vec<A>);
 impl<A> Default for When<A> { fn default() -> Self { When(vec![]) } }
-impl<A: Na> When<A> { pub fn f(&mut self, c: bool, x: A, k: f64) -> A { let k = k.trunc(); assert!(k >= 0.0, "ta.valuewhen 의 차례 {k}"); if c { if self.0.len() >= 2 * KEEP { self.0.drain(..KEEP); } self.0.push(x) } self.0.len().checked_sub(k as usize + 1).map_or_else(A::na, |i| self.0[i].clone()) } }
+impl<A: Na> When<A> { pub fn f(&mut self, c: bool, x: A, k: f64) -> A { let k = k.trunc(); assert!(k >= 0.0, "occurrence {k} of ta.valuewhen"); if c { if self.0.len() >= 2 * KEEP { self.0.drain(..KEEP); } self.0.push(x) } self.0.len().checked_sub(k as usize + 1).map_or_else(A::na, |i| self.0[i].clone()) } }
 /// rising(d = 1)·falling(-1).
 #[derive(Default)] pub struct Mono { last: Option<f64>, n: f64 }
 impl Mono { pub fn f(&mut self, x: f64, n: f64, d: f64) -> bool { let n = int(n, "ta.rising·falling"); let Some(p) = self.last.filter(|p| !p.is_nan()) else { self.last = Some(x); return false }; self.n = if (x - p) * d > EPS { self.n + 1.0 } else { 0.0 }; self.last = Some(x); self.n >= n as f64 } }

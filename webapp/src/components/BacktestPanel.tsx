@@ -36,7 +36,7 @@ export default function BacktestPanel({ bt, live, engine, error }: { bt: Record<
     <div className="panel">
       <div className="muted" style={{ marginBottom: 6 }}>
         {tr('Backtest — operating engine replay · as of')} {String(bt.date ?? '')}{since ? ` · ${since}~` : ''} ·{' '}
-        <a href="/settlement" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>{tr('Full settlement')}</a>
+        <a href="/app/settlement" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>{tr('Full settlement')}</a>
       </div>
       <div className="stats">
         {FIELDS.filter(([k]) => num(k) != null).map(([k, label, f]) => (

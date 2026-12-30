@@ -1,5 +1,5 @@
 // Screen helpers for the LLM decision engines (live_judge, live_judge_us).
-import { msg, t as tr } from '../i18n';
+import { msg, srv, t as tr } from '../i18n';
 import type { Seen, SeenFrame, SeenInd } from '../api';
 import { condValue } from '../board/lib';
 import { kstShort } from '../chart/model';
@@ -67,5 +67,5 @@ export function factRows(d: Seen, us: boolean): [string, string][] {
   const t = (v: number | null | undefined, f: (v: number) => string) => (v == null ? tr('none') : minus(f(v)));
   if (us) return [...(d.macro ?? []).map(([k, v]): [string, string] => [MACRO[k] != null ? tr(MACRO[k]) : k, t(v, v => v.toFixed(2))]), [tr('Next earnings report'), d.next_earnings ?? tr('none')]];
   return [[tr('Funding'), t(d.funding, v => `${+(v * 100).toFixed(6)}%`)], [tr('Open interest'), t(d.oi, v => `${Math.round(v).toLocaleString('en-US')} ${d.coin}`)], [tr('Long ÷ short accounts'), t(d.long_short, v => v.toFixed(2))],
-    [tr('Fear & greed'), d.fear_greed ? `${d.fear_greed.value}${d.fear_greed.label ? ` · ${d.fear_greed.label}` : ''}` : tr('none')]];
+    [tr('Fear & greed'), d.fear_greed ? `${d.fear_greed.value}${d.fear_greed.label ? ` · ${srv(d.fear_greed.label)}` : ''}` : tr('none')]];
 }

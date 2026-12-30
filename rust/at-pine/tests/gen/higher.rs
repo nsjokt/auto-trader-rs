@@ -1,4 +1,4 @@
-// 생성물 — `at-pine convert higher.pine` (Pine v6). 고치지 말고 원문을 고쳐 다시 변환한다.
+// Generated — `at-pine convert higher.pine` (Pine v6). Do not edit: change the source and convert it again.
 #![allow(unused, non_snake_case, non_camel_case_types, unreachable_code, while_true, clippy::all)]
 use at_pine::broker::{Broker, Conf, Fee, Size};
 use at_pine::{rt::*, ta};
@@ -10,7 +10,7 @@ impl Default for Inputs { fn default() -> Self { Inputs { } } }
 impl Inputs {
     pub fn set(&mut self, k: &str, v: &str) -> Result<(), String> {
         match k {
-            _ => return Err(format!("모르는 입력 {k}")),
+            _ => return Err(format!("unknown input {k}")),
         }
         Ok(())
     }
@@ -54,35 +54,35 @@ impl M {
     fn unit1(&mut self, g: &mut G) -> f64 {
         let mut r_ = None;
         r_ = Some(g.cx.b.c);
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
     fn unit2(&mut self, g: &mut G) -> (f64, f64,) {
         let mut r_ = None;
         r_ = Some((g.cx.b.h, { let p0_: f64 = g.cx.b.c; self.c0.call(g, p0_) },));
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
     fn unit3(&mut self, g: &mut G) -> f64 {
         let mut r_ = None;
         r_ = Some(g.cx.b.c);
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
     fn unit4(&mut self, g: &mut G) -> f64 {
         let mut r_ = None;
         g.src_8 = self.s1.f(g.cx.b.c, 2.0);
         r_ = Some(g.src_8);
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
     fn unit5(&mut self, g: &mut G) -> f64 {
         let mut r_ = None;
         g.src_12 = self.s2.f(g.cx.b.c, 2.0);
         r_ = Some(g.src_12);
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
     fn unit6(&mut self, g: &mut G) -> f64 {
         let mut r_ = None;
         g.base_15 = (g.cx.b.c * 2.0);
         r_ = Some(g.base_15);
-        r_.expect("식을 계산함")
+        r_.expect("the expression is evaluated")
     }
 }
 struct W { g: G, m: M }

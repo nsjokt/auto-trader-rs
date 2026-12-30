@@ -85,7 +85,7 @@ fn quiet_minutes_are_filled_and_a_long_stop_is_written_down() {
     sweep(&mut l, &x, T + 5 * MIN);
     assert_eq!(std::fs::read_to_string(d.join("alive_20261226.txt")).unwrap(), "10:00\n10:01\n10:02\n10:03\n10:04\n10:05\n");
     assert!(!d.join("backfill_log.jsonl").exists());
-    std::fs::write(d.join("backfill_log.jsonl"), "{\"since\": \"끊긴").unwrap();
+    std::fs::write(d.join("backfill_log.jsonl"), "{\"since\": \"cut").unwrap();
     // 두 시간 멈춤 = 그 사이를 다시 받고 기록한다(살아 있던 분은 비워 둔다)
     x.borrow_mut().ev.get_mut("A-USDT").unwrap().push((T + 60 * MIN, "2"));
     let mut l = Liq::open(&d, T + 125 * MIN);
@@ -156,14 +156,14 @@ fn waits_when_told_and_asks_again() {
 fn broken_files_do_not_stop_it() {
     let d = dir("broken");
     let x = okx(&[("A-USDT", vec![(T, "1")])]);
-    std::fs::write(d.join("liq_20261226.parquet"), "PAR1 쓰다 끊김").unwrap();
+    std::fs::write(d.join("liq_20261226.parquet"), "PAR1 cut while writing").unwrap();
     std::fs::write(d.join("alive_20261226.txt"), "09:57\n09:58\n09:5").unwrap();
     std::fs::write(d.join("collector_status.json"), "{\"last").unwrap();
     assert_eq!(last_alive(&d).unwrap(), Some(T / MIN - 2));
     let mut l = Liq::open(&d, T);
     assert_eq!(sweep(&mut l, &x, T).new, 1);
     assert_eq!(std::fs::read_to_string(d.join("alive_20261226.txt")).unwrap(), "09:57\n09:58\n09:59\n10:00\n");
-    assert_eq!(std::fs::read(d.join("liq_20261226.parquet.broken0")).unwrap(), "PAR1 쓰다 끊김".as_bytes());      // 버리지 않는다
+    assert_eq!(std::fs::read(d.join("liq_20261226.parquet.broken0")).unwrap(), "PAR1 cut while writing".as_bytes());      // 버리지 않는다
     assert_eq!(std::fs::read_dir(d.with_file_name("alert_outbox")).unwrap().count(), 1);      // 하루치가 옆으로 치워진 것을 알린다
     // 되풀이해 적어도 한 번, 마지막 분은 가장 늦은 날의 것
     mark(&d, T / MIN - 1, T / MIN + 1).unwrap();
@@ -181,7 +181,7 @@ fn broken_files_do_not_stop_it() {
 #[test]
 fn odd_answers_and_lost_place() {
     let d = dir("odd");
-    let x = okx(&[("A-USDT", vec![(T, "없음")]), ("B-USDT", vec![(T, "1"), (T - 1, "없음")])]);
+    let x = okx(&[("A-USDT", vec![(T, "none")]), ("B-USDT", vec![(T, "1"), (T - 1, "none")])]);
     let s = sweep(&mut Liq::open(&d, T), &x, T);
     assert_eq!((s.new, s.failed), (1, vec!["A-USDT".to_string()]));
     assert_eq!(status(&d)["behind"], json!({"A-USDT": T}));
@@ -194,7 +194,7 @@ fn odd_answers_and_lost_place() {
     // 한 바퀴도 못 돌면 세 시간 뒤부터, 되풀이하지 않고 알린다
     let (d, box_) = (dir("stuck"), |d: &Path| std::fs::read_dir(d.with_file_name("alert_outbox")).map_or(0, |l| l.count()));
     let mut l = Liq::open(&d, T);
-    for (h, n) in [(1, 0), (4, 1), (5, 1), (17, 2)] { l.stuck(T + h * 60 * MIN, "목록 HTTP 503").unwrap(); assert_eq!(box_(&d), n, "{h}시간") }
+    for (h, n) in [(1, 0), (4, 1), (5, 1), (17, 2)] { l.stuck(T + h * 60 * MIN, "the list HTTP 503").unwrap(); assert_eq!(box_(&d), n, "{h} hours") }
 }
 
 /// 진짜 curl 로: 끊긴 주소가 있어도 답이 제 주소에 붙는다.
@@ -208,13 +208,13 @@ fn many_keeps_each_answer_with_its_address() {
         let line = BufReader::new(c.try_clone().unwrap()).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect::<Vec<_>>().swap_remove(0);
         if line.contains("cut") { continue }
         if line.contains("half") { write!(c, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 99\r\n\r\n[1,2]").unwrap(); continue }
-        let (head, body) = if line.contains("busy") { ("429 X\r\nRetry-After: 3", "늦게") } else { ("200 OK", "{\"a\":1}\n") };
+        let (head, body) = if line.contains("busy") { ("429 X\r\nRetry-After: 3", "late") } else { ("200 OK", "{\"a\":1}\n") };
         write!(c, "HTTP/1.1 {head}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     });
     let got = at_jobs::web::many(&["/a", "/cut", "/half", "/busy", "/b"].map(|p| format!("{at}{p}")), 50, 5);
     let (cut, half) = (got[1].1.clone(), got[2].1.clone());
     assert!(cut.contains("mpty reply") && !half.contains("[1,2]"), "{cut} / {half}");      // 반쪽 본문이 200 으로 보이지 않는다
-    assert_eq!(got, [(200, "{\"a\":1}\n".into(), None), (0, cut, None), (0, half, None), (429, "늦게".into(), Some(3.0)), (200, "{\"a\":1}\n".into(), None)]);
+    assert_eq!(got, [(200, "{\"a\":1}\n".into(), None), (0, cut, None), (0, half, None), (429, "late".into(), Some(3.0)), (200, "{\"a\":1}\n".into(), None)]);
     let none = at_jobs::web::many(&[at], 0, 5);      // curl 이 아예 못 돌았다
     assert!(none.len() == 1 && none[0].0 == 0 && !none[0].1.is_empty(), "{none:?}");
 }

@@ -5,11 +5,19 @@ use at_data::httpd::{Body, Req, Resp};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// A person opens this address from the menu: a new copy has no settlement, which is no fault.
+const NO_SETTLEMENT: &str = r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Settlement</title>
+<body style="margin:0;padding:48px 24px;background:#131722;color:#d1d4dc;font:15px/1.6 system-ui,sans-serif"><h1 style="font-size:22px">No settlement yet</h1>
+<p>A settlement replays the strategies over past prices. <code>at-ops settle</code> makes one, and it shows up here.</p><p><a style="color:#5b9cf6" target="_top" href="/app/">Back to Home</a></p></body></html>"#;
+
 pub const ROUTES: &[Route] = &[
     get("/", Light, |_, _, _| Resp { status: 307, headers: vec![("Location", "/app/engines".into())], body: Body::Bytes(vec![]) }),
     get("/app", Light, app), get("/app/{*}", Light, app),
     get("/chart_view.js", Light, chart_view),
-    get("/settlement", Light, |cx, q, _| file(q, cx.root.join("reports/settlement.html"), "no-cache, no-store, must-revalidate")),
+    get("/settlement", Light, |cx, q, _| {
+        let r = file(q, cx.root.join("reports/settlement.html"), "no-cache, no-store, must-revalidate");
+        if r.status == 404 { Resp { status: 404, headers: vec![("Content-Type", "text/html; charset=utf-8".into())], body: Body::Bytes(NO_SETTLEMENT.into()) } } else { r }
+    }),
     get("/settlement/{day}/{file}", Light, |cx, q, a| match safe_join(&cx.root.join("reports/settlement"), &a.join("/")).filter(|_| a[1].ends_with(".png") || a[1].ends_with(".csv")) {
         Some(p) => file(q, p, "no-cache"),
         None => Resp::error(404, "none"),

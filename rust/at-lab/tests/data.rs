@@ -31,7 +31,7 @@ fn pay(p: PathBuf, t: Vec<f64>) { let n = t.len(); put(p, vec![("timestamp", tim
 fn bars(n: usize, step: f64, end: f64) -> Vec<Bar> { (0..n).map(|i| (end - (n - i) as f64 * step, [10.0, 11.0, 9.0, 10.0, 1.0])).collect() }
 fn l(s: &str) -> Vec<String> { s.split(',').filter(|x| !x.is_empty()).map(String::from).collect() }
 fn look(d: &Path, venues: &str, markets: &str, coins: &str, tfs: &str) -> Vec<Item> { check(d, [&l(venues), &l(markets), &l(coins), &l(tfs)], 2, NOW).unwrap() }
-fn of<'a>(v: &'a [Item], place: &str, base: &str) -> &'a Item { v.iter().find(|i| i.place == place && i.base == base).unwrap_or_else(|| panic!("{place} {base} 없음: {v:?}")) }
+fn of<'a>(v: &'a [Item], place: &str, base: &str) -> &'a Item { v.iter().find(|i| i.place == place && i.base == base).unwrap_or_else(|| panic!("{place} {base} missing: {v:?}")) }
 
 #[test]
 fn old_missing_and_broken_files_are_told_apart() {
@@ -47,9 +47,9 @@ fn old_missing_and_broken_files_are_told_apart() {
     let got = |b: &str| { let i = of(&v, "binance/spot 1d", b); (i.state, i.fails(), i.gone) };
     assert_eq!([got("BTC"), got("ETH"), got("SOL"), got("DEAD"), got("HOLE")], [("ok", false, 0), ("stale", true, 0), ("none", true, 0), ("stale", false, 0), ("ok", false, 2)]);
     assert_eq!((of(&v, "binance/spot 1d", "BTC").end, of(&v, "binance/spot 1d", "ETH").end), (NOW, NOW - 3.0 * DAY));
-    assert!(of(&v, "binance/spot 1d", "ETH").why.contains("3.0일") && of(&v, "binance/spot 1d", "SOL").end.is_nan());
+    assert!(of(&v, "binance/spot 1d", "ETH").why.contains("3.0 days") && of(&v, "binance/spot 1d", "SOL").end.is_nan());
     let t = table(&v);
-    assert!(t.contains("| binance/spot 1d | 그 밖 2 | | 2 | ok 1 · stale 1 · none 0 |") && t.contains("| SOL | 모름 |"), "{t}");
+    assert!(t.contains("| binance/spot 1d | 2 others | | 2 | ok 1 · stale 1 · none 0 |") && t.contains("| SOL | unknown |"), "{t}");
     // 끝 봉이 닫히기 전에 저장된 파일은 그렇다고 말한다(실패는 아니다)
     let saved = |b: &str, t: f64| std::fs::File::options().append(true).open(f(b)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t)).unwrap();
     saved("BTC", NOW - H);
@@ -59,7 +59,7 @@ fn old_missing_and_broken_files_are_told_apart() {
     let got = |b: &str| { let i = of(&v, "binance/spot 1d", b); (i.cut, i.fails()) };
     assert_eq!([got("BTC"), got("ETH"), got("DEAD"), got("HOLE")], [(true, false), (false, true), (true, false), (false, false)]);
     let t = table(&v);
-    assert!(t.contains("ohlcv/BTCUSDT_1d.parquet · 끝 봉이 닫히기 전에 저장됨 |") && t.contains("닫히기 전에 저장됨 1 |"), "{t}");
+    assert!(t.contains("ohlcv/BTCUSDT_1d.parquet · the last bar was saved before it closed |") && t.contains("saved before it closed 1 |"), "{t}");
     // 고른 종목은 멈춘 것도 실패다
     let v = look(&d, "binance", "spot", "DEAD,HOLE", "1d");
     assert_eq!((v.len(), of(&v, "binance/spot 1d", "DEAD").fails(), of(&v, "binance/spot 1d", "HOLE").fails()), (2, true, false));
@@ -84,11 +84,11 @@ fn every_defect_fails_wherever_it_is() {
     for (n, b, _) in &cases { write(d.join(format!("ohlcv/{n}USDT_1d.parquet")), b) }
     write(d.join("ohlcv/NONEUSDT_1d.parquet"), &[]);
     write(d.join("ohlcv/SOONUSDT_1d.parquet"), &bars(1, DAY, NOW + DAY));
-    std::fs::write(d.join("ohlcv/JUNKUSDT_1d.parquet"), "PAR1 반쪽").unwrap();
+    std::fs::write(d.join("ohlcv/JUNKUSDT_1d.parquet"), "PAR1 half").unwrap();
     let v = look(&d, "binance", "spot", "", "1d");
     for (n, _, count) in &cases {
         let i = of(&v, "binance/spot 1d", n);
-        assert!(i.state == "defect" && i.fails() && !i.judged && i.why.starts_with(&format!("{count}곳")), "{i:?}");
+        assert!(i.state == "defect" && i.fails() && !i.judged && i.why.starts_with(&format!("{count} places")), "{i:?}");
     }
     for n in ["NONE", "SOON", "JUNK"] { let i = of(&v, "binance/spot 1d", n); assert!(i.state == "defect" && i.fails(), "{i:?}") }
     for n in cases.iter().map(|c| c.0).chain(["NONE", "SOON", "JUNK"]) { assert!(matches!(load(&d, ("binance", "spot", n), "1d", "", NOW), Err(No::Bad(_))), "{n}") }
@@ -106,7 +106,7 @@ fn it_looks_at_the_file_the_cell_will_read() {
     pay(fut("BTCUSDT_funding_full"), eights(NOW));
     let v = look(&d, "binance", "perp", "BTC", "1d");
     assert_eq!((of(&v, "binance/perp 1d", "BTC").file.as_str(), v.len(), v.iter().any(Item::fails)), ("futures/BTCUSDT_1h_fut.parquet", 2, false), "{v:?}");
-    let fund = |t: Vec<f64>| { pay(fut("BTCUSDT_funding_full"), t); let v = look(&d, "binance", "perp", "BTC", "1d"); let i = of(&v, "binance/perp 펀딩", "BTC").clone(); (i.state, i.fails()) };
+    let fund = |t: Vec<f64>| { pay(fut("BTCUSDT_funding_full"), t); let v = look(&d, "binance", "perp", "BTC", "1d"); let i = of(&v, "binance/perp funding", "BTC").clone(); (i.state, i.fails()) };
     assert_eq!([fund(eights(NOW - 2.9 * DAY)), fund(eights(NOW - 3.1 * DAY))], [("ok", false), ("stale", true)]);
     let mut gap = eights(NOW);
     gap.remove(4);
@@ -116,7 +116,7 @@ fn it_looks_at_the_file_the_cell_will_read() {
     write(d.join("ohlcv/BYBIT_BTCUSDT_1h.parquet"), &bars(50, H, NOW - 6.9 * DAY));
     let v = look(&d, "okx,bybit", "", "BTC", "1h");
     let s = |p: &str| of(&v, p, "BTC").state;
-    assert_eq!([s("okx/perp 1h"), s("bybit/perp 1h"), s("okx/perp 펀딩")], ["stale", "ok", "none"]);
+    assert_eq!([s("okx/perp 1h"), s("bybit/perp 1h"), s("okx/perp funding")], ["stale", "ok", "none"]);
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -126,6 +126,6 @@ fn a_wrong_question_is_not_a_clean_answer() {
     let no = |v: &str, m: &str, t: &str| check(&d, [&l(v), &l(m), &[], &l(t)], 1, NOW).is_err();
     assert!(no("binanec", "", "") && no("binance,okxx", "", "") && no("", "swap", "") && no("", "", "3h") && no("upbit", "perp", ""));
     assert!(check(&d.join("none"), [&[], &[], &[], &[]], 1, NOW).is_err());
-    assert!(check(&d, [&[], &[], &[], &[]], 1, NOW).unwrap().iter().all(Item::fails), "빈 폴더 = 모두 없음");
+    assert!(check(&d, [&[], &[], &[], &[]], 1, NOW).unwrap().iter().all(Item::fails), "empty folder = nothing there");
     std::fs::remove_dir_all(d).unwrap();
 }

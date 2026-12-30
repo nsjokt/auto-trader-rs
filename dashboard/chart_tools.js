@@ -1,17 +1,18 @@
-/* chart_tools.js — 차트 그리기 도구 등록표 (M79 P5, 2026-12-17)
+/* chart_tools.js — registry of the chart's drawing tools (M79 P5, 2026-12-17)
  *
- * 도구 하나 = 아래 TOOLS 의 항목 하나. chart_view.js 는 이 표를 돌며 저장·복원·지우기·선택·편집·목록을 공통으로 처리한다.
- * 새 도구 추가 = (1) TOOLS 에 항목 (2) MODES 에 버튼 키 (3) webapp/src/chart/model.ts DRAW_TOOLS 에 버튼. 끝.
+ * One tool = one entry of TOOLS below. chart_view.js walks this table for everything the tools share: saving, restoring, deleting, choosing, editing, listing.
+ * A new tool = (1) an entry in TOOLS (2) its button key in MODES (3) its button in DRAW_TOOLS of webapp/src/chart/model.ts. Nothing else.
  *
- * 항목 규격:
- *   pts        클릭 수(1·2·3)            preview  'line'(첫 점→커서) | 'channel'(평행 채널) | null
- *   ask        'text' 면 마지막 클릭 뒤 글자 입력      legacy   옛 저장 형식에 있던 키(빈 배열도 늘 저장 — 형식 그대로)
- *   from(pts, mode)  클릭 점 [{t,p}] → 데이터      ser(d) → 저장 값(데이터만)      load(v) → 데이터(옛 형식 포함)
- *   build(d, G) → 그림 부품 [{kind:'pl'|'ser'|'prim', s, h}]   G = chart_view 가 주는 그리기 도구(priceLine·line·ends·prim)
- *   hit(d, P, x, y) → 화면 거리(px) 또는 null      P = {x(t), y(p)} 화면 좌표(못 그리면 null)
- *   name(d, i) → 목록 글자      label  편집 막대에 라벨 칸      labelOf(d)  라벨 칸 기본값      restyle(d, parts)  편집 뒤 추가 반영
- * 데이터는 시각(t)·가격(p)만 저장한다(화면 좌표 저장 금지 — 확대·주기 바꿔도 제자리).
- * 브라우저 = window.ChartTools, node(테스트) = module.exports.
+ * An entry:
+ *   pts        clicks it takes (1, 2, 3)      preview  'line' (first point → cursor) | 'channel' (parallel channel) | null
+ *   ask        'text' = asks for a text after the last click      legacy   a key of the old saved format (saved even when empty — the format stays as it was)
+ *   from(pts, mode)  clicked points [{t,p}] → data      ser(d) → what is saved (data only)      load(v) → data (old formats too)
+ *   build(d, G) → parts of the drawing [{kind:'pl'|'ser'|'prim', s, h}]   G = drawing functions given by chart_view (priceLine, line, ends, prim)
+ *   hit(d, P, x, y) → distance on the screen (px) or null      P = {x(t), y(p)} screen position (null when it cannot be drawn)
+ *   name(d, i) → text in the list      label  has a label box when edited      labelOf(d)  first text of the label box      restyle(d, parts)  what else follows an edit
+ * Data holds time (t) and price (p) only, never screen positions — it stays in place when the zoom or the bar length changes.
+ * Texts go through tr(english, slots) — the page gives its translation function (ChartView.create({tr})); without one they are English.
+ * Browser = window.ChartTools, node (tests) = module.exports.
  */
 (function (root, factory) {
   const m = factory();
@@ -19,6 +20,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
   const YELLOW = '#ffeb3b', BLUE = '#42a5f5', GREEN = '#26a69a', RED = '#ef5350';
+  const API = { tr: (s, v) => s.replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? String(v[k]) : m)) };
+  const tr = (s, v) => API.tr(s, v);
   const NOAUTO = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
 
   function segDist(px, py, x1, y1, x2, y2) {
@@ -28,15 +31,15 @@
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
   const nums = a => a.every(v => v != null && isFinite(v));
-  // 범례의 가격 글자. 주식 일봉은 원본 값이 float32 라 61.51 이 61.5099983215332 로 온다. 자릿수 규칙 = 옆 칸(webapp chart/model fmtPx)과 같다(100 이상 소수 2자리 · 1 이상 4자리 · 1 미만 유효 숫자 6자리 — 아주 싼 코인의 자릿수를 지킨다). 그린 선의 이름·측정 글자도 이 함수로
-  const pct = v => { const r = +v.toFixed(2) || 0; return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(2) + '%'; };      // 반올림해 0 이면 부호 없이(−0.004 → 0.00%)
+  // Price text of the legend, the names of drawn lines and the measure tool. Stock daily bars are float32 at the source, so 61.51 arrives as 61.5099983215332. Digits = the same rule as fmtPx of webapp chart/model (100 and up: 2 decimals, 1 and up: 4, below 1: 6 significant digits, which keeps very cheap coins readable)
+  const pct = v => { const r = +v.toFixed(2) || 0; return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r).toFixed(2) + '%'; };      // no sign when it rounds to 0 (−0.004 → 0.00%)
   const px = v => { const n = v == null ? NaN : +v, a = Math.abs(n); return isFinite(n) ? String(+(a >= 100 ? n.toFixed(2) : a >= 1 ? n.toFixed(4) : n.toPrecision(6))) : '–'; };
   function boxDist(x, y, xa, xb, ya, yb) {
     return Math.min(segDist(x, y, xa, ya, xb, ya), segDist(x, y, xa, yb, xb, yb), segDist(x, y, xa, ya, xa, yb), segDist(x, y, xb, ya, xb, yb));
   }
   const tnum = t => (typeof t === 'number' ? t : Math.floor(new Date(('' + t).length <= 10 ? t + 'T00:00:00Z' : t).getTime() / 1000));
 
-  /** 롱·숏 포지션 도구 숫자(손익비·목표 %·손절 %). 손절이 목표와 같은 쪽이면 rr = null. */
+  /** Numbers of the long/short position tool (risk/reward, target %, stop %). rr = null when the stop is on the target's side. */
   function posStats(d) {
     const long = d.target > d.entry;
     const tgt = (d.target / d.entry - 1) * 100, stp = (d.stop / d.entry - 1) * 100;
@@ -48,11 +51,11 @@
     h: {
       pts: 1, legacy: true, label: true,
       from: ([a]) => ({ price: a.p }),
-      ser: d => d.price,                                   // 옛 형식: 편집 안 한 수평선은 숫자 하나
+      ser: d => d.price,                                   // old format: a horizontal line nobody edited is one number
       load: v => ({ price: typeof v === 'object' ? v.price : v }),
       build: (d, G) => [G.priceLine({ price: d.price, color: YELLOW, lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: '' })],
       hit: (d, P, x, y) => { const Y = P.y(d.price); return Y == null ? null : Math.abs(y - Y); },
-      name: d => `─ 수평 ${px(d.price)}`,
+      name: d => `─ ${tr('Horizontal {price}', { price: px(d.price) })}`,
       restyle: (d, parts) => parts[0].h.applyOptions({ title: d.label || '' }),
     },
     t: {
@@ -62,7 +65,7 @@
       load: v => ({ t1: v.t1, p1: v.p1, t2: v.t2, p2: v.p2, kind: v.kind || 'trend' }),
       build: (d, G) => [G.line(G.ends(d.t1, d.p1, d.t2, d.p2, d.kind), Object.assign({ color: YELLOW, lineWidth: 2 }, NOAUTO))],
       hit: (d, P, x, y) => { const a = [P.x(d.t1), P.y(d.p1), P.x(d.t2), P.y(d.p2)]; return nums(a) ? segDist(x, y, ...a) : null; },
-      name: (d, i) => `${d.kind === 'ray' ? '⟍ 레이' : d.kind === 'extended' ? '⟷ 연장선' : '╱ 추세선'} ${i + 1}`,
+      name: (d, i) => (d.kind === 'ray' ? `⟍ ${tr('Ray')}` : d.kind === 'extended' ? `⟷ ${tr('Extended line')}` : `╱ ${tr('Trend line')}`) + ` ${i + 1}`,
     },
     f: {
       pts: 2, legacy: true, preview: 'line',
@@ -71,7 +74,7 @@
       load: v => ({ p1: v.p1, p2: v.p2 }),
       build: (d, G) => FIB.map(L => G.priceLine({ price: d.p2 + (d.p1 - d.p2) * L, color: 'rgba(255,193,7,0.55)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: (L * 100).toFixed(1) + '%' })),
       hit: (d, P, x, y) => { let b = null; FIB.forEach(L => { const Y = P.y(d.p2 + (d.p1 - d.p2) * L); if (Y != null) b = Math.min(b == null ? Infinity : b, Math.abs(y - Y)); }); return b; },
-      name: (d, i) => `⑆ 피보 ${i + 1}`,
+      name: (d, i) => `⑆ ${tr('Fibonacci')} ${i + 1}`,
     },
     c: {
       pts: 3, legacy: true, preview: 'channel',
@@ -87,7 +90,7 @@
         const off = channelOffset(d), a = [P.x(d.t1), P.y(d.p1), P.x(d.t2), P.y(d.p2)], b = [a[0], P.y(d.p1 + off), a[2], P.y(d.p2 + off)];
         return nums(a) && nums(b) ? Math.min(segDist(x, y, ...a), segDist(x, y, ...b)) : null;
       },
-      name: (d, i) => `▱ 평행채널 ${i + 1}`,
+      name: (d, i) => `▱ ${tr('Parallel channel')} ${i + 1}`,
     },
     r: {
       pts: 2, legacy: true, preview: 'line',
@@ -101,7 +104,7 @@
         ctx.strokeStyle = c + 'd9'; ctx.lineWidth = Math.max(1, P.hr) * (d.w || 1); ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
       })],
       hit: (d, P, x, y) => { const a = [P.x(d.t1), P.x(d.t2), P.y(d.p1), P.y(d.p2)]; return nums(a) ? boxDist(x, y, Math.min(a[0], a[1]), Math.max(a[0], a[1]), Math.min(a[2], a[3]), Math.max(a[2], a[3])) : null; },
-      name: (d, i) => `▭ 박스 ${i + 1}`,
+      name: (d, i) => `▭ ${tr('Box')} ${i + 1}`,
     },
     x: {
       pts: 1, legacy: true, ask: 'text', label: true, labelRequired: true,
@@ -121,7 +124,7 @@
       labelOf: d => d.text,
       restyle: d => { if (d.label) d.text = d.label; },
     },
-    // ── 12-17 추가(많이 쓰는 순): 수직선 · 수평 레이 · 롱/숏 포지션 ──
+    // ── added 12-17: vertical line · horizontal ray · long/short position ──
     v: {
       pts: 1,
       from: ([a]) => ({ t: a.t }),
@@ -132,7 +135,7 @@
         ctx.beginPath(); ctx.moveTo(X, 0); ctx.lineTo(X, P.H); ctx.stroke();
       })],
       hit: (d, P, x) => { const X = P.x(d.t); return X == null ? null : Math.abs(x - X); },
-      name: (d, i) => `│ 수직 ${i + 1}`,
+      name: (d, i) => `│ ${tr('Vertical')} ${i + 1}`,
     },
     hr: {
       pts: 1, label: true,
@@ -145,11 +148,11 @@
         if (d.label) { ctx.fillStyle = d.color || YELLOW; ctx.font = `${Math.round(11 * P.vr)}px -apple-system,sans-serif`; ctx.fillText(d.label, X + 4 * P.hr, Y - 4 * P.vr); }
       })],
       hit: (d, P, x, y) => { const X = P.x(d.t), Y = P.y(d.p); if (X == null || Y == null) return null; return x >= X ? Math.abs(y - Y) : Math.hypot(x - X, y - Y); },
-      name: d => `→ 수평 레이 ${px(d.p)}`,
+      name: d => `→ ${tr('Horizontal ray {price}', { price: px(d.p) })}`,
     },
     pos: {
       pts: 3, preview: 'line',
-      // 클릭 = 진입 → 손절 → 목표(목표 클릭 시각까지 상자). 목표가 진입보다 위면 롱, 아래면 숏.
+      // clicks = entry → stop → target (the box ends at the time of the target click). Target above the entry = long, below = short.
       from: ([a, b, c]) => ({ t1: a.t, entry: a.p, stop: b.p, t2: tnum(c.t) > tnum(a.t) ? c.t : (tnum(b.t) > tnum(a.t) ? b.t : c.t), target: c.p }),
       ser: d => ({ t1: d.t1, t2: d.t2, entry: d.entry, stop: d.stop, target: d.target }),
       load: v => ({ t1: v.t1, t2: v.t2, entry: v.entry, stop: v.stop, target: v.target }),
@@ -163,9 +166,9 @@
         ctx.strokeStyle = '#d1d4dc'; ctx.lineWidth = Math.max(1, P.hr); ctx.beginPath(); ctx.moveTo(x1, ye); ctx.lineTo(x2, ye); ctx.stroke();
         const s = posStats(d), f = pct;
         ctx.font = `${Math.round(11 * P.vr)}px -apple-system,sans-serif`;
-        ctx.fillStyle = GREEN; ctx.fillText(`목표 ${f(s.tgtPct)}`, x1 + 4 * P.hr, yt + (yt < ye ? 13 : -4) * P.vr);
-        ctx.fillStyle = RED; ctx.fillText(`손절 ${f(s.stopPct)}`, x1 + 4 * P.hr, ys + (ys < ye ? 13 : -4) * P.vr);
-        ctx.fillStyle = '#d1d4dc'; ctx.fillText(`${s.side === 'long' ? '롱' : '숏'} 손익비 ${s.rr == null ? '— (손절 방향 오류)' : s.rr.toFixed(2)}`, x1 + 4 * P.hr, ye - 4 * P.vr);
+        ctx.fillStyle = GREEN; ctx.fillText(tr('Target {pct}', { pct: f(s.tgtPct) }), x1 + 4 * P.hr, yt + (yt < ye ? 13 : -4) * P.vr);
+        ctx.fillStyle = RED; ctx.fillText(tr('Stop {pct}', { pct: f(s.stopPct) }), x1 + 4 * P.hr, ys + (ys < ye ? 13 : -4) * P.vr);
+        ctx.fillStyle = '#d1d4dc'; ctx.fillText(`${s.side === 'long' ? tr('Long, risk/reward') : tr('Short, risk/reward')} ${s.rr == null ? `— (${tr('stop on the wrong side')})` : s.rr.toFixed(2)}`, x1 + 4 * P.hr, ye - 4 * P.vr);
       })],
       hit: (d, P, x, y) => {
         const x1 = P.x(d.t1); let x2 = P.x(d.t2); const ys = [P.y(d.entry), P.y(d.stop), P.y(d.target)];
@@ -174,7 +177,7 @@
         const ya = Math.min(...ys), yb = Math.max(...ys);
         return x >= x1 && x <= x2 && y >= ya && y <= yb ? 0 : boxDist(x, y, x1, x2, ya, yb);
       },
-      name: d => { const s = posStats(d); return `${s.side === 'long' ? '▲ 롱' : '▼ 숏'} 포지션 손익비 ${s.rr == null ? '—' : s.rr.toFixed(2)}`; },
+      name: d => { const s = posStats(d); return `${s.side === 'long' ? `▲ ${tr('Long position, risk/reward')}` : `▼ ${tr('Short position, risk/reward')}`} ${s.rr == null ? '—' : s.rr.toFixed(2)}`; },
     },
   };
 
@@ -183,7 +186,7 @@
     return d.p3 - (d.p1 + slope * (tnum(d.t3) - a));
   }
 
-  // 버튼 키 → (도구, 추가 옵션). 같은 도구를 여러 버튼이 쓴다(추세선·레이·연장선 = 't').
+  // button key → (tool, options). Several buttons can use one tool (trend line, ray, extended line = 't').
   const MODES = {
     h: { tool: 'h' }, hr: { tool: 'hr' }, v: { tool: 'v' }, t: { tool: 't' }, ray: { tool: 't', kind: 'ray' }, ext: { tool: 't', kind: 'extended' },
     c: { tool: 'c' }, f: { tool: 'f' }, r: { tool: 'r' }, x: { tool: 'x' }, pos: { tool: 'pos' },
@@ -193,7 +196,7 @@
   const styleOf = d => { const o = {}; STYLE_KEYS.forEach(k => { if (d[k]) o[k] = d[k]; }); return o; };
   const empty = () => { const o = {}; Object.keys(TOOLS).forEach(k => { o[k] = []; }); return o; };
 
-  /** 저장 형식(옛 형식과 같다: 옛 키는 빈 배열도 늘, 새 키는 그림이 있을 때만). 스타일은 편집했을 때만 붙는다. */
+  /** What is saved (the old format: old keys always, even empty; new keys only with a drawing). A style is there only after an edit. */
   function serialize(drawings) {
     const out = {};
     Object.keys(TOOLS).forEach(k => {
@@ -207,24 +210,24 @@
     });
     return out;
   }
-  /** 저장 값 → [{key, data, style}] (복원 순서 = 등록표 순서, 모르는 키는 건너뜀). */
+  /** Saved value → [{key, data, style}] (restored in the order of the registry, unknown keys skipped). */
   function restoreList(s) {
     const out = [];
     if (!s) return out;
     Object.keys(TOOLS).forEach(k => (s[k] || []).forEach(src => {
-      if (tag(k, src) == null) return;      // 읽을 수 없는 항목 하나가 나머지의 복원을 막지 않게
+      if (tag(k, src) == null) return;      // one unreadable entry must not keep the others from coming back
       out.push({ key: k, data: TOOLS[k].load(src), style: styleOf(src) });
     }));
     return out;
   }
-  const hasAny = s => !!s && Object.keys(TOOLS).some(k => !!s[k]);     // 옛 규칙: 키가 있으면(빈 배열이어도) 서버본을 쓴다
+  const hasAny = s => !!s && Object.keys(TOOLS).some(k => !!s[k]);     // old rule: a key that is there, even an empty list, means the server's copy is used
 
-  // 그림 하나의 이름표 = 도구 키 + 저장 형식의 글자(옛 모양도 지금 모양으로 고쳐 견준다). 모르는 도구·읽을 수 없는 항목 = null
+  // Tag of one drawing = tool key + its saved text (old shapes are brought to the present one before comparing). Unknown tool or unreadable entry = null
   const tag = (k, v) => { try { return k + '|' + JSON.stringify(serialize({ [k]: [Object.assign(TOOLS[k].load(v), styleOf(v))] })[k][0]); } catch (e) { return null; } };
   const tags = s => { const o = new Set(); Object.keys(s || {}).forEach(k => [].concat(s[k]).forEach(v => o.add(tag(k, v)))); o.delete(null); return o; };
-  /** 그림 목록 a 를 b 로 만든 변경 = {이름표: true(더함)·false(지움)}. 색을 바꾼 것 = 옛것을 지우고 새것을 더한 것. */
+  /** Changes that made list a into b = {tag: true (added) | false (removed)}. A changed colour = the old one removed, the new one added. */
   const diff = (a, b) => { const x = tags(a), y = tags(b), o = {}; x.forEach(t => { if (!y.has(t)) o[t] = false; }); y.forEach(t => { if (!x.has(t)) o[t] = true; }); return o; };
-  /** 저장본 s 에 변경 ops 를 입힌다(all = 먼저 모두 지움). ops 가 말하지 않은 것 — 다른 창이 그린 것·모르는 도구·읽을 수 없는 항목 — 은 그대로 둔다. */
+  /** Puts the changes ops onto the saved copy s (all = clears everything first). What ops does not mention stays: drawings of another window, unknown tools, unreadable entries. */
   const apply = (s, ops, all) => {
     const out = serialize({}), had = all ? new Set() : tags(s);
     if (!all) Object.keys(s || {}).forEach(k => { const left = [].concat(s[k]).filter(v => ops[tag(k, v)] !== false); if (left.length) out[k] = left; });
@@ -232,5 +235,5 @@
     return out;
   };
 
-  return { TOOLS, MODES, FIB, serialize, restoreList, hasAny, diff, apply, empty, styleOf, posStats, segDist, channelOffset, px, pct };
+  return Object.assign(API, { TOOLS, MODES, FIB, serialize, restoreList, hasAny, diff, apply, empty, styleOf, posStats, segDist, channelOffset, px, pct });
 });

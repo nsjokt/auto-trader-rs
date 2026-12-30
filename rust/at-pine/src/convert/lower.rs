@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 type R<A> = Result<A, Fail>;
-const NO_BOOL_NA: &str = "v6 의 bool 에는 na 가 없다";
+const NO_BOOL_NA: &str = "a bool of v6 has no na";
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty { Na, Bool, Int, Float, Str, Enum(String), Arr(Box<Ty>), Map(Box<Ty>, Box<Ty>), Obj(usize), Tup(Vec<Ty>), Void, /** 그림·못 옮긴 것 — 까닭은 bad 에 */ No }
 use Ty::*;
@@ -68,8 +68,8 @@ fn sigs(t: &'static str, orders: bool) -> Sigs {
 }
 static FNS: LazyLock<Sigs> = LazyLock::new(|| sigs(table::FNS, false));
 static ORDERS: LazyLock<Sigs> = LazyLock::new(|| sigs(table::ORDERS, true));
-static VARS: LazyLock<HashMap<&'static str, (char, &'static str, &'static str)>> = LazyLock::new(|| table::VARS.lines().filter(|l| !l.is_empty()).map(|l| { let (n, r) = l.split_once('=').expect("표"); let mut v = r.splitn(3, '|'); let mut x = || v.next().expect("표"); (n, (x().chars().next().expect("표"), x(), x())) }).collect());
-const DRAWN: &str = "버린 그림·색·알림의 값이 판단에 쓰임";
+static VARS: LazyLock<HashMap<&'static str, (char, &'static str, &'static str)>> = LazyLock::new(|| table::VARS.lines().filter(|l| !l.is_empty()).map(|l| { let (n, r) = l.split_once('=').expect("table"); let mut v = r.splitn(3, '|'); let mut x = || v.next().expect("table"); (n, (x().chars().next().expect("table"), x(), x())) }).collect());
+const DRAWN: &str = "the value of a dropped drawing, color or alert is used in the decision";
 const STRATEGY: [&str; 33] = ["title", "shorttitle", "overlay", "format", "precision", "scale", "pyramiding", "calc_on_order_fills", "calc_on_every_tick", "max_bars_back", "backtest_fill_limits_assumption", "default_qty_type", "default_qty_value", "initial_capital", "currency", "slippage", "commission_type", "commission_value", "process_orders_on_close", "close_entries_rule", "margin_long", "margin_short", "explicit_plot_zorder", "max_lines_count", "max_labels_count", "max_boxes_count", "calc_bars_count", "risk_free_rate", "use_bar_magnifier", "fill_orders_on_standard_ohlc", "max_polylines_count", "dynamic_requests", "behind_chart"];
 
 // ── 나무 훑기 ──
@@ -110,7 +110,7 @@ fn root(e: &X) -> Option<&str> { match &e.e { Ex::Name(n) => Some(n), Ex::Attr(a
 pub fn lower(tree: Vec<St>, version: u32) -> R<Low> {
     let mut l = Low { version, strategy: false, conf: vec![], vars: vec![], infos: vec![], funs: vec![Fun { name: "main".into(), obj: false, params: vec![], body: vec![], ret: None, key: vec![], stateful: true, looks: false }], calls: vec![], inputs: vec![], plots: vec![], secs: vec![], muts: vec![], drops: vec![], notes: vec![],
         defs: HashMap::new(), enums: HashMap::new(), types: HashMap::new(), fields: vec![vec![]], scopes: vec![HashMap::new()], outs: vec![vec![]], parents: vec![], loops: vec![], cur: 0, owner: 0, n: 0, lazy: false, assigned: HashSet::new(), heavy: HashSet::new(), hint: None, line: 0, base_loop: 0, depth0: 1, series: HashMap::new(), busy: vec![], declared: false };
-    l.var("체결기", Void, 0);
+    l.var("broker", Void, 0);
     each(&tree, &mut |_| {}, &mut |s| if let Sk::Assign { to, .. } = &s.k { if let Ex::Name(n) = &to.e { l.assigned.insert(n.clone()); } });
     // request.security 를 품은 함수는 부르는 자리에 풀어 쓴다
     loop {
@@ -128,23 +128,23 @@ pub fn lower(tree: Vec<St>, version: u32) -> R<Low> {
         l.line = s.line;
         match s.k {
             Sk::Fn { name, method, params, body } => { let k = l.busy.len() + l.defs.values().map(Vec::len).sum::<usize>(); l.defs.entry(name).or_default().push((k, params, body, method)) }
-            Sk::Import(s2) => return Err(Fail::new(s.line, format!("import — 남의 라이브러리: {s2}"))),
+            Sk::Import(s2) => return Err(Fail::new(s.line, format!("import — somebody else's library: {s2}"))),
             Sk::Enum { name, fields } => { l.enums.insert(name, fields); }
             Sk::Type { name, fields } => {
                 let k = l.funs.len();
                 l.funs.push(Fun { name: name.clone(), obj: true, params: vec![], body: vec![], ret: None, key: vec![], stateful: false, looks: false });
                 l.fields.push(vec![]);
                 l.types.insert(name, k);
-                for f in &fields { let ty = l.ty(f.ty.as_ref().expect("필드에는 형"))?; let v = l.var(&f.name, ty, k); (l.vars[v].param, l.vars[v].field) = (Some(k), true); l.funs[k].params.push(v) }
+                for f in &fields { let ty = l.ty(f.ty.as_ref().expect("a field has a type"))?; let v = l.var(&f.name, ty, k); (l.vars[v].param, l.vars[v].field) = (Some(k), true); l.funs[k].params.push(v) }
                 l.fields[k] = fields;
             }
             _ => l.stmt(&s)?,
         }
     }
-    if !l.declared { return Err(Fail::new(1, "indicator()·strategy() 가 없음(라이브러리는 옮기지 않는다)")) }
+    if !l.declared { return Err(Fail::new(1, "no indicator() or strategy() (libraries are not converted)")) }
     // 안 부른 함수 안의 모르는 이름도 막는다
     for (name, v) in l.defs.clone() { for (k, params, body, _) in v { if l.funs.iter().all(|f| f.name != format!("{name}_{k}")) && !l.heavy.contains(&name) { l.names(&name, &params, &body)? } } }
-    let b = l.outs.pop().expect("본문");
+    let b = l.outs.pop().expect("body");
     l.funs[0].body.extend(b);
     Ok(l)
 }
@@ -177,7 +177,7 @@ impl Low {
         v.kept = first == First::Keep;
         let n = format!("{name}_{k}");
         (v.place, v.h) = if top { (format!("g.{n}"), format!("g.h_{n}")) } else { (if first == First::Keep { format!("self.{n}") } else { n.clone() }, format!("self.h_{n}")) };
-        self.scopes.last_mut().expect("범위").insert(name.into(), k);
+        self.scopes.last_mut().expect("scope").insert(name.into(), k);
         k
     }
     fn find(&self, n: &str) -> Option<usize> { self.scopes.iter().rev().find_map(|s| s.get(n).copied()) }
@@ -187,11 +187,11 @@ impl Low {
         Ok(match t.name.as_str() {
             "int" => Int, "float" => Float, "bool" => Bool, "string" => Str,
             "array" => Arr(Box::new(match t.args.first() { Some(a) => self.ty(a)?, None => Float })),
-            "map" => match &t.args[..] { [k, a] => Map(Box::new(self.ty(k)?), Box::new(self.ty(a)?)), _ => return Err(Fail::new(self.line, "map 의 형")) },
+            "map" => match &t.args[..] { [k, a] => Map(Box::new(self.ty(k)?), Box::new(self.ty(a)?)), _ => return Err(Fail::new(self.line, "type of map")) },
             "matrix" | "color" | "line" | "label" | "box" | "table" | "linefill" | "polyline" | "chart.point" | "hline" | "plot" | "footprint" | "volume_row" => No,
             n if self.types.contains_key(n) => Obj(self.types[n]),
             n if self.enums.contains_key(n) => Enum(n.into()),
-            n => return Err(Fail::new(self.line, format!("모르는 형 {n}"))),
+            n => return Err(Fail::new(self.line, format!("unknown type {n}"))),
         })
     }
 
@@ -204,7 +204,7 @@ impl Low {
         let mut e = self.e(ty, code);
         for o in of { e.d.add(&o.d) }
         e.konst = of.iter().all(|o| o.konst) && !e.code.contains("g.") && !e.code.contains("self.");
-        if e.ty == No && e.d.bad.is_none() { e.d.bad = Some(Fail::new(self.line, "형이 안 맞음")) }
+        if e.ty == No && e.d.bad.is_none() { e.d.bad = Some(Fail::new(self.line, "the types do not fit")) }
         e
     }
     /// 못 옮긴 것: 인자의 효과는 잃어버린다고 적는다.
@@ -219,7 +219,7 @@ impl Low {
             (Arr(a), Arr(_)) if **a == Na => Exp { ty: to.clone(), ..e },
             (Arr(a), Arr(b)) if a.num() && b.num() => Exp { ty: to.clone(), ..e },
             (Tup(a), Tup(b)) if a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || *a == Na || a.num() && b.num()) => Exp { ty: to.clone(), ..e },
-            _ => { let why = format!("형이 안 맞음: {:?} 자리에 {:?}", to, e.ty); let e = self.mark(e, why); Exp { ty: No, ..e } }
+            _ => { let why = format!("the types do not fit: {:?} expected, found {:?}", to, e.ty); let e = self.mark(e, why); Exp { ty: No, ..e } }
         }
     }
     /// 두 갈래의 형을 하나로.
@@ -232,7 +232,7 @@ impl Low {
     fn state(&mut self, e: &mut Exp, ty: &str) -> String {
         let n = format!("s{}", self.id());
         e.d.state.push((n.clone(), ty.into()));
-        if self.loops.len() > self.base_loop && e.d.bad.is_none() { e.d.bad = Some(Fail::new(self.line, "반복문 안에서 과거를 쌓는 함수")) }
+        if self.loops.len() > self.base_loop && e.d.bad.is_none() { e.d.bad = Some(Fail::new(self.line, "a function that builds up history inside a loop")) }
         self.funs[self.owner].stateful = true;
         format!("self.{n}")
     }
@@ -264,7 +264,7 @@ impl Low {
             Kind::Break | Kind::Continue => i.of_loop = self.loops.last().copied(),
         }
         for m in i.d.muts.clone() { self.muts.push((m, id)) }
-        self.outs.last_mut().expect("자리").push(Stm { id, k });
+        self.outs.last_mut().expect("slot").push(Stm { id, k });
     }
     /// 갈래 하나: 새 범위에서 문들을 낮춘다.
     fn block(&mut self, parent: usize, b: &[St], to: Option<usize>, pre: impl FnOnce(&mut Self) -> R<()>) -> R<Vec<Stm>> {
@@ -275,7 +275,7 @@ impl Low {
         self.body(b, to)?;
         self.scopes.pop();
         self.parents.pop();
-        Ok(self.outs.pop().expect("자리"))
+        Ok(self.outs.pop().expect("slot"))
     }
     /// 마지막 문의 값을 to 에 넣으며.
     fn body(&mut self, b: &[St], to: Option<usize>) -> R<()> {
@@ -291,7 +291,7 @@ impl Low {
         }
         Ok(())
     }
-    fn give(&mut self, line: u32, name: &str, t: usize) { let id = self.open(line); let v = self.find(name).expect("방금 선언"); let e = self.read(v); self.set(id, t, e, First::No) }
+    fn give(&mut self, line: u32, name: &str, t: usize) { let id = self.open(line); let v = self.find(name).expect("just declared"); let e = self.read(v); self.set(id, t, e, First::No) }
     /// t ← e. t 의 형이 아직 없으면 여기서 정한다.
     fn set(&mut self, id: usize, t: usize, mut e: Exp, first: First) {
         if e.ty == Void { let code = std::mem::take(&mut e.code); if self.vars[t].ty == Na { self.vars[t].ty = Void } return self.act(id, Exp { code, ..e }) }
@@ -302,7 +302,7 @@ impl Low {
         if now == Na || matches!(now, Tup(_)) || ty == Float && now == Int || ty == No && self.vars[t].param.is_none() { self.vars[t].ty = ty.clone() }
         let e = if first == First::Let && e.ty == Na { e } else { self.cast(e, &ty) };
         for r in e.refs.clone() { self.join(r, t) }
-        let e = if e.slice { self.mark(e, "array.slice 의 결과를 변수에 담음(원본과 자리를 나눠 가진다)") } else { e };
+        let e = if e.slice { self.mark(e, "the result of array.slice is kept in a variable (it shares its elements with the original)") } else { e };
         self.close(id, Kind::Set(t, e, first));
     }
     /// 값을 안 쓰는 문.
@@ -322,15 +322,15 @@ impl Low {
                 let ty = match ty { Some(t) => self.ty(t)?, None => Na };
                 let first = if *mode == Mode::Plain { First::Let } else { First::Keep };
                 if let Ex::Block(b) = &val.e {
-                    if first == First::Keep { return Err(Fail::new(s.line, "var 의 첫 값이 if·switch·for 구조")) }
+                    if first == First::Keep { return Err(Fail::new(s.line, "the first value of a var is an if, switch or for")) }
                     let id = self.open(s.line);
                     // 갈래 안에서는 아직 안 보이는 이름이다
                     let t = self.declare(name, ty, First::Let);
-                    let hid = self.scopes.last_mut().expect("범위").remove(name);
+                    let hid = self.scopes.last_mut().expect("scope").remove(name);
                     let e = self.k(Na, "Na::na()");
                     self.close(id, Kind::Set(t, e, First::Let));
                     self.control(b, Some(t))?;
-                    self.scopes.last_mut().expect("범위").insert(name.clone(), hid.expect("방금 선언"));
+                    self.scopes.last_mut().expect("scope").insert(name.clone(), hid.expect("just declared"));
                     return Ok(());
                 }
                 self.hint = Some(name.clone());
@@ -338,8 +338,8 @@ impl Low {
                 let e = self.expr(val)?;
                 self.hint = None;
                 self.line = s.line;
-                let e = if *mode == Mode::Varip { self.mark(e, "varip(봉 안에서 바뀌는 값)") } else { e };
-                let e = if e.ty == Void { self.mark(Exp { ty: No, ..e }, "값이 없는 함수의 값을 씀") } else { e };
+                let e = if *mode == Mode::Varip { self.mark(e, "varip (a value that changes inside the bar)") } else { e };
+                let e = if e.ty == Void { self.mark(Exp { ty: No, ..e }, "uses the value of a function that has none") } else { e };
                 let e = if self.version >= 6 && ty == Bool && e.ty == Na { self.mark(e, NO_BOOL_NA) } else { e };
                 let e = if ty == Na { e } else { let t = self.cast(e.clone(), &ty); if ty == No && e.ty == Na { self.bad(DRAWN) } else { t } };
                 let t = self.declare(name, ty, first);
@@ -358,7 +358,7 @@ impl Low {
                     self.read(t)
                 } else { id = self.open(s.line); self.expr(val)? };
                 let tys: Vec<Ty> = match &e.ty { Tup(v) if v.len() >= names.len() => v.clone(), _ => vec![No; names.len()] };
-                let e = if matches!(e.ty, Tup(_)) { e } else { self.mark(e, "묶음이 아닌 것을 [a, b] 로 받음") };
+                let e = if matches!(e.ty, Tup(_)) { e } else { self.mark(e, "[a, b] takes something that is not a tuple") };
                 let mut vs = vec![];
                 for (n, t) in names.iter().zip(tys) {
                     if n == "_" { vs.push(None); continue }
@@ -371,10 +371,10 @@ impl Low {
             }
             Sk::Assign { to, op, val } => {
                 let bin = op.trim_end_matches('=');
-                let val = if bin == ":" { val.clone() } else { X { e: Ex::Bin(["+", "-", "*", "/", "%"].into_iter().find(|o| *o == bin).expect("대입 기호"), Box::new(to.clone()), Box::new(val.clone())), line: s.line } };
+                let val = if bin == ":" { val.clone() } else { X { e: Ex::Bin(["+", "-", "*", "/", "%"].into_iter().find(|o| *o == bin).expect("assignment sign"), Box::new(to.clone()), Box::new(val.clone())), line: s.line } };
                 match &to.e {
                     Ex::Name(n) => {
-                        let Some(v) = self.find(n) else { return Err(Fail::new(s.line, format!("선언 안 된 이름 {n}"))) };
+                        let Some(v) = self.find(n) else { return Err(Fail::new(s.line, format!("undeclared name {n}"))) };
                         if let Ex::Block(b) = &val.e {
                             let id = self.open(s.line);
                             let t = self.declare("__t", Na, First::Let);
@@ -388,7 +388,7 @@ impl Low {
                         }
                         let id = self.open(s.line);
                         let e = self.expr(&val)?;
-                        let e = if self.vars[v].owner != self.owner { self.mark(e, "함수 안에서 바깥 변수를 바꿈") } else { e };
+                        let e = if self.vars[v].owner != self.owner { self.mark(e, "a function changes a variable outside it") } else { e };
                         let e = if self.version >= 6 && self.vars[v].ty == Bool && e.ty == Na { self.mark(e, NO_BOOL_NA) } else { e };
                         self.set(id, v, e, First::No);
                     }
@@ -397,7 +397,7 @@ impl Low {
                         let e = self.expr(&val)?;
                         let o = self.expr(o)?;
                         let Obj(t) = o.ty else { let b = self.lose(&[e, o], DRAWN); self.act(id, Exp { ty: Void, ..b }); return Ok(()) };
-                        let Some(fv) = self.field(t, f) else { return Err(Fail::new(s.line, format!("형 {} 에 없는 필드 {f}", self.funs[t].name))) };
+                        let Some(fv) = self.field(t, f) else { return Err(Fail::new(s.line, format!("type {} has no field {f}", self.funs[t].name))) };
                         let ty = self.vars[fv].ty.clone();
                         if ty.has_no() { for c in e.d.calls { self.calls[c].lost = true } return Ok(()) }
                         let e = self.cast(e, &ty);
@@ -406,13 +406,13 @@ impl Low {
                         x.d.writes.push(fv);
                         self.act(id, x);
                     }
-                    _ => return Err(Fail::new(s.line, "변수나 필드가 아닌 것에 대입")),
+                    _ => return Err(Fail::new(s.line, "assigns to something that is neither a variable nor a field")),
                 }
             }
             Sk::If { .. } | Sk::Switch { .. } | Sk::For { .. } | Sk::ForIn { .. } | Sk::While { .. } => self.control(s, None)?,
             Sk::Break | Sk::Continue => { let id = self.open(s.line); self.close(id, if matches!(s.k, Sk::Break) { Kind::Break } else { Kind::Continue }) }
             Sk::Expr(x) => { let id = self.open(s.line); let e = self.expr(x)?; self.act(id, e) }
-            Sk::Fn { .. } | Sk::Type { .. } | Sk::Enum { .. } | Sk::Import(_) => return Err(Fail::new(s.line, "블록 안의 정의")),
+            Sk::Fn { .. } | Sk::Type { .. } | Sk::Enum { .. } | Sk::Import(_) => return Err(Fail::new(s.line, "a definition inside a block")),
         }
         Ok(())
     }
@@ -424,7 +424,7 @@ impl Low {
                 let c = self.expr(c)?;
                 let c = self.cast(c, &Bool);
                 let a = self.block(id, a, to, |_| Ok(()))?;
-                let b = if let [St { k: Sk::If { .. }, .. }] = &b[..] { self.parents.push(id); self.scopes.push(HashMap::new()); self.outs.push(vec![]); self.control(&b[0], to)?; self.scopes.pop(); self.parents.pop(); self.outs.pop().expect("자리") } else { self.block(id, b, to, |_| Ok(()))? };
+                let b = if let [St { k: Sk::If { .. }, .. }] = &b[..] { self.parents.push(id); self.scopes.push(HashMap::new()); self.outs.push(vec![]); self.control(&b[0], to)?; self.scopes.pop(); self.parents.pop(); self.outs.pop().expect("slot") } else { self.block(id, b, to, |_| Ok(()))? };
                 self.close(id, Kind::If(c, a, b));
             }
             Sk::Switch { on, arms } => {
@@ -446,7 +446,7 @@ impl Low {
                 let id = self.open(s.line);
                 let e = self.expr(over)?;
                 let tys = match (&e.ty, names.len()) { (Arr(a), 1) => vec![(**a).clone()], (Arr(a), 2) => vec![Int, (**a).clone()], (Map(k, a), 2) => vec![(**k).clone(), (**a).clone()], _ => vec![No; names.len()] };
-                let e = if matches!(e.ty, Arr(_) | Map(..)) { e } else { self.mark(e, "배열·맵이 아닌 것을 for … in 으로 돎") };
+                let e = if matches!(e.ty, Arr(_) | Map(..)) { e } else { self.mark(e, "for … in over something that is neither an array nor a map") };
                 self.loops.push(id);
                 let mut vs = vec![];
                 let why = e.d.bad.clone();
@@ -482,7 +482,7 @@ impl Low {
         self.arms(on, rest, to, line)?;
         self.scopes.pop();
         self.parents.pop();
-        let b = self.outs.pop().expect("자리");
+        let b = self.outs.pop().expect("slot");
         self.close(id, Kind::If(c, a, b));
         Ok(())
     }
@@ -503,10 +503,10 @@ impl Low {
             Ex::Name(n) if n == "na" && self.find(n).is_none() => self.k(Na, "Na::na()"),
             Ex::Name(n) => match self.find(n) { Some(v) => self.read(v), None => self.builtin(n)? },
             Ex::Attr(o, f) => {
-                if let Some(r) = root(o) { if self.find(r).is_none() { let n = dotted(x).expect("이름"); return self.builtin(&n) } }
+                if let Some(r) = root(o) { if self.find(r).is_none() { let n = dotted(x).expect("name"); return self.builtin(&n) } }
                 let o = self.expr(o)?;
                 let Obj(t) = o.ty else { return Ok(self.lose(&[o], DRAWN)) };
-                let Some(v) = self.field(t, f) else { return Err(Fail::new(x.line, format!("형 {} 에 없는 필드 {f}", self.funs[t].name))) };
+                let Some(v) = self.field(t, f) else { return Err(Fail::new(x.line, format!("type {} has no field {f}", self.funs[t].name))) };
                 let ty = self.vars[v].ty.clone();
                 if ty.has_no() { return Ok(self.lose(&[o], DRAWN)) }
                 let mut e = self.mix(ty.clone(), format!("{}.get(|o_| o_.{}{})", bare(&o.code), safe(f), if ty.shared() { ".clone()" } else { "" }), &[&o]);
@@ -521,7 +521,7 @@ impl Low {
                 let a = self.expr(a)?;
                 match *op {
                     "not" => { let a = self.cast(a, &Bool); self.mix(a.ty.clone(), format!("!({})", a.code), &[&a]) }
-                    _ if !a.ty.num() => { let b = self.mark(a, "수가 아닌 것의 부호"); Exp { ty: No, ..b } }
+                    _ if !a.ty.num() => { let b = self.mark(a, "a sign on something that is not a number"); Exp { ty: No, ..b } }
                     "-" => { let (ty, c) = if a.ty == Na { (Float, "NAN".into()) } else { (a.ty.clone(), a.code.clone()) }; self.mix(ty, format!("(-{c})"), &[&a]) }
                     _ => a,
                 }
@@ -543,7 +543,7 @@ impl Low {
                 e.refs = v.iter().flat_map(|e| e.refs.clone()).collect();
                 e
             }
-            Ex::Block(_) => return Err(Fail::new(x.line, "이 자리의 if·switch·for 값")),
+            Ex::Block(_) => return Err(Fail::new(x.line, "the value of an if, switch or for in this place")),
         })
     }
     /// 늘 계산되지는 않는 자리의 식.
@@ -564,12 +564,12 @@ impl Low {
                 if a.ty.num() && b.ty.num() { return self.mix(Bool, format!("{f}({}, {})", num(&a), num(&b)), &[&a, &b]) }
                 if a.ty == Na || b.ty == Na || a.ty == b.ty && (strs(&a.ty) || a.ty == Bool) {
                     let (x, y) = if a.ty == Na { (y, x) } else { (x, y) };
-                    if a.ty == Bool && b.ty == Na || a.ty == Na && b.ty == Bool || a.ty.shared() || b.ty.shared() { let e = self.mix(Bool, "false".into(), &[&a, &b]); return self.mark(e, "na 와의 비교") }
+                    if a.ty == Bool && b.ty == Na || a.ty == Na && b.ty == Bool || a.ty.shared() || b.ty.shared() { let e = self.mix(Bool, "false".into(), &[&a, &b]); return self.mark(e, "a comparison with na") }
                     return self.mix(Bool, format!("({x} {op} {y})"), &[&a, &b]);
                 }
                 let e = self.mix(No, "()".into(), &[]);
                 let mut e = Exp { ty: No, ..e };
-                e.d.bad = Some(Fail::new(self.line, format!("형이 다른 비교: {:?} · {:?}", a.ty, b.ty)));
+                e.d.bad = Some(Fail::new(self.line, format!("a comparison of different types: {:?} · {:?}", a.ty, b.ty)));
                 e
             }
             "<" | ">" | "<=" | ">=" if a.ty.num() && b.ty.num() => { let f = match op { "<" => "lt", ">" => "gt", "<=" => "le", _ => "ge" }; self.mix(Bool, format!("{f}({}, {})", num(&a), num(&b)), &[&a, &b]) }
@@ -580,7 +580,7 @@ impl Low {
                 if op == "/" && int && self.version < 6 && a.konst && b.konst { return self.mix(Int, format!("f64::trunc({x} / {y})"), &[&a, &b]) }
                 self.mix(if int && op != "/" { Int } else { Float }, format!("({x} {op} {y})"), &[&a, &b])
             }
-            _ => { let e = self.mix(No, "()".into(), &[&a, &b]); self.mark(Exp { d: Deps { bad: None, ..e.d }, ..e }, format!("{op} 의 양쪽 형: {:?} · {:?}", a.ty, b.ty)) }
+            _ => { let e = self.mix(No, "()".into(), &[&a, &b]); self.mark(Exp { d: Deps { bad: None, ..e.d }, ..e }, format!("the types on both sides of {op}: {:?} · {:?}", a.ty, b.ty)) }
         }
     }
     fn field(&self, t: usize, f: &str) -> Option<usize> { self.funs[t].params.iter().copied().find(|v| self.vars[*v].name == f) }
@@ -603,12 +603,12 @@ impl Low {
         let kc = num(k);
         if self.vars[v].konst.is_some() { let e = self.read(v); return Ok(self.past_of_const(e, k)) }
         let now = self.read(v);
-        if now.ty.shared() || matches!(now.ty, Tup(_)) { let e = self.mix(No, "()".into(), &[&now]); return Ok(self.mark(e, "배열·객체의 과거")) }
+        if now.ty.shared() || matches!(now.ty, Tup(_)) { let e = self.mix(No, "()".into(), &[&now]); return Ok(self.mark(e, "the history of an array or an object")) }
         let mut e = self.mix(now.ty.clone(), String::new(), &[&now, k]);
         let kc = if self.vars[v].owner == 0 && self.vars[v].kept { self.back(&mut e, &kc) } else { kc };
         e.code = early(&kc, |k| format!("{}.at(g.cx.bar_index, || {}, {k})", self.vars[v].h, now.code));
         e.d.hist.push(v);
-        if self.vars[v].in_loop { e = self.mark(e, "반복문 안에서 선언한 변수의 과거") }
+        if self.vars[v].in_loop { e = self.mark(e, "the history of a variable declared inside a loop") }
         self.funs[self.owner].stateful |= self.vars[v].owner == self.owner && self.owner != 0;
         Ok(e)
     }
@@ -620,7 +620,7 @@ impl Low {
         let v = match &a.e {
             Ex::Name(n) if self.find(n).is_some() => self.find(n),
             Ex::Name(_) | Ex::Attr(..) if root(a).is_some_and(|r| self.find(r).is_none()) => {
-                let n = dotted(a).expect("이름");
+                let n = dotted(a).expect("name");
                 let e = self.builtin(&n)?;
                 if e.konst || e.ty == No { return Ok(e) }
                 match VARS.get(n.as_str()) {
@@ -643,7 +643,7 @@ impl Low {
             if !x.konst && !x.ty.shared() && !matches!(x.ty, No | Na | Tup(_)) {
                 let v = self.declare("always_", x.ty.clone(), First::Let);
                 self.close(id, Kind::Set(v, x, First::Let));
-                self.scopes.last_mut().expect("범위").remove("always_");
+                self.scopes.last_mut().expect("scope").remove("always_");
                 self.cur = cur;
                 return self.past_of(v, &k);
             }
@@ -651,7 +651,7 @@ impl Low {
         }
         let x = self.expr(a)?;
         if x.konst || x.ty == No { return Ok(self.past_of_const(x, &k)) }
-        if x.ty.shared() || matches!(x.ty, Tup(_)) { let e = self.mix(No, "()".into(), &[&x]); return Ok(self.mark(e, "배열·객체의 과거")) }
+        if x.ty.shared() || matches!(x.ty, Tup(_)) { let e = self.mix(No, "()".into(), &[&x]); return Ok(self.mark(e, "the history of an array or an object")) }
         let mut e = self.mix(x.ty.clone(), String::new(), &[&x, &k]);
         let s = self.state(&mut e, &format!("Ser<{}>", rust(&x.ty, &self.funs)));
         e.code = format!("{{ let x_ = {}; let k_ = {kc}; {s}.step(g.cx.bar_index, x_, k_) }}", x.code);
@@ -679,13 +679,13 @@ impl Low {
             return Ok(e);
         }
         if let Some((e, f)) = n.split_once('.') {
-            if let Some(v) = self.enums.get(e) { if v.iter().any(|x| x == f) { return Ok(self.k(Enum(e.into()), format!("{n:?}"))) } return Err(Fail::new(self.line, format!("enum {e} 에 없는 {f}"))) }
+            if let Some(v) = self.enums.get(e) { if v.iter().any(|x| x == f) { return Ok(self.k(Enum(e.into()), format!("{n:?}"))) } return Err(Fail::new(self.line, format!("enum {e} has no {f}"))) }
             match n { "barmerge.gaps_on" | "barmerge.lookahead_on" => return Ok(self.k(Bool, "true")), "barmerge.gaps_off" | "barmerge.lookahead_off" => return Ok(self.k(Bool, "false")), _ => {} }
             if e == "currency" { return Ok(self.k(Str, format!("{f:?}"))) }
             if table::DRAW_NS.contains(&e) { return Ok(self.bad(DRAWN)) }
         }
         if let Some(why) = table::known_unsupported(n) { return Ok(self.bad(format!("{n}: {why}"))) }
-        Err(Fail::new(self.line, format!("모르는 이름 {n}")))
+        Err(Fail::new(self.line, format!("unknown name {n}")))
     }
 
     // ── 함수 부르기 ──
@@ -699,7 +699,7 @@ impl Low {
             if var.is_some() && !ns || root(o).is_none() { return self.method(o, m, args) }
             if let Some((t, m)) = full.as_deref().and_then(|n| n.split_once('.')) { if let Some(k) = self.types.get(t).copied() { return self.make(k, m, args) } }
         }
-        let Some(name) = dotted(f) else { return Err(Fail::new(self.line, "부를 수 없는 식")) };
+        let Some(name) = dotted(f) else { return Err(Fail::new(self.line, "an expression that cannot be called")) };
         if self.defs.contains_key(&name) { let a = self.args(args)?; return self.user(&name, a, args) }
         if name.starts_with("input") && (name == "input" || name.starts_with("input.")) { return self.input(&name, hint, args) }
         match name.as_str() {
@@ -707,21 +707,21 @@ impl Low {
             "request.security" => return self.security(args),
             "na" => {
                 let a = self.args(args)?;
-                let [(_, x)] = &a[..] else { return Err(Fail::new(self.line, "na() 의 인자")) };
+                let [(_, x)] = &a[..] else { return Err(Fail::new(self.line, "the argument of na()")) };
                 if x.ty == No { let l = self.lose(&[x.clone()], DRAWN); return Ok(l) }
-                if x.ty == Bool { let e = self.mix(Bool, "false".into(), &[x]); return Ok(self.mark(e, "bool 의 na()")) }
+                if x.ty == Bool { let e = self.mix(Bool, "false".into(), &[x]); return Ok(self.mark(e, "na() of a bool")) }
                 return Ok(match x.ty { Na => self.k(Bool, "true"), Int | Float => self.mix(Bool, format!("na({})", x.code), &[x]), _ => self.mix(Bool, format!("{}.is_na()", bare(&x.code)), &[x]) });
             }
             "math.max" | "math.min" | "math.avg" => {
                 let a = self.args(args)?;
                 let whole = name != "math.avg" && a.iter().all(|a| a.1.ty == Int);
                 let a: Vec<Exp> = a.into_iter().map(|a| self.cast(a.1, &Float)).collect();
-                if a.is_empty() { return Err(Fail::new(self.line, format!("{name} 의 인자"))) }
+                if a.is_empty() { return Err(Fail::new(self.line, format!("the arguments of {name}"))) }
                 let ty = if a.iter().any(|e| e.ty == No) { No } else if whole { Int } else { Float };
                 return Ok(self.mix(ty, format!("{}(&[{}])", &name[5..], a.iter().map(num).collect::<Vec<_>>().join(", ")), &a.iter().collect::<Vec<_>>()));
             }
             "timestamp" if args.len() == 1 => {
-                if let Ex::Str(s) = &args[0].1.e { return match crate::rt::date_text(s) { Some(t) => Ok(self.k(Int, format!("{t:?}"))), None => Ok(self.bad(format!("못 읽는 날짜 {s:?}"))) } }
+                if let Ex::Str(s) = &args[0].1.e { return match crate::rt::date_text(s) { Some(t) => Ok(self.k(Int, format!("{t:?}"))), None => Ok(self.bad(format!("a date that cannot be read {s:?}"))) } }
             }
             "runtime.error" => { self.drops.push((name, self.line)); let a = self.args(args)?; let a: Vec<Exp> = a.into_iter().map(|a| a.1).collect(); let e = self.lose(&a, DRAWN); return Ok(Exp { ty: Void, ..e }) }
             _ => {}
@@ -736,7 +736,7 @@ impl Low {
             return Ok(self.mix(Arr(Box::new(ty)), format!("Arr::from(vec![{}])", a.iter().map(|e| e.code.as_str()).collect::<Vec<_>>().join(", ")), &a.iter().collect::<Vec<_>>())).map(|e| Exp { konst: false, ..e });
         }
         if name == "map.new" {
-            let [k, v] = generic else { return Err(Fail::new(self.line, "map.new 의 형")) };
+            let [k, v] = generic else { return Err(Fail::new(self.line, "type of map.new")) };
             let (k, v) = (self.ty(k)?, self.ty(v)?);
             if k.has_no() || v.has_no() { return Ok(self.bad(DRAWN)) }
             return Ok(self.e(Map(Box::new(k), Box::new(v)), "Map::new()"));
@@ -746,7 +746,7 @@ impl Low {
         if name.starts_with("strategy.") && ORDERS.contains_key(name.as_str()) {
             let when = a.iter().position(|x| x.0.as_deref() == Some("when")).map(|k| a.remove(k).1);
             let mut e = self.table(&name, &ORDERS[name.as_str()], a)?;
-            if e.ty == No { e.d.bad.get_or_insert(Fail::new(self.line, format!("{name} 의 인자"))); }
+            if e.ty == No { e.d.bad.get_or_insert(Fail::new(self.line, format!("the arguments of {name}"))); }
             if let Some(w) = when { let w = self.cast(w, &Bool); e = self.mix(Void, format!("if {} {{ {} }}", w.code, e.code), &[&w, &e]) }
             e.ty = Void;
             e.d.writes.push(BK);
@@ -754,7 +754,7 @@ impl Low {
         }
         if let Some(s) = FNS.get(name.as_str()) { return self.table(&name, s, a) }
         let a: Vec<Exp> = a.into_iter().map(|a| a.1).collect();
-        if let Some((e, "tostring")) = name.split_once('.') { if e == "str" { return Ok(self.lose(&a, "글 서식")) } }
+        if let Some((e, "tostring")) = name.split_once('.') { if e == "str" { return Ok(self.lose(&a, "text formatting")) } }
         let ns = name.split('.').next().unwrap_or("");
         if table::DRAW_FN.contains(&name.as_str()) || name.contains('.') && table::DRAW_NS.contains(&ns) {
             if !name.starts_with("color") { self.drops.push((name, self.line)) }
@@ -763,19 +763,19 @@ impl Low {
         // 부르는 것만으로 결과가 달라지는 것은 값을 안 써도 버리지 못한다
         if let Some(why) = table::known_unsupported(&name).filter(|_| name.starts_with("strategy.risk.") || name.starts_with("array.")) { return Err(Fail::new(self.line, format!("{name}: {why}"))) }
         if let Some(why) = table::known_unsupported(&name) { return Ok(self.lose(&a, &format!("{name}: {why}"))) }
-        Err(Fail::new(self.line, format!("모르는 함수 {name}")))
+        Err(Fail::new(self.line, format!("unknown function {name}")))
     }
     fn args(&mut self, args: &[(Option<String>, X)]) -> R<Vec<(Option<String>, Exp)>> { args.iter().map(|(k, x)| Ok((k.clone(), self.expr(x)?))).collect() }
     /// 표에 있는 함수.
     fn table(&mut self, name: &str, sigs: &[Sig], args: Vec<(Option<String>, Exp)>) -> R<Exp> {
         let v6 = self.version >= 6;
         let fits = |t: &Ty, c: char, el: &Ty| matches!(t, No | Na) || match c { 'f' => t.num(), 'b' => *t == Bool || !v6 && t.num(), 's' | 'k' => *t == Str, 'a' => matches!(t, Arr(_)), 'A' => matches!(t, Arr(a) if a.num() || **a == No), 'B' => matches!(t, Arr(a) if **a == Bool), 'S' => matches!(t, Arr(a) if **a == Str), 'e' => t == el || t.num() && el.num() || *el == No, _ => true };
-        let mut why = format!("{name}: 인자가 맞지 않음");
+        let mut why = format!("{name}: the arguments do not fit");
         for s in sigs {
             let mut got: Vec<Option<&Exp>> = vec![None; s.params.len()];
             let mut ok = true;
             for (i, (k, e)) in args.iter().enumerate() {
-                let p = match k { None => i, Some(k) => match s.params.iter().position(|p| p.0 == *k) { Some(p) => p, None if s.ret == "o" && table::COMMENT.contains(&k.as_str()) => continue, None => { ok = false; why = format!("{name}: 모르는 인자 {k}"); break } } };
+                let p = match k { None => i, Some(k) => match s.params.iter().position(|p| p.0 == *k) { Some(p) => p, None if s.ret == "o" && table::COMMENT.contains(&k.as_str()) => continue, None => { ok = false; why = format!("{name}: unknown argument {k}"); break } } };
                 if p >= got.len() || got[p].is_some() { ok = false; break }
                 got[p] = Some(e);
             }
@@ -791,10 +791,10 @@ impl Low {
             return Ok(self.fill(name, s, a, el));
         }
         if args.iter().any(|a| a.1.ty == No) { let a: Vec<Exp> = args.into_iter().map(|a| a.1).collect(); let w = a.iter().find_map(|e| e.d.bad.clone()); let mut e = self.lose(&a, DRAWN); if w.is_some() { e.d.bad = w } return Ok(e) }
-        if why.contains("모르는 인자") { return Err(Fail::new(self.line, why)) }
+        if why.contains("unknown argument") { return Err(Fail::new(self.line, why)) }
         let t: Vec<String> = args.iter().map(|a| format!("{:?}", a.1.ty)).collect();
         let a: Vec<Exp> = args.into_iter().map(|a| a.1).collect();
-        Ok(self.lose(&a, &format!("{why}({})", t.join(", "))))
+        Ok(self.lose(&a, &format!("{why} — {}", t.join(", "))))
     }
     fn fill(&mut self, name: &str, s: &Sig, a: Vec<(&String, char, Exp)>, el: Ty) -> Exp {
         let used: Vec<&(&String, char, Exp)> = a.iter().filter(|x| x.1 != 'c').collect();
@@ -808,13 +808,13 @@ impl Low {
         if matches!(e.ty, Arr(_)) { if let Some(x) = used.first() { if mutates || slice { e.refs.clone_from(&x.2.refs) } } }
         e.slice = slice;
         if s.code.contains("g.bk") { e.d.reads.push(BK) }
-        // 서식은 "#.##" 꼴의 글만
-        if let Some(x) = used.iter().find(|x| x.1 == 'k') { let f = x.2.code.trim_matches('"'); if !x.2.konst || f.is_empty() || !f.chars().all(|c| "#0.".contains(c)) { return self.mark(e, "글 서식") } }
+        // only formats like "#.##"
+        if let Some(x) = used.iter().find(|x| x.1 == 'k') { let f = x.2.code.trim_matches('"'); if !x.2.konst || f.is_empty() || !f.chars().all(|c| "#0.".contains(c)) { return self.mark(e, "text formatting") } }
         // 상태
         let (mut code, mut from) = (s.code.clone(), 0);
         while let Some(p) = code[from..].find('@') {
             let p = p + from;
-            let end = p + code[p..].find('.').expect("표");
+            let end = p + code[p..].find('.').expect("table");
             let st = self.state(&mut e, &format!("ta::{}", &code[p + 1..end]));
             code.replace_range(p..end, &st);
             from = p + st.len();
@@ -838,7 +838,7 @@ impl Low {
     fn map(&mut self, m: &str, a: Vec<Exp>) -> R<Exp> {
         let Some(Map(k, v)) = a.first().map(|e| e.ty.clone()) else { return Ok(self.lose(&a, DRAWN)) };
         let (want, ty): (&[&Ty], Ty) = match m { "put" => (&[&k, &v], (*v).clone()), "get" | "remove" => (&[&k], (*v).clone()), "contains" => (&[&k], Bool), "size" => (&[], Int), "clear" => (&[], Void), "keys" => (&[], Arr(k.clone())), "values" => (&[], Arr(v.clone())), _ => return Ok(self.lose(&a, &format!("map.{m}"))) };
-        if a.len() != want.len() + 1 { return Err(Fail::new(self.line, format!("map.{m} 의 인자"))) }
+        if a.len() != want.len() + 1 { return Err(Fail::new(self.line, format!("the arguments of map.{m}"))) }
         let a: Vec<Exp> = a.into_iter().enumerate().map(|(i, e)| if i == 0 { e } else { self.cast(e, want[i - 1]) }).collect();
         let code = format!("{{ let m_ = {}; {}m_.{m}({}) }}", a[0].code, a[1..].iter().enumerate().map(|(i, e)| format!("let a{i}_: {} = {}; ", rust(want[i], &self.funs), e.code)).collect::<String>(), (1..a.len()).map(|i| format!("a{}_", i - 1)).collect::<Vec<_>>().join(", "));
         let mut e = self.mix(ty, code, &a.iter().collect::<Vec<_>>());
@@ -847,7 +847,7 @@ impl Low {
         Ok(e)
     }
     fn array_new(&mut self, t: &str, generic: &[Tr], args: &[(Option<String>, X)]) -> R<Exp> {
-        let ty = match (t.strip_prefix('_'), generic) { (Some(n), _) => self.ty(&Tr { name: n.into(), args: vec![] })?, (None, [g]) => self.ty(g)?, _ => return Err(Fail::new(self.line, "array.new 의 형")) };
+        let ty = match (t.strip_prefix('_'), generic) { (Some(n), _) => self.ty(&Tr { name: n.into(), args: vec![] })?, (None, [g]) => self.ty(g)?, _ => return Err(Fail::new(self.line, "type of array.new")) };
         let a = self.args(args)?;
         if ty.has_no() { let a: Vec<Exp> = a.into_iter().map(|a| a.1).collect(); let b = self.lose(&a, DRAWN); return Ok(Exp { ty: Arr(Box::new(No)), ..b }) }
         let pick = |n: &str, i: usize| a.iter().enumerate().find(|(j, (k, _))| k.as_deref() == Some(n) || k.is_none() && *j == i).map(|x| x.1 .1.clone());
@@ -863,23 +863,23 @@ impl Low {
         if self.defs.get(m).is_some_and(|v| v.iter().any(|d| d.3)) && !matches!(&o.ty, Arr(_) if FNS.contains_key(format!("array.{m}").as_str())) { a.extend(self.args(args)?); let mut raw = vec![(None, X { e: Ex::Color, line: self.line })]; raw.extend(args.iter().cloned()); return self.user(m, a, &raw) }
         a.extend(self.args(args)?);
         match &o.ty {
-            Arr(_) => { let n = format!("array.{m}"); match FNS.get(n.as_str()) { Some(s) => self.table(&n, s, a), None => match table::known_unsupported(&n) { Some(w) => Err(Fail::new(self.line, format!("{n}: {w}"))), None => Err(Fail::new(self.line, format!("모르는 함수 {n}"))) } } }
+            Arr(_) => { let n = format!("array.{m}"); match FNS.get(n.as_str()) { Some(s) => self.table(&n, s, a), None => match table::known_unsupported(&n) { Some(w) => Err(Fail::new(self.line, format!("{n}: {w}"))), None => Err(Fail::new(self.line, format!("unknown function {n}"))) } } }
             Map(..) => { let a = a.into_iter().map(|a| a.1).collect(); self.map(m, a) }
             Obj(_) if m == "copy" => { let mut e = self.mix(o.ty.clone(), format!("{}.copy()", bare(&o.code)), &[&o]); e.konst = false; Ok(e) }
             No => { let a: Vec<Exp> = a.into_iter().map(|a| a.1).collect(); let (line, why) = o.d.bad.map_or((self.line, DRAWN.to_string()), |b| (b.line, b.why)); if why == DRAWN { self.drops.push((format!(".{m}"), self.line)) } let mut e = self.lose(&a, &why); e.d.bad = Some(Fail::new(line, why)); Ok(e) }
-            t => Err(Fail::new(self.line, format!("모르는 메서드 {t:?}.{m}"))),
+            t => Err(Fail::new(self.line, format!("unknown method {t:?}.{m}"))),
         }
     }
     /// 형.new(…)·형.copy(x).
     fn make(&mut self, k: usize, m: &str, args: &[(Option<String>, X)]) -> R<Exp> {
         let a = self.args(args)?;
         if m == "copy" { if let [(_, o)] = &a[..] { return Ok(self.mix(Obj(k), format!("{}.copy()", bare(&o.code)), &[o])).map(|e| Exp { konst: false, ..e }) } }
-        if m != "new" { return Err(Fail::new(self.line, format!("모르는 함수 {}.{m}", self.funs[k].name))) }
+        if m != "new" { return Err(Fail::new(self.line, format!("unknown function {}.{m}", self.funs[k].name))) }
         let params = self.funs[k].params.clone();
         let mut got: Vec<Option<Exp>> = vec![None; params.len()];
         for (i, (n, e)) in a.into_iter().enumerate() {
-            let p = match &n { None => i, Some(n) => params.iter().position(|v| self.vars[*v].name == *n).ok_or(Fail::new(self.line, format!("형 {} 에 없는 필드 {n}", self.funs[k].name)))? };
-            if p >= got.len() { return Err(Fail::new(self.line, "형.new 의 인자가 많음")) }
+            let p = match &n { None => i, Some(n) => params.iter().position(|v| self.vars[*v].name == *n).ok_or(Fail::new(self.line, format!("type {} has no field {n}", self.funs[k].name)))? };
+            if p >= got.len() { return Err(Fail::new(self.line, "too many arguments for <type>.new")) }
             got[p] = Some(e);
         }
         for (p, d) in self.fields[k].clone().into_iter().enumerate() { if got[p].is_none() { got[p] = Some(match d.def { Some(x) => self.expr(&x)?, None => self.k(Na, "Na::na()") }) } }
@@ -897,7 +897,7 @@ impl Low {
             let a = a.map(|a| { let a = if to == No { a } else { self.cast(a, &to) }; for r in a.refs.clone() { self.join(r, v) } for k in a.d.calls.clone() { self.calls[k].within = Some((c, p)) } e.d.muts.extend(&a.d.muts); e.d.writes.extend(&a.d.writes); a });
             out.push(a);
         }
-        if !self.funs[fun].obj && (!e.d.muts.is_empty() || !e.d.writes.is_empty()) { e = self.mark(e, "함수 인자 안에서 배열을 바꿈") }
+        if !self.funs[fun].obj && (!e.d.muts.is_empty() || !e.d.writes.is_empty()) { e = self.mark(e, "an array is changed inside the arguments of a function") }
         self.calls.push(Call { fun, args: out, stm: self.cur, used: true, within: None, lost: false, lazy: self.lazy, plain: self.parents.is_empty() });
         for k in 0..self.calls.len() - 1 { if self.calls[k].within.is_some_and(|w| w.0 == c) { self.calls[k].stm = self.cur } }
         e
@@ -912,15 +912,15 @@ impl Low {
             for (p, a) in d.1.iter().zip(&args) { if let (Some(t), None) = (&p.ty, &a.0) { let t = self.ty(t)?; ok &= t == a.1.ty || matches!(a.1.ty, Na | No) || t.num() && a.1.ty.num() || defs.len() == 1 } }
             if ok { pick = Some(d.clone()); break }
         }
-        let Some((k, params, body, _)) = pick else { return Err(Fail::new(self.line, format!("함수 {name} 의 인자가 맞지 않음"))) };
+        let Some((k, params, body, _)) = pick else { return Err(Fail::new(self.line, format!("the arguments of function {name} do not fit"))) };
         let mut got: Vec<Option<(Exp, Option<X>)>> = vec![None; params.len()];
-        for (i, (n, e)) in args.into_iter().enumerate() { let p = n.map_or(i, |n| params.iter().position(|p| p.name == n).expect("위에서 봄")); got[p] = Some((e, raw.get(i).map(|r| r.1.clone()))) }
-        for (g, p) in got.iter_mut().zip(&params) { if g.is_none() { let Some(d) = &p.def else { return Err(Fail::new(self.line, format!("함수 {name} 의 인자 {} 가 없음", p.name))) }; *g = Some((self.expr(d)?, None)) } }
+        for (i, (n, e)) in args.into_iter().enumerate() { let p = n.map_or(i, |n| params.iter().position(|p| p.name == n).expect("seen above")); got[p] = Some((e, raw.get(i).map(|r| r.1.clone()))) }
+        for (g, p) in got.iter_mut().zip(&params) { if g.is_none() { let Some(d) = &p.def else { return Err(Fail::new(self.line, format!("function {name} lacks the argument {}", p.name))) }; *g = Some((self.expr(d)?, None)) } }
         let mut tys = vec![];
-        for (g, p) in got.iter().zip(&params) { let e = &g.as_ref().expect("채움").0; tys.push(match &p.ty { Some(t) => self.ty(t)?, None => match &e.ty { Na => Float, Int => Float, t => t.clone() } }) }
-        if self.busy.contains(&k) { return Err(Fail::new(self.line, format!("함수 {name} 이 자기를 부름"))) }
+        for (g, p) in got.iter().zip(&params) { let e = &g.as_ref().expect("filled").0; tys.push(match &p.ty { Some(t) => self.ty(t)?, None => match &e.ty { Na => Float, Int => Float, t => t.clone() } }) }
+        if self.busy.contains(&k) { return Err(Fail::new(self.line, format!("function {name} calls itself"))) }
         let whys: Vec<Option<Fail>> = got.iter().map(|g| g.as_ref().and_then(|g| g.0.d.bad.clone())).collect();
-        if self.heavy.contains(name) { return self.inline(k, &params, &body, got.into_iter().map(|g| g.expect("채움").0).collect(), &tys) }
+        if self.heavy.contains(name) { return self.inline(k, &params, &body, got.into_iter().map(|g| g.expect("filled").0).collect(), &tys) }
         let label = format!("{name}_{k}");
         let fun = if let Some(f) = self.funs.iter().position(|f| f.name == label && f.key == tys) { f } else {
             let f = self.funs.len();
@@ -938,7 +938,7 @@ impl Low {
             self.close(id, Kind::Set(r, e, First::Let));
             self.body(&body, Some(r))?;
             self.busy.pop();
-            self.funs[f].body = self.outs.pop().expect("자리");
+            self.funs[f].body = self.outs.pop().expect("slot");
             if self.vars[r].ty == Na { self.vars[r].ty = Float }
             if self.vars[r].ty != Void { self.funs[f].ret = Some(r) }
             (self.scopes, self.outs, self.parents, self.loops, self.cur, self.owner, self.line, self.base_loop) = (scopes, outs, parents, loops, cur, owner, line, base);
@@ -950,7 +950,7 @@ impl Low {
         let ret = self.funs[fun].ret;
         let ty = ret.map_or(Void, |r| self.vars[r].ty.clone());
         let mut e = self.site(fun, got.into_iter().map(|g| g.map(|g| g.0)).collect(), ty.clone());
-        if self.funs[fun].stateful && self.loops.len() > self.base_loop { e = self.mark(e, format!("반복문 안에서 과거를 쌓는 함수 {name}")) }
+        if self.funs[fun].stateful && self.loops.len() > self.base_loop { e = self.mark(e, format!("function {name}, which builds up history, inside a loop")) }
         if ty.has_no() { let w = ret.and_then(|r| self.vars[r].why.clone()).unwrap_or(Fail::new(self.line, DRAWN)); e.d.bad.get_or_insert(w); }
         if matches!(ty, Arr(_) | Map(..)) { e.refs.extend(ret) }
         if let (Tup(v), Some(r)) = (&ty, ret) { if v.iter().any(Ty::shared) { e.refs.push(r) } }
@@ -958,7 +958,7 @@ impl Low {
     }
     /// request.security 를 품은 함수: 인자를 변수로 두고 본문을 이 자리에 푼다.
     fn inline(&mut self, k: usize, params: &[Param], body: &[St], args: Vec<Exp>, tys: &[Ty]) -> R<Exp> {
-        if self.owner != 0 || self.loops.len() > self.base_loop { return Ok(self.lose(&args, "반복문이나 함수 안의 request.security")) }
+        if self.owner != 0 || self.loops.len() > self.base_loop { return Ok(self.lose(&args, "request.security inside a loop or a function")) }
         let (cur, line) = (self.cur, self.line);
         let globals = self.scopes[0].clone();
         let scopes = std::mem::replace(&mut self.scopes, vec![globals, HashMap::new()]);
@@ -987,21 +987,21 @@ impl Low {
 
     // ── 특별한 함수 ──
     fn declaration(&mut self, name: &str, args: &[(Option<String>, X)]) -> R<Exp> {
-        if name == "library" { return Err(Fail::new(self.line, "라이브러리는 옮기지 않는다")) }
+        if name == "library" { return Err(Fail::new(self.line, "libraries are not converted")) }
         self.declared = true;
         self.strategy = name == "strategy";
         let a = self.args(args)?;
         for (i, (k, e)) in a.into_iter().enumerate() {
             let k = k.or_else(|| if self.strategy { STRATEGY.get(i).map(|s| s.to_string()) } else { None }).unwrap_or_default();
-            if !self.strategy { if k == "timeframe" && e.code != "\"\"" { return Err(Fail::new(self.line, "indicator(timeframe): 다른 주기에서 도는 지표")) } continue }
-            if !STRATEGY.contains(&k.as_str()) { return Err(Fail::new(self.line, format!("strategy(): 모르는 인자 {k}"))) }
+            if !self.strategy { if k == "timeframe" && e.code != "\"\"" { return Err(Fail::new(self.line, "indicator(timeframe): an indicator that runs on another timeframe")) } continue }
+            if !STRATEGY.contains(&k.as_str()) { return Err(Fail::new(self.line, format!("strategy(): unknown argument {k}"))) }
             let no = |w: &str| Err(Fail::new(self.line, format!("strategy({k}): {w}")));
             match k.as_str() {
-                "calc_on_every_tick" | "calc_on_order_fills" | "use_bar_magnifier" if e.code != "false" => return no("봉 안의 값을 쓴다"),
+                "calc_on_every_tick" | "calc_on_order_fills" | "use_bar_magnifier" if e.code != "false" => return no("uses values from inside the bar"),
                 "fill_orders_on_standard_ohlc" if e.code != "false" => {}
-                "currency" if !["\"NONE\"", "\"USD\"", "\"USDT\""].contains(&e.code.as_str()) => return no("계좌 통화 환산 — 수량과 손익이 달라진다(달러만)"),
-                "backtest_fill_limits_assumption" if e.code != "0.0" => return no("지정가를 몇 틱 넘어야 체결로 치는 설정"),
-                "pyramiding" | "default_qty_type" | "default_qty_value" | "initial_capital" | "slippage" | "commission_type" | "commission_value" | "process_orders_on_close" | "close_entries_rule" | "margin_long" | "margin_short" => { if !e.konst { return no("상수가 아님") } self.conf.push((k, e.code)) }
+                "currency" if !["\"NONE\"", "\"USD\"", "\"USDT\""].contains(&e.code.as_str()) => return no("conversion of the account currency — it changes sizes and P&L (US dollar only)"),
+                "backtest_fill_limits_assumption" if e.code != "0.0" => return no("a setting for how many ticks past a limit price count as a fill"),
+                "pyramiding" | "default_qty_type" | "default_qty_value" | "initial_capital" | "slippage" | "commission_type" | "commission_value" | "process_orders_on_close" | "close_entries_rule" | "margin_long" | "margin_short" => { if !e.konst { return no("not a constant") } self.conf.push((k, e.code)) }
                 _ => {}
             }
         }
@@ -1010,15 +1010,15 @@ impl Low {
     fn input(&mut self, name: &str, hint: Option<String>, args: &[(Option<String>, X)]) -> R<Exp> {
         let a = self.args(args)?;
         let d = a.iter().find(|x| x.0.is_none()).or_else(|| a.iter().find(|x| x.0.as_deref() == Some("defval"))).map(|x| x.1.clone());
-        let Some(d) = d else { return Err(Fail::new(self.line, format!("{name} 에 기본값이 없음"))) };
+        let Some(d) = d else { return Err(Fail::new(self.line, format!("{name} has no default value"))) };
         let kind = name.strip_prefix("input.").unwrap_or("");
-        let ty = match kind { "int" | "time" => Int, "float" | "price" => Float, "bool" => Bool, "string" | "timeframe" | "symbol" | "session" | "text_area" => Str, "color" => return Ok(self.bad(DRAWN)), "source" | "" | "enum" => d.ty.clone(), _ => return Err(Fail::new(self.line, format!("모르는 함수 {name}"))) };
-        if kind == "source" || kind.is_empty() && !d.konst { let n = hint.unwrap_or_default(); self.notes.push(format!("{}줄 입력 {n}(시리즈) = 기본값으로 고정", self.line)); return Ok(d) }
+        let ty = match kind { "int" | "time" => Int, "float" | "price" => Float, "bool" => Bool, "string" | "timeframe" | "symbol" | "session" | "text_area" => Str, "color" => return Ok(self.bad(DRAWN)), "source" | "" | "enum" => d.ty.clone(), _ => return Err(Fail::new(self.line, format!("unknown function {name}"))) };
+        if kind == "source" || kind.is_empty() && !d.konst { let n = hint.unwrap_or_default(); self.notes.push(format!("line {} input {n} (series) = fixed at its default", self.line)); return Ok(d) }
         if ty == No { return Ok(self.bad(DRAWN)) }
         let d = self.cast(d, &ty);
         let code = d.code.replace("g.cx.sym.tz", "\"Etc/UTC\"");
         if d.ty == No { return Ok(d) }
-        if code.contains("g.") || code.contains("self.") || code.contains('\u{1}') { return Ok(self.lose(&[d], &format!("{name} 의 기본값이 상수가 아님"))) }
+        if code.contains("g.") || code.contains("self.") || code.contains('\u{1}') { return Ok(self.lose(&[d], &format!("the default value of {name} is not a constant"))) }
         let base = hint.unwrap_or(format!("line{}", self.line));
         let mut n = base.clone();
         let mut k = 1;
@@ -1031,7 +1031,7 @@ impl Low {
         let first = if name == "alertcondition" { "condition" } else { "series" };
         let get = |k: &str, i: usize| a.iter().enumerate().find(|(j, x)| x.0.as_deref() == Some(k) || x.0.is_none() && *j == i).map(|x| x.1 .1.clone());
         for (_, x) in a.iter().skip(1) { for c in x.d.calls.clone() { self.calls[c].lost = true } }
-        let Some(e) = get(first, 0) else { return Err(Fail::new(self.line, format!("{name} 에 값이 없음"))) };
+        let Some(e) = get(first, 0) else { return Err(Fail::new(self.line, format!("{name} has no value"))) };
         let title = get("title", 1).filter(|t| t.konst && t.ty == Str && t.code != "\"\"").map_or(format!("{name}_{}", self.line), |t| text(&t.code));
         let mut t = title.clone();
         let mut k = 1;
@@ -1049,23 +1049,23 @@ impl Low {
         const P: [&str; 8] = ["symbol", "timeframe", "expression", "gaps", "lookahead", "ignore_invalid_symbol", "currency", "calc_bars_count"];
         let mut got: [Option<Exp>; 8] = Default::default();
         for (i, (k, x)) in args.iter().enumerate() {
-            let p = match k { None => i, Some(k) => P.iter().position(|p| p == k).ok_or(Fail::new(self.line, format!("request.security: 모르는 인자 {k}")))? };
-            if p >= 8 { return Err(Fail::new(self.line, "request.security 의 인자가 많음")) }
+            let p = match k { None => i, Some(k) => P.iter().position(|p| p == k).ok_or(Fail::new(self.line, format!("request.security: unknown argument {k}")))? };
+            if p >= 8 { return Err(Fail::new(self.line, "too many arguments for request.security")) }
             got[p] = Some(self.expr(x)?);
         }
-        let [Some(sym), Some(tf), Some(e), gaps, look, ignore, cur, count] = got else { return Err(Fail::new(self.line, "request.security 의 인자")) };
+        let [Some(sym), Some(tf), Some(e), gaps, look, ignore, cur, count] = got else { return Err(Fail::new(self.line, "the arguments of request.security")) };
         let all = [sym.clone(), tf.clone(), e.clone()];
-        if look.is_some_and(|l| l.code != "false") { return Ok(self.lose(&all, "request.security 의 lookahead_on(미래 값)")) }
-        if ignore.is_some_and(|l| l.code != "false") { return Ok(self.lose(&all, "request.security 의 ignore_invalid_symbol")) }
-        if cur.is_some() || count.is_some() { return Ok(self.lose(&all, "request.security 의 currency·calc_bars_count")) }
-        if self.owner != 0 || self.loops.len() > self.base_loop { return Ok(self.lose(&all, "반복문이나 함수 안의 request.security")) }
+        if look.is_some_and(|l| l.code != "false") { return Ok(self.lose(&all, "lookahead_on of request.security (future values)")) }
+        if ignore.is_some_and(|l| l.code != "false") { return Ok(self.lose(&all, "ignore_invalid_symbol of request.security")) }
+        if cur.is_some() || count.is_some() { return Ok(self.lose(&all, "currency or calc_bars_count of request.security")) }
+        if self.owner != 0 || self.loops.len() > self.base_loop { return Ok(self.lose(&all, "request.security inside a loop or a function")) }
         let gaps = gaps.unwrap_or(self.k(Bool, "false"));
         let (sym, tf, gaps) = (self.cast(sym, &Str), self.cast(tf, &Str), self.cast(gaps, &Bool));
-        if e.d.reads.iter().chain(&e.d.hist).any(|v| !self.vars[*v].field && self.vars[*v].param.is_none() && *v != BK && !self.vars[*v].place.starts_with("g.")) { return Ok(self.lose(&all, "블록 안에서 선언한 값을 request.security 로 넘김")) }
+        if e.d.reads.iter().chain(&e.d.hist).any(|v| !self.vars[*v].field && self.vars[*v].param.is_none() && *v != BK && !self.vars[*v].place.starts_with("g.")) { return Ok(self.lose(&all, "a value declared inside a block is passed to request.security")) }
         let k = self.secs.len() + 1;
         let e = if e.ty == Na { Exp { ty: Float, code: "NAN".into(), ..e } } else { e };
         let ty = match &e.ty { Tup(v) => Tup(v.iter().map(|t| if *t == Na { Float } else { t.clone() }).collect()), t => t.clone() };
-        if ty.has_no() || ty.shared() { let w = e.d.bad.clone().map_or("request.security 로 배열·객체를 받음".to_string(), |b| b.why); return Ok(self.lose(&all, &w)) }
+        if ty.has_no() || ty.shared() { let w = e.d.bad.clone().map_or("request.security returns an array or an object".to_string(), |b| b.why); return Ok(self.lose(&all, &w)) }
         // 넘긴 식은 다른 봉에서 도는 본문(unit k)의 문이 된다 — 지금 문 앞, 맨 바깥 자리에
         let (cur, id) = (self.cur, self.open(self.line));
         self.infos[id].parent = None;
@@ -1094,7 +1094,7 @@ impl Low {
             let r = n.split('.').next().unwrap_or("").to_string();
             let known = own.contains(&r) || self.find(&r).is_some() || self.defs.contains_key(&n) || self.types.contains_key(&r) || self.enums.contains_key(&r) || FNS.contains_key(n.as_str()) || ORDERS.contains_key(n.as_str()) || VARS.contains_key(n.as_str()) || table::known_unsupported(&n).is_some()
                 || table::DRAW_NS.contains(&r.as_str()) || table::DRAW_FN.contains(&n.as_str()) || table::PLOTS.contains(&n.as_str()) || table::SCALARS.contains(&n.as_str()) || ["true", "false", "na", "input", "array", "map", "matrix", "str", "math", "ta", "request", "barstate", "syminfo", "strategy", "timeframe", "ticker", "session", "runtime", "barmerge", "currency", "order", "indicator"].contains(&r.as_str()) && (!call || n.starts_with("array.new") || ["na", "math.max", "math.min", "math.avg", "array.from", "map.new", "request.security", "runtime.error"].contains(&n.as_str()) || r == "map" || r == "input");
-            if !known { return Err(Fail::new(line, format!("모르는 이름 {n} (안 쓰는 함수 {name} 안)"))) }
+            if !known { return Err(Fail::new(line, format!("unknown name {n} (inside the unused function {name})"))) }
         }
         Ok(())
     }

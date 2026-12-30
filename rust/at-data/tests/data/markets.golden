@@ -31,11 +31,11 @@ BnPerp 1w chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 3
 BnPerp 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
 BnPerp 1M chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 c5d661d486369e3ae647ab62c406af1de8e889b5ee761371c206ea8d2721223a
 BnPerp 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-BnPerp 1H chart_url	None 0 Err("binance_perp 가 1H 주기를 안 줌")\nNone 1 Er… 711 4dc86d1c773929adb8ebf35a35dada4673ffedb478187cc349de54a2442bc0e8
+BnPerp 1H chart_url	None 0 Err("binance_perp does not give the interva… 771 3eef395fc13d73e794b81bc36d87da1ee8f0126e179277e5dac56f2ba21ed660
 BnPerp 7m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 a88a4bff1e3c325d7f2465062a2a566b37a0cb29526087dc84939e8ebd085a60
-BnPerp 7m chart_url	None 0 Err("binance_perp 가 7m 주기를 안 줌")\nNone 1 Er… 711 c8249677d93439186dc7dab876d628ff3797a593f7729a6860f46e09014ba2b3
+BnPerp 7m chart_url	None 0 Err("binance_perp does not give the interva… 771 8ba208528b788b1a23ef182c4d41e0a8e2d246defbf2671a58a467def6116d39
 BnPerp  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-BnPerp  chart_url	None 0 Err("binance_perp 가  주기를 안 줌")\nNone 1 Err(… 687 a2a0e3e0dc7dfb02ef63215b58dff65a5c4c86a159be5a3976a8c161e8b28478
+BnPerp  chart_url	None 0 Err("binance_perp does not give the interva… 747 fea9f8c68ec759347b865c158e8f0ecc365f37b33f17dc9bd0dbbc4fcc2b3d10
 BnPerp one address each	1000 Some("https://fapi.binance.com/fapi/v1/time")… 298 53d78b03281450298b3050c31c47ffcef42fdd43a1965b95022167e78e600e62
 BnSpot names	("binance", "spot") binance_spot BTCUSDT 1000PEPEUSDT
 BnSpot has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M
@@ -70,11 +70,11 @@ BnSpot 1w chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 d
 BnSpot 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
 BnSpot 1M chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 d3c7ae9c64e36548bf35a6b2c6a85d4dc89b18429943900acca1cb2d6bb9498b
 BnSpot 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-BnSpot 1H chart_url	None 0 Err("binance_spot 가 1H 주기를 안 줌")\nNone 1 Er… 711 8326fd8497b7f74e79718ddab7e701d2e6630ede7f5df28bccc3c6f4add700c4
+BnSpot 1H chart_url	None 0 Err("binance_spot does not give the interva… 771 8f2ea92b7e6f68283b6b7173ef42fed6ea77a8ce6345a8e1eda9f4a444e9b5e0
 BnSpot 7m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 bd98c773c56a409cf5aaeb3db56325c9425e0aacb0afa1e112a925338713c526
-BnSpot 7m chart_url	None 0 Err("binance_spot 가 7m 주기를 안 줌")\nNone 1 Er… 711 4aa949123f51e26a7b09b492f44d924ace7476454e29ceb3e440baa2f269a9ec
+BnSpot 7m chart_url	None 0 Err("binance_spot does not give the interva… 771 d0716d08b3f9ba94c4316d084dcbecfcf84c13fd7a1fd860d9bf3aed30ad9a7b
 BnSpot  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-BnSpot  chart_url	None 0 Err("binance_spot 가  주기를 안 줌")\nNone 1 Err(… 687 596e6aefb9ba02bb5b3ad104fb084c1c78bbedf326f3a09efd7911cfcd84290f
+BnSpot  chart_url	None 0 Err("binance_spot does not give the interva… 747 46968107dd6563aafa38ce1b731be0fd946fe2ccfc7567cc6142f4c059a98c90
 BnSpot one address each	1000 Some("https://api.binance.com/api/v3/time") S… 303 83e7d7006867137b4253c52064b03bcf92b4ce2763a59c5da6ef0b2bef54bb79
 OkxPerp names	("okx", "perp") okx BTC-USDT-SWAP 1000PEPE-USDT-SWAP
 OkxPerp has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 1w 1M
@@ -96,24 +96,24 @@ OkxPerp 4h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1862 3
 OkxPerp 4h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 300a90532872f06574ee7a35fedf05faba91c98222c48b9d6451f898bbd4738a
 OkxPerp 6h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1906 7e384b29d5c0a514049883f0f1d733415984819fe693eef75c811241a4cce5e7
 OkxPerp 6h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 cd6ead1f99318bc0484da9282c1b2dc61df026333b38fd270b2d8e629d120469
-OkxPerp 8h bars_url	-3 Err("okx 가 8h 주기를 안 줌")\n0 Err("okx 가 8h 주기를 안 … 558 c027e89b1cd07b7e0c1b8f50da54d0764931e5c350d998124c08785cd0c46208
-OkxPerp 8h chart_url	None 0 Err("okx 가 8h 주기를 안 줌")\nNone 1 Err("okx 가 … 603 e3e6bdcc28e71b500076c57350640a515c6a8e299592328c24c7c681db2ab80a
+OkxPerp 8h bars_url	-3 Err("okx does not give the interval 8h")\n0 Err… 628 efcb5c4b65840e04bc84ef9a500994c4376d2283f52259bc022d71605312d6bf
+OkxPerp 8h chart_url	None 0 Err("okx does not give the interval 8h")\nN… 663 e88c635a672a8ff774b74a881ae2589c30ffe16b46be3abab1f7cc3ce1197caa
 OkxPerp 12h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1922 042afb66fa949efccfe7f45c679d33d103e7729177e8da4a6755c8275f05d6a7
 OkxPerp 12h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1415 64d6cb9911e320152dfc4d91bf4a53104395917aa13c84e412e306713c7ece8d
 OkxPerp 1d bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1908 bfe493e9406a80c27f9acb3e01fed69a6a529b9f97653107a024be12beab33d3
 OkxPerp 1d chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 b1483a55ced8b4a2b10ccce5024a8d078960de1fd6f29e381958468fc1ecc3d3
-OkxPerp 3d bars_url	-3 Err("okx 가 3d 주기를 안 줌")\n0 Err("okx 가 3d 주기를 안 … 558 7473749dfaf69d206793bd05d6f5a73c48d0abe0175743e6d7b3547738689eed
-OkxPerp 3d chart_url	None 0 Err("okx 가 3d 주기를 안 줌")\nNone 1 Err("okx 가 … 603 d07da5002491a5e3ce8a717b28eab7bf9c9c6863171dd4c3153952a115ac0d4e
+OkxPerp 3d bars_url	-3 Err("okx does not give the interval 3d")\n0 Err… 628 c1beb658b8398f32d3020fa5035a28b229b280c7e51dccf5716d19e8e30d33e6
+OkxPerp 3d chart_url	None 0 Err("okx does not give the interval 3d")\nN… 663 3dcfda38855e8e3ad95a1a562c595f61b3078f4437ee1a0ba9cde2b993321640
 OkxPerp 1w bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1909 ab151bee9931bb9130eaa04e3d7671ecb227074631928e1fb781c1562a4f0d0c
 OkxPerp 1w chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 5950bdbf9766ef7e6df38da4c27e123399566e7d0e5b6ca0c95863ef53daa5f6
 OkxPerp 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
 OkxPerp 1M chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 28ade88dbf46d65e3ae61b5ff49fa3fe690538be29d8cf3dedc1bede719a94c0
 OkxPerp 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-OkxPerp 1H chart_url	None 0 Err("okx 가 1H 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f64471348640dd3369e0077cea8431da3d569ebb1e15e29aff4faf398616b751
-OkxPerp 7m bars_url	-3 Err("okx 가 7m 주기를 안 줌")\n0 Err("okx 가 7m 주기를 안 … 558 e8d5c39f63de3d27b7ebdf350e784fb26376bce8d5091528105624c604166cb1
-OkxPerp 7m chart_url	None 0 Err("okx 가 7m 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f5b78d4699f046df03dd61b68f9f7dcbc2de38df187e1f2f20b134f6a0beb884
+OkxPerp 1H chart_url	None 0 Err("okx does not give the interval 1H")\nN… 663 e9da238a84c909b12aa0b0576e1f2e3339e391d4d0f30b70d64cc461486de08d
+OkxPerp 7m bars_url	-3 Err("okx does not give the interval 7m")\n0 Err… 628 a7372d1400582c3d841ea117aa4e2a015f4605a4c5e17a5505fc8ef8e749c1c1
+OkxPerp 7m chart_url	None 0 Err("okx does not give the interval 7m")\nN… 663 ff9179df89a9b5f556138be560f321c8c0fefa9d27015ebb887cd3950d217c83
 OkxPerp  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-OkxPerp  chart_url	None 0 Err("okx 가  주기를 안 줌")\nNone 1 Err("okx 가  주… 579 714c5c5cf87a62e81b4b5f45b0b58f4cbced19c95f0bede2b4b377fe7712774a
+OkxPerp  chart_url	None 0 Err("okx does not give the interval ")\nNon… 639 e1befe9796426a50b58bdd30c2b67b4d75d9e0fd1641aaeb932d9ae8ba9cd8e6
 OkxPerp one address each	300 Some("https://www.okx.com/api/v5/public/time")… 352 3f00319113d7a10dac78af3d96d9b4866e41c48f110a7ec8e07a1a6167a44439
 OkxSpot names	("okx", "spot") okx BTC-USDT 1000PEPE-USDT
 OkxSpot has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 1w 1M
@@ -135,108 +135,108 @@ OkxSpot 4h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1792 2
 OkxSpot 4h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 fc01194723f653bf90df563982f04d58abc49bac85dba0d73b4ddc85960723f7
 OkxSpot 6h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1836 ea6e19ffe1d0a887d29401641110122b2cb8a7e3110aa9d732ad7cbfae612ce9
 OkxSpot 6h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 bdbb0c0c2a2d610ae9e0fd5e48928222b06cbd296118089931de179cc1edc178
-OkxSpot 8h bars_url	-3 Err("okx 가 8h 주기를 안 줌")\n0 Err("okx 가 8h 주기를 안 … 558 c027e89b1cd07b7e0c1b8f50da54d0764931e5c350d998124c08785cd0c46208
-OkxSpot 8h chart_url	None 0 Err("okx 가 8h 주기를 안 줌")\nNone 1 Err("okx 가 … 603 e3e6bdcc28e71b500076c57350640a515c6a8e299592328c24c7c681db2ab80a
+OkxSpot 8h bars_url	-3 Err("okx does not give the interval 8h")\n0 Err… 628 efcb5c4b65840e04bc84ef9a500994c4376d2283f52259bc022d71605312d6bf
+OkxSpot 8h chart_url	None 0 Err("okx does not give the interval 8h")\nN… 663 e88c635a672a8ff774b74a881ae2589c30ffe16b46be3abab1f7cc3ce1197caa
 OkxSpot 12h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1852 480e6bdc44c522dc446494eead54e47d212a49fa76bb6bbc065438f85617d891
 OkxSpot 12h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1355 4bf88632f3059c55657a13e80d66ba7908aa6d6097e168375f40146b01fc090a
 OkxSpot 1d bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1838 8f00db5da8c188860836dbf97495a84da4bebd2c04b902c9c65954375c92ea6d
 OkxSpot 1d chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 09a4811f11b4e22c379d1c1f57d3abc6006007788be1cf0e8bd171db981fa230
-OkxSpot 3d bars_url	-3 Err("okx 가 3d 주기를 안 줌")\n0 Err("okx 가 3d 주기를 안 … 558 7473749dfaf69d206793bd05d6f5a73c48d0abe0175743e6d7b3547738689eed
-OkxSpot 3d chart_url	None 0 Err("okx 가 3d 주기를 안 줌")\nNone 1 Err("okx 가 … 603 d07da5002491a5e3ce8a717b28eab7bf9c9c6863171dd4c3153952a115ac0d4e
+OkxSpot 3d bars_url	-3 Err("okx does not give the interval 3d")\n0 Err… 628 c1beb658b8398f32d3020fa5035a28b229b280c7e51dccf5716d19e8e30d33e6
+OkxSpot 3d chart_url	None 0 Err("okx does not give the interval 3d")\nN… 663 3dcfda38855e8e3ad95a1a562c595f61b3078f4437ee1a0ba9cde2b993321640
 OkxSpot 1w bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1839 078a197cc2e5a33dfbbf1aca6ce7a9f007fbf872356429bee20d2707b8b4006c
 OkxSpot 1w chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 b0a56095f831e6512355373116066ce8695e1a9d4f5dc2201b62a46667e71b1a
 OkxSpot 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
 OkxSpot 1M chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 bbc9237e3cdb78a1e647398e30f4dff188ccc5ec2ce212cb8b76bbe666d6fac8
 OkxSpot 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-OkxSpot 1H chart_url	None 0 Err("okx 가 1H 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f64471348640dd3369e0077cea8431da3d569ebb1e15e29aff4faf398616b751
-OkxSpot 7m bars_url	-3 Err("okx 가 7m 주기를 안 줌")\n0 Err("okx 가 7m 주기를 안 … 558 e8d5c39f63de3d27b7ebdf350e784fb26376bce8d5091528105624c604166cb1
-OkxSpot 7m chart_url	None 0 Err("okx 가 7m 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f5b78d4699f046df03dd61b68f9f7dcbc2de38df187e1f2f20b134f6a0beb884
+OkxSpot 1H chart_url	None 0 Err("okx does not give the interval 1H")\nN… 663 e9da238a84c909b12aa0b0576e1f2e3339e391d4d0f30b70d64cc461486de08d
+OkxSpot 7m bars_url	-3 Err("okx does not give the interval 7m")\n0 Err… 628 a7372d1400582c3d841ea117aa4e2a015f4605a4c5e17a5505fc8ef8e749c1c1
+OkxSpot 7m chart_url	None 0 Err("okx does not give the interval 7m")\nN… 663 ff9179df89a9b5f556138be560f321c8c0fefa9d27015ebb887cd3950d217c83
 OkxSpot  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-OkxSpot  chart_url	None 0 Err("okx 가  주기를 안 줌")\nNone 1 Err("okx 가  주… 579 714c5c5cf87a62e81b4b5f45b0b58f4cbced19c95f0bede2b4b377fe7712774a
+OkxSpot  chart_url	None 0 Err("okx does not give the interval ")\nNon… 639 e1befe9796426a50b58bdd30c2b67b4d75d9e0fd1641aaeb932d9ae8ba9cd8e6
 OkxSpot one address each	300 Some("https://www.okx.com/api/v5/public/time")… 278 3695b853c83efa85bd93333f97bc69c2212a4c97e2a0d3ac951078e6fd21a96f
 Upbit names	("upbit", "spot") upbit KRW-BTC KRW-1000PEPE
 Upbit has_tf	1m 3m 5m 15m 30m 1h 4h 1d 1w 1M
-Upbit 1m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 1m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 78be16e1fdd03e15e8d9936fe276232d43c42a883628cbfcb50dddf4d7ca72fc
-Upbit 3m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 3m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 3m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 6b3d8fcbc01efb0586f00e6a33633a73b986a38315ab993dc5216fdfa34bab54
-Upbit 5m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 5m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 5m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 c6763a2052ad654fddb610c9a73de4678d8f25162514ba8b72fb1f063383bb8e
-Upbit 15m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 15m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 15m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 5904a262c90c0903c1d430251ea525decadcfdbe0b7062623e49421ed9b2eba5
-Upbit 30m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 30m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 30m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 50d4ee788ba5ab0cefea37842ea9c58bb524e7589bf1e08c37ad80025a074544
-Upbit 1h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 1h chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 cc8f6724c4f32835d8cf5548b39881afbf597095b94015f1ffdacea490dd1379
-Upbit 2h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 2h chart_url	None 0 Err("upbit 가 2h 주기를 안 줌")\nNone 1 Err("upbi… 627 061892783b6312c2cd8c05937a1cb14dbdcf3f007a563043f088dab417fd145f
-Upbit 4h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 2h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 2h chart_url	None 0 Err("upbit does not give the interval 2h")\… 687 0955c044c5be87f4d97f154539ae0b513c4e039a690a1d0e7f35484ed215d647
+Upbit 4h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 4h chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1295 4e5b251e29981d666fa5c4d1f12c9d0fa3b1c8286f4c215559c65276e04e6b70
-Upbit 6h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 6h chart_url	None 0 Err("upbit 가 6h 주기를 안 줌")\nNone 1 Err("upbi… 627 590370df0313ff81258b482ef1768f268f55709089d16615df54b249faf36c7e
-Upbit 8h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 8h chart_url	None 0 Err("upbit 가 8h 주기를 안 줌")\nNone 1 Err("upbi… 627 5fe87df3eb00625dfb4d6c6c7520ee5b1cd7b973e3558dcf5e30a92d82bb6dba
-Upbit 12h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 12h chart_url	None 0 Err("upbit 가 12h 주기를 안 줌")\nNone 1 Err("upb… 639 9e2d178db0d53b5e54fa32d7e3249965f268058dedeb3f5d855c7fd55f4ddf9d
-Upbit 1d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 6h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 6h chart_url	None 0 Err("upbit does not give the interval 6h")\… 687 3b638d0298fba039049b7d6d2b862d12624994e398d5bd5388b8d5f2a4e5fa7f
+Upbit 8h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 8h chart_url	None 0 Err("upbit does not give the interval 8h")\… 687 8c1f0c83da0fcec65db8c15bdb0839c607360d551144402a15a6e5447ebcca68
+Upbit 12h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 12h chart_url	None 0 Err("upbit does not give the interval 12h")… 699 b41fa4d1f6529c78ccf94a5d65dd6e733323ab2091509b09244f97cbd0ae3c9c
+Upbit 1d bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 1d chart_url	None 0 Ok("https://api.upbit.com/v1/candles/days?m… 1211 ccecb6a082a9627b5a7d4f8bab56bf81522b82b5c7fad85af4f56b38621a88dd
-Upbit 3d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 3d chart_url	None 0 Err("upbit 가 3d 주기를 안 줌")\nNone 1 Err("upbi… 627 ef6522a49d9b63849168ebfa462975d71b690d6abeade5cd920761810ca73e56
-Upbit 1w bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 3d bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 3d chart_url	None 0 Err("upbit does not give the interval 3d")\… 687 e5d2311ba889bfb20decdfec4ff0cb4c00ba87937699301feb4d327652774f2b
+Upbit 1w bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
 Upbit 1w chart_url	None 0 Ok("https://api.upbit.com/v1/candles/weeks?… 1223 2023cd14f53f7f55c8e203021b24a2f70b5451d38f5d999a8d40217f6f21c0fc
 Upbit 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
 Upbit 1M chart_url	None 0 Ok("https://api.upbit.com/v1/candles/months… 1235 b532a1c9824bc783ee0deb37cae4d62d7bf6661ce2628e5aa5f21efc92c655ad
 Upbit 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-Upbit 1H chart_url	None 0 Err("upbit 가 1H 주기를 안 줌")\nNone 1 Err("upbi… 627 d60c3e8f0767bd2c83423bb1ff49c4723c96f83dec46960bdeb4d3d77a59d9fb
-Upbit 7m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Upbit 7m chart_url	None 0 Err("upbit 가 7m 주기를 안 줌")\nNone 1 Err("upbi… 627 877f644d16927b677a4a7e05ee255455b2e669a9f60da955992afaf4b4230b28
+Upbit 1H chart_url	None 0 Err("upbit does not give the interval 1H")\… 687 102e982fd4ae714518ad49daafdea8d010c5673a533b8047c77cf61def867a35
+Upbit 7m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Upbit 7m chart_url	None 0 Err("upbit does not give the interval 7m")\… 687 e5dd5dd7b96e46b9181c10ed4d3e1feb9606c416c5acb77f248ccc850f03ee00
 Upbit  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-Upbit  chart_url	None 0 Err("upbit 가  주기를 안 줌")\nNone 1 Err("upbit … 603 134bdd85a7df351b593e861d0e728045e4595e378a110d455bbc550481e1669b
+Upbit  chart_url	None 0 Err("upbit does not give the interval ")\nN… 663 53602048a9ee9ba4681c89a1d96e2e5af457f44fd979da2d5f08f77c8a679a08
 Upbit one address each	200 None Some("https://api.upbit.com/v1/ticker/all?quote_currencies=KRW") Some("https://api.upbit.com/v1/ticker?markets=KRW-ETH") None None
 Us names	("us", "equity") yahoo BTC 1000PEPE
 Us has_tf	1d
-Us 1m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 1m chart_url	None 0 Err("yahoo 가 1m 주기를 안 줌")\nNone 1 Err("yaho… 627 3056d2de7d8e0b7e9d4da17fb20b9255697fe37e34ff59c581d3bdd558fc5b94
-Us 3m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 3m chart_url	None 0 Err("yahoo 가 3m 주기를 안 줌")\nNone 1 Err("yaho… 627 6725d171720eb89ee321394e5a585913b75119cfcbf86a5c929b152a28f6b61a
-Us 5m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 5m chart_url	None 0 Err("yahoo 가 5m 주기를 안 줌")\nNone 1 Err("yaho… 627 2fc7606fc1072da25a9c6345eba6ddc562fbae3b7e21c558c756b43051d36990
-Us 15m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 15m chart_url	None 0 Err("yahoo 가 15m 주기를 안 줌")\nNone 1 Err("yah… 639 fe68b4cd22e777375f1f98d4d284cedc87c37ee6ee41fa8d745a6dc6f91ecf5c
-Us 30m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 30m chart_url	None 0 Err("yahoo 가 30m 주기를 안 줌")\nNone 1 Err("yah… 639 c15cafed76019fcf8eb04344b2dbd5e43bc425356300facb13bc135128e1bfec
-Us 1h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 1h chart_url	None 0 Err("yahoo 가 1h 주기를 안 줌")\nNone 1 Err("yaho… 627 0f53b708f835e11423feb17b6caecc1ccda28c118fa3a762b407169547e0a5ae
-Us 2h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 2h chart_url	None 0 Err("yahoo 가 2h 주기를 안 줌")\nNone 1 Err("yaho… 627 a9e2ed90be7497f5d4db0e7d609c27d76aa86e499e0e778bd2d59d33bb49805c
-Us 4h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 4h chart_url	None 0 Err("yahoo 가 4h 주기를 안 줌")\nNone 1 Err("yaho… 627 72b2d11cc90180ee493ff652f6811d96b988d2878b32ca85ee8d4e4c893d56bc
-Us 6h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 6h chart_url	None 0 Err("yahoo 가 6h 주기를 안 줌")\nNone 1 Err("yaho… 627 14cbf400e38bdde2205a10892263f7c2afe66542463ee82e4be5245abc8ae736
-Us 8h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 8h chart_url	None 0 Err("yahoo 가 8h 주기를 안 줌")\nNone 1 Err("yaho… 627 085c1184a3a1d88745a8b672214543ee073165f76698306ff2702a9e220034b9
-Us 12h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 12h chart_url	None 0 Err("yahoo 가 12h 주기를 안 줌")\nNone 1 Err("yah… 639 2bd59e1dc436122ded132e11856104a6e24f0ce321d625aa5f5c9f69576fa692
-Us 1d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 1d chart_url	None 0 Err("yahoo 가 1d 주기를 안 줌")\nNone 1 Err("yaho… 627 7177ea2dae2821df32c4a3aed795756a4b4e88bb3b8ef3ee5c6b61d5961013fb
-Us 3d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 3d chart_url	None 0 Err("yahoo 가 3d 주기를 안 줌")\nNone 1 Err("yaho… 627 d61099385d32fa3e4939932201c67349b04d9fd60a099a778e64274f6c5b540f
-Us 1w bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 1w chart_url	None 0 Err("yahoo 가 1w 주기를 안 줌")\nNone 1 Err("yaho… 627 ac4928fb7346891306e6d6dcce56516651ad00f88efab11ccc90b3faafc2e5f5
+Us 1m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 1m chart_url	None 0 Err("yahoo does not give the interval 1m")\… 687 4bf2cfda973db968cc5c4585bc8419c1162defafbd146c040c66c3b7c6cc26e1
+Us 3m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 3m chart_url	None 0 Err("yahoo does not give the interval 3m")\… 687 1bde7d6bc43e7452ee348b560528dc84a9850be8abdc241a77d3fd253bc41308
+Us 5m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 5m chart_url	None 0 Err("yahoo does not give the interval 5m")\… 687 746329282d9a3d6abb66eb38247a7f21d67850a7ed3742c4c802ba54e658f9da
+Us 15m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 15m chart_url	None 0 Err("yahoo does not give the interval 15m")… 699 0f5739b8bfec6775b4b6bd5b8a7900c87c0560c222825e0f81c53473afbad22a
+Us 30m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 30m chart_url	None 0 Err("yahoo does not give the interval 30m")… 699 c27189dfc4f17ba0b1efc051eca862ce36ea78b7f1af0c04d6c43203b1a5f288
+Us 1h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 1h chart_url	None 0 Err("yahoo does not give the interval 1h")\… 687 7d8e7b4da7b9fe25b74567cfaa086d67fcd88225fcc70d1b7e184db04e3e9d04
+Us 2h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 2h chart_url	None 0 Err("yahoo does not give the interval 2h")\… 687 404e07098ec4b4e14c5deccd39984a6307217eaa36ac941e5b392944bb13f83d
+Us 4h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 4h chart_url	None 0 Err("yahoo does not give the interval 4h")\… 687 6a5cff871ae430bd21c3f2e4d534150bf96befb0dffb0076ba130f2612b3200e
+Us 6h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 6h chart_url	None 0 Err("yahoo does not give the interval 6h")\… 687 35e2109322698247b6aa0140e4a7da1e77924afb302d7d97a6c0f853e2858b22
+Us 8h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 8h chart_url	None 0 Err("yahoo does not give the interval 8h")\… 687 a3d6f9f52949784dd97614609b8241194772c7e200128903fc951ff15fa8b43d
+Us 12h bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 12h chart_url	None 0 Err("yahoo does not give the interval 12h")… 699 79bc45368bf8e71442173acceda8bedc7dfa74653d0623489039c591489b1cda
+Us 1d bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 1d chart_url	None 0 Err("yahoo does not give the interval 1d")\… 687 cf2e81cd92170a9fa913e19ca59888980cf8a94d665ef5fb6548eb0e675eb28f
+Us 3d bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 3d chart_url	None 0 Err("yahoo does not give the interval 3d")\… 687 563118bc76618827a4b67184313e4864ffdad00fc37238ebfb1cce3b740bcce5
+Us 1w bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 1w chart_url	None 0 Err("yahoo does not give the interval 1w")\… 687 992b3dae7e1fa0ff4e6fa57f16b6cdb2344693f335108a29abd8bda9c6c55bb6
 Us 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
-Us 1M chart_url	None 0 Err("yahoo 가 1M 주기를 안 줌")\nNone 1 Err("yaho… 627 9f189560a87e04674cd874a284084eca86dc891798bae90af9fab5308a7cd85f
+Us 1M chart_url	None 0 Err("yahoo does not give the interval 1M")\… 687 8fec41775789d88af627a82954a433fc7586abefe935f81b40b265c6f0b7937e
 Us 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
-Us 1H chart_url	None 0 Err("yahoo 가 1H 주기를 안 줌")\nNone 1 Err("yaho… 627 172919e5df9bd2d4ea1c0540f8494cf3d2badae9ca410fa49e06582978769fba
-Us 7m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
-Us 7m chart_url	None 0 Err("yahoo 가 7m 주기를 안 줌")\nNone 1 Err("yaho… 627 d157df64f9c47b4c77bdde3207f4638d723765434d890a1cc25c3c5749db5e0c
+Us 1H chart_url	None 0 Err("yahoo does not give the interval 1H")\… 687 eaeb33c07039c766c3c9e28ac9a58a1eeced6857267a617dde0d7b539c5d2fb0
+Us 7m bars_url	-3 Err("ETH: an exchange whose bars are not collec… 796 29571d1f30add0fbd51bb9a8815961b8f3e0a9d1a605e2c62590903628de32cc
+Us 7m chart_url	None 0 Err("yahoo does not give the interval 7m")\… 687 0959cabfaaf522f487bd16e97356ed3fbb86e4c549cfb32e865c68851104df50
 Us  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
-Us  chart_url	None 0 Err("yahoo 가  주기를 안 줌")\nNone 1 Err("yahoo … 603 ce4f3e47bb7dbf81a5467ebfb671f1300a948b2dcb65f9c506c9edfee2aa53d9
+Us  chart_url	None 0 Err("yahoo does not give the interval ")\nN… 663 751d0ad14c01e438d2c59b50ab38b45a48416815038faf3a1e2632e4ee3d19c1
 equity url "XLE"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/XLE?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
 equity url "BRK-B"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
 equity url "005930.KS"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/005930.KS?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
-equity url ""	Err("종목 이름 이상: \"\"")
-equity url "X/../Y"	Err("종목 이름 이상: \"X/../Y\"")
-equity url "A B"	Err("종목 이름 이상: \"A B\"")
+equity url ""	Err("odd symbol name: \"\"")
+equity url "X/../Y"	Err("odd symbol name: \"X/../Y\"")
+equity url "A B"	Err("odd symbol name: \"A B\"")
 parse_id "BINANCE:BTCUSDT.PERP"	Some((BnPerp, "BTC"))
 parse_id "BINANCE:BTCUSDT.SPOT"	Some((BnSpot, "BTC"))
 parse_id "OKX:BTCUSDT.PERP"	Some((OkxPerp, "BTC"))
@@ -273,57 +273,57 @@ parse_id "UPBIT:KRW-XRPUSDT.SPOT"	Some((Upbit, "XRPUSDT"))
 parse_id "KR:005930.EQ"	Some((Kr, "005930"))
 parse_id "US:AAAAAAAAAAAAAAAAAAAAA.EQ"	None
 parse_id "BINANCE:AAAAAAAAAAAAAAAAAAAAAUSDT.PERP"	None
-BnPerp reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
-BnPerp reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnPerp reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7385 d9291d73b20c834316efe1a338a51b4aa7cc64a0f12f72d2683f0bc4e744afaf
+BnPerp reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7385 d9291d73b20c834316efe1a338a51b4aa7cc64a0f12f72d2683f0bc4e744afaf
 BnPerp reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
 BnPerp reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 476 198eb91999703352b983b3e772dd900b0e44dfc454c8210b4e14048f6446ddf2
-BnPerp reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 8388 2abb43ae3143ce79c48083e1600479468c7c5cedff53a4fc7f39e73d44b69d83
+BnPerp reads listed	0 Err("the symbol list is empty [[1798156800000,\"… 8620 57b6b9df1e517028615c46507d5a8384253bcb5dfc4ac4f90490c137e963e876
 BnPerp reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 366 517ef4785adff3f9d0b65a01a6abc86563ab13e24374c4b75d2cbd16f0a36f69
 BnPerp reads trades	0 None\n1 None\n2 None\n3 Some([(10, 59.94, 0.82, … 518 08ef3759567da02dfd646572abb44e1f6ff75f9699fd42d8380b689b82fb1f46
-BnSpot reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
-BnSpot reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnSpot reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7385 d9291d73b20c834316efe1a338a51b4aa7cc64a0f12f72d2683f0bc4e744afaf
+BnSpot reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7385 d9291d73b20c834316efe1a338a51b4aa7cc64a0f12f72d2683f0bc4e744afaf
 BnSpot reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
 BnSpot reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 476 198eb91999703352b983b3e772dd900b0e44dfc454c8210b4e14048f6446ddf2
-BnSpot reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 8388 2abb43ae3143ce79c48083e1600479468c7c5cedff53a4fc7f39e73d44b69d83
+BnSpot reads listed	0 Err("the symbol list is empty [[1798156800000,\"… 8620 57b6b9df1e517028615c46507d5a8384253bcb5dfc4ac4f90490c137e963e876
 BnSpot reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 366 517ef4785adff3f9d0b65a01a6abc86563ab13e24374c4b75d2cbd16f0a36f69
 BnSpot reads trades	0 None\n1 None\n2 None\n3 Some([(10, 59.94, 0.82, … 518 08ef3759567da02dfd646572abb44e1f6ff75f9699fd42d8380b689b82fb1f46
-OkxPerp reads bars	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7198 b31224821f76e3859e0cc5e3506d783464e27fb0da9addda7bfcf341df95defc
-OkxPerp reads bars_open_too	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7389 fe1ba476f786226c60fc4b2b103a23e6305215f2b83a5df628441122d8e9b944
+OkxPerp reads bars	0 Err("odd bar shape [[1798156800000,\"60.94\",\"6… 6970 e043c460955f936840b1543b175f5908196775ed495098b9b07b56ceb637b52d
+OkxPerp reads bars_open_too	0 Err("odd bar shape [[1798156800000,\"60.94\",\"6… 7161 e40c5cf990323b2b356f404b96608e251b034ec0c3b7dd2a249981d2e5a2f3ed
 OkxPerp reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
 OkxPerp reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 2d55b3716565e5119069c15794f746e8d25c3b36a21ea0ef389c35f4f317dbee
-OkxPerp reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 5435 5f2440e5b8bf95dfd0d1481659d7d465f0329e1b2928d165bb14c84dcba70fee
+OkxPerp reads listed	0 Err("the symbol list is empty [[1798156800000,\"… 5599 8bebc5177230be2e8eb6107932385ea74481dcbd4971f0f0dd562878c7785d21
 OkxPerp reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 383 8c4e2438ae9b8eb60291c2bd2d006877b312882c08d2154ee9e981804508612a
 OkxPerp reads trades	0 None\n1 None\n2 None\n3 None\n4 Some([(11, 2.0, … 659 b7318f6e79c1b81349fc485b89c637c7833a561d8c2ca55935e204280e01cb33
-OkxSpot reads bars	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7198 980dcf47b1499c5b311738612b0e517e228bab21d7a97c94d64d0c0acee3b4ff
-OkxSpot reads bars_open_too	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7389 8874900f23465d155fb5b8dda1bc8b69b8871a652d912782f644247998caa219
+OkxSpot reads bars	0 Err("odd bar shape [[1798156800000,\"60.94\",\"6… 6970 e4ccd8df8939d7f6763f209af7a497de8b0ae333e10b427ae492fe007f6a8a5b
+OkxSpot reads bars_open_too	0 Err("odd bar shape [[1798156800000,\"60.94\",\"6… 7161 c7382c0859888bd14302b84ad54beea8d55643d2ce90e176726948ff0c6d541f
 OkxSpot reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
 OkxSpot reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 2d55b3716565e5119069c15794f746e8d25c3b36a21ea0ef389c35f4f317dbee
-OkxSpot reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 5462 17d0f9a11a32fc587966017144c717249623ac2174ec9ec38d983cbaf3090759
+OkxSpot reads listed	0 Err("the symbol list is empty [[1798156800000,\"… 5626 bf5a921a7a4729c4ba5a0d030334cae8a6d62ade5321ce957c8e4b7f64fd9f48
 OkxSpot reads trades	0 None\n1 None\n2 None\n3 None\n4 Some([(11, 2.0, … 659 b7318f6e79c1b81349fc485b89c637c7833a561d8c2ca55935e204280e01cb33
-Upbit reads bars	0 Err("봉 모양 이상 [1798156800000,\"60.94\",\"61.5\",\… 7561 ba11d2df99bad4b861ee5913f8aecee41c405a0a17d5ffc4ccdf9f0847f6d817
-Upbit reads bars_open_too	0 Err("봉 모양 이상 [1798156800000,\"60.94\",\"61.5\",\… 7561 ba11d2df99bad4b861ee5913f8aecee41c405a0a17d5ffc4ccdf9f0847f6d817
+Upbit reads bars	0 Err("odd bar shape [1798156800000,\"60.94\",\"61… 7333 1e157ffc6d72c126f863b413086fb78c553a5c50f7d61f395e2f96ce10fd38ab
+Upbit reads bars_open_too	0 Err("odd bar shape [1798156800000,\"60.94\",\"61… 7333 1e157ffc6d72c126f863b413086fb78c553a5c50f7d61f395e2f96ce10fd38ab
 Upbit reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 0781ce9c8b9a0f4bd7a59ba0ec4e87cde46d763cb4979d9fafe80bf0b04d0d6a
 Upbit reads prices	0 {}\n1 {}\n2 {"KRW-XRP": (2860.0, 0)}\n3 {}\n4 {}… 492 bdd2e25a0ad3232c1179d25944a309db14c95c16fd9af1e45675df750e750ca7
 stock good	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 553 8099e245e3ccb8e487ed15c16597217c15e7b272b44a7b55dbb2f4840b3ffcfa
-stock other symbol	Err("XLK 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1d\" \"America/New_York\"")
-stock no result	Err("XLE 야후 답: {\"code\":\"Not Found\",\"description\":\"No data found\"}")
-stock empty	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
-stock null	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
-stock list	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
-stock empty result	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
-stock other zone	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1d\" \"Asia/Seoul\"")
-stock monthly	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1mo\" \"America/New_York\"")
-stock no time	Err("XLE 야후 답: timestamp 없음")
-stock no days	Err("XLE 야후 답: 열 길이가 서로 다름")
-stock one time short	Err("XLE 야후 답: 열 길이가 서로 다름")
-stock no adjusted close	Err("XLE 야후 답: 가격 열 없음")
-stock volume short	Err("XLE 야후 답: 열 길이가 서로 다름")
-stock order	Err("XLE 야후 답: 날짜 순서가 섞임")
+stock other symbol	Err("XLK answer of Yahoo: another symbol, or not daily bars of US: \"XLE\" \"1d\" \"America/New_York\"")
+stock no result	Err("XLE answer of Yahoo: {\"code\":\"Not Found\",\"description\":\"No data found\"}")
+stock empty	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: null null null")
+stock null	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: null null null")
+stock list	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: null null null")
+stock empty result	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: null null null")
+stock other zone	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: \"XLE\" \"1d\" \"Asia/Seoul\"")
+stock monthly	Err("XLE answer of Yahoo: another symbol, or not daily bars of US: \"XLE\" \"1mo\" \"America/New_York\"")
+stock no time	Err("XLE answer of Yahoo: no timestamp")
+stock no days	Err("XLE answer of Yahoo: the columns differ in length")
+stock one time short	Err("XLE answer of Yahoo: the columns differ in length")
+stock no adjusted close	Err("XLE answer of Yahoo: no price column")
+stock volume short	Err("XLE answer of Yahoo: the columns differ in length")
+stock order	Err("XLE answer of Yahoo: the days are out of order")
 stock two rows of one day	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 456 31c707ff85aad31409a73e3418caf7e003c3d10cb52a9e4fa654a8de301d9f47
-stock text time	Err("XLE 야후 답: 시각이 숫자가 아님")
+stock text time	Err("XLE answer of Yahoo: the time is not a number")
 stock null prices	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 552 e16f58a7a57e9c92959f2d90f2ad66b6bee66214d7f79219c177375d9f114e0a
-stock split of zero	Err("XLE 야후 답: splits 이상 {\"date\":1797949800,\"denominator\":0.0,\"numerator\":2.0}")
-stock dividend without a date	Err("XLE 야후 답: 시각이 숫자가 아님")
+stock split of zero	Err("XLE answer of Yahoo: odd splits {\"date\":1797949800,\"denominator\":0.0,\"numerator\":2.0}")
+stock dividend without a date	Err("XLE answer of Yahoo: the time is not a number")
 stock no events	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 529 b18a0ea4bd6e7d52037f2b9ddd8cae5608bcf41e68ed7a66e464b411331b2fd2
 calendar 2007 days	2007-01-01 2007-01-02 2007-01-03 2007-01-04 2007-0… 4014 9735b511b776f464a6a72e436ee7067222de1ffa252a652061c862211759456e
 calendar 2007 session	None None None None None None Some((1167834600000,… 85292 c840e8e062aa6ea14d04dbaa1324992d52e1081e137d5eab50db2619e3b8a0ec
@@ -513,7 +513,7 @@ service three days on: status	[{"appended":72,"auto":false,"conflicts":0,"errors
 service three days on: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 775 b68656dd6892344d3b9f68b89f7a1fa3882eeadff493a3eec7c866dd661515d6
 service stale at 343799999	"BINANCE:BTCUSDT.PERP" true "BINANCE:XRPUSDT.SPOT" true "OKX:ETHUSDT.PERP" true "OKX:SOLUSDT.SPOT" true "US:XLE.EQ" false
 service stale at 343800000	"BINANCE:BTCUSDT.PERP" true "BINANCE:XRPUSDT.SPOT" true "OKX:ETHUSDT.PERP" true "OKX:SOLUSDT.SPOT" true "US:XLE.EQ" true
-service alerts	[marketdata] OKX:SOLUSDT.SPOT 2h 충돌 누적 30건(저장 안 함,… 1268 6ff2fbca2281f64b1807960cb7284708c8f1362029a1e755b4116c86a8d6b3af
+service alerts	[marketdata] OKX:SOLUSDT.SPOT 2h 30 conflicts so f… 1364 f0fd368eca3dcfa5568b382c6dfc66265e0b4f389f1f4d34a07ebd9abf23c39a
 service stock bars	{"adjust":"none","bars":[[1797345000000,92.0,99.0,… 1786 83302514d0ce1d7ced06a7f7aa8639d01181155f02837add3f6382a0d7597d96
 service prices, nobody asked: sent	432000000 https://fapi.binance.com/fapi/v1/ticker/price\n432000000 https://api.binance.com/api/v3/ticker/price\n432000000 https://www.okx.com/api/v5/market/tickers?instType=SWAP
 service prices, nobody asked	{"prices":{"BINANCE:BTCUSDT.PERP":{"px":48000.5,"r… 353 a965d3c9c310722decf798cdb6a17dcbe3286bcb7b887e9b283eb7616b183073
@@ -530,15 +530,15 @@ service register OKX:ETHUSDT.PERP 1h	Ok(false)
 service register OKX:ETHUSDT.SPOT 2h	Ok(false)
 service register US:XLK.EQ 1d	Ok(false)
 service register US:BRK-B.EQ 1d	Ok(false)
-service register UPBIT:KRW-XRP.SPOT 1d	Err("upbit 의 1d 봉은 모으지 않는다")
-service register US:XLK.EQ 1h	Err("yahoo 의 1h 봉은 모으지 않는다")
-service register OKX:ETHUSDT.PERP 8h	Err("okx 의 8h 봉은 모으지 않는다")
-service register OKX:NOPEUSDT.PERP 1h	Err("okx 에 NOPE-USDT-SWAP 없음")
-service register BINANCE:NOPEUSDT.PERP 1h	Err("binance_perp 에 NOPEUSDT 없음")
-service register BINANCE:NOPEUSDT.SPOT 1h	Err("binance_spot 에 NOPEUSDT 없음")
-service register US:NOPE.EQ 1d	Err("yahoo 에 NOPE 없음")
-service register BYBIT:BTCUSDT.PERP 1h	Err("BYBIT:BTCUSDT.PERP: 모르는 종목 모양")
-service register BINANCE:BTCUSDT.PERP 3m	Err("모르는 봉 길이: binance/perp/BTC/3m")
+service register UPBIT:KRW-XRP.SPOT 1d	Err("1d bars of upbit are not collected")
+service register US:XLK.EQ 1h	Err("1h bars of yahoo are not collected")
+service register OKX:ETHUSDT.PERP 8h	Err("8h bars of okx are not collected")
+service register OKX:NOPEUSDT.PERP 1h	Err("okx has no NOPE-USDT-SWAP")
+service register BINANCE:NOPEUSDT.PERP 1h	Err("binance_perp has no NOPEUSDT")
+service register BINANCE:NOPEUSDT.SPOT 1h	Err("binance_spot has no NOPEUSDT")
+service register US:NOPE.EQ 1d	Err("yahoo has no NOPE")
+service register BYBIT:BTCUSDT.PERP 1h	Err("BYBIT:BTCUSDT.PERP: unknown symbol shape")
+service register BINANCE:BTCUSDT.PERP 3m	Err("unknown bar length: binance/perp/BTC/3m")
 service register: sent	435665000 https://fapi.binance.com/fapi/v1/exchang… 904 39718f36ce4b3100b0b41b921ae6117e72049317b006175be0f7d90c9923ef2d
 service register: auto_registry.json	[\n  {\n    "added": 1798693265000,\n    "inst_id"… 2750 a466ad150c4797bf36cff0996f3d79ef7c9bf5add871b588ef1fd0b6580dd9c4
 service after registering: sent	436519000 https://fapi.binance.com/fapi/v1/time\n4… 1258 8e7abbb242c2c05d4d1f1c3cd3568cd67cda82496b9196fd14a4c992481073d6
@@ -547,64 +547,64 @@ http /pass?venue=binance&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=17983000
 http /pass?venue=binance&kind=klines&symbol=SOL&tf=3d	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.25,"price":1.95}
-http /pass?venue=binance&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=binance&kind=x&symbol=SOL	422 {"error":"kind is klines or ticker24"}
 http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=3d	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
 http /pass?venue=binance_perp&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.25,"price":1.95}
-http /pass?venue=binance_perp&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=binance_perp&kind=x&symbol=SOL	422 {"error":"kind is klines or ticker24"}
 http /pass?venue=okx&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
 http /pass?venue=okx&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
-http /pass?venue=okx&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
+http /pass?venue=okx&kind=klines&symbol=SOL&tf=3d	422 {"error":"this exchange does not give 3d bars"}
 http /pass?venue=okx&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
 http /pass?venue=okx&kind=ticker24&symbol=SOL	200 {"chg_pct":25.0,"price":2.0}
-http /pass?venue=okx&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=okx&kind=x&symbol=SOL	422 {"error":"kind is klines or ticker24"}
 http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
 http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
-http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
+http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=3d	422 {"error":"this exchange does not give 3d bars"}
 http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
 http /pass?venue=okx_perp&kind=ticker24&symbol=SOL	200 {"chg_pct":25.0,"price":2.0}
-http /pass?venue=okx_perp&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=okx_perp&kind=x&symbol=SOL	422 {"error":"kind is klines or ticker24"}
 http /pass?venue=upbit&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798243200000,2890.0,2900.0,2850.0,2860.0,15000000.0]]}
 http /pass?venue=upbit&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798243200000,2890.0,2900.0,2850.0,2860.0,15000000.0]]}
-http /pass?venue=upbit&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
-http /pass?venue=upbit&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"이 거래소가 6h 봉을 주지 않음"}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=3d	422 {"error":"this exchange does not give 3d bars"}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"this exchange does not give 6h bars"}
 http /pass?venue=upbit&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.4137931034482798,"price":2859.0}
-http /pass?venue=upbit&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
-http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=us&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=us&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=us&kind=ticker24&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=us&kind=x&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=ticker24&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
-http /pass?venue=binance_spot&kind=x&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=upbit&kind=x&symbol=SOL	422 {"error":"kind is klines or ticker24"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=ticker24&symbol=SOL	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=x&symbol=SOL	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=ticker24&symbol=SOL	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=x&symbol=SOL	422 {"error":"venue is one of binance·binance_perp·okx·okx_perp·upbit"}
 http /price?inst_id=BINANCE:SOLUSDT.PERP	200 {"px":61.5,"source":"rest"}
 http /trades?n=5&inst_id=BINANCE:SOLUSDT.PERP	200 {"trades":[[10,59.94,0.82,"sell"]]}
 http /funding?start=1798128000000&end=1798128000001&inst_id=BINANCE:SOLUSDT.PERP	200 {"events":[[1798128000000,0.0001]]}
 http /price?inst_id=BINANCE:XRPUSDT.SPOT	502 {"error":"UPSTREAM","reason":"BINANCE:XRPUSDT.SPOT odd price (direct): [{\"price\":\"1.95\",\"symbol\":\"XRPUSDT\"},{\"price\":\"48010\",\"symbol\":\"BTCUSDT\"}]"}
-http /trades?n=5&inst_id=BINANCE:XRPUSDT.SPOT	404 {"error":"REJECTED","reason":"binance_spot 에 XRPUSDT 없음"}
-http /funding?start=1798128000000&end=1798128000001&inst_id=BINANCE:XRPUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /trades?n=5&inst_id=BINANCE:XRPUSDT.SPOT	404 {"error":"REJECTED","reason":"binance_spot has no XRPUSDT"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=BINANCE:XRPUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"needs a perpetual symbol and start ≤ end"}
 http /price?inst_id=OKX:ETHUSDT.PERP	502 {"error":"UPSTREAM","reason":"OKX:ETHUSDT.PERP odd price (direct): {\"instId\":\"SOL-USDT\",\"last\":\"2\",\"open24h\":\"1.6\"}"}
 http /trades?n=5&inst_id=OKX:ETHUSDT.PERP	200 {"trades":[[11,1568.0,1.0,"buy"],[12,1567.0,3.0,"sell"]]}
 http /funding?start=1798128000000&end=1798128000001&inst_id=OKX:ETHUSDT.PERP	502 {"error":"UPSTREAM","reason":"HTTP 400 {\"code\":-1121,\"msg\":\"Invalid symbol.\"}"}
-http /price?inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /trades?n=5&inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /funding?start=1798128000000&end=1798128000001&inst_id=OKX:SOLUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /price?inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /trades?n=5&inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=OKX:SOLUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"needs a perpetual symbol and start ≤ end"}
 http /price?inst_id=UPBIT:KRW-XRP.SPOT	200 {"px":2859.0,"source":"rest"}
-http /trades?n=5&inst_id=UPBIT:KRW-XRP.SPOT	404 {"error":"REJECTED","reason":"체결을 주지 않는 거래소"}
-http /funding?start=1798128000000&end=1798128000001&inst_id=UPBIT:KRW-XRP.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
-http /price?inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /trades?n=5&inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /funding?start=1798128000000&end=1798128000001&inst_id=US:XLE.EQ	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
-http /price?inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /trades?n=5&inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
-http /funding?start=1798128000000&end=1798128000001&inst_id=BYBIT:BTCUSDT.PERP	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /trades?n=5&inst_id=UPBIT:KRW-XRP.SPOT	404 {"error":"REJECTED","reason":"an exchange that does not give trades"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=UPBIT:KRW-XRP.SPOT	400 {"error":"BAD_REQUEST","reason":"needs a perpetual symbol and start ≤ end"}
+http /price?inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /trades?n=5&inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=US:XLE.EQ	400 {"error":"BAD_REQUEST","reason":"needs a perpetual symbol and start ≤ end"}
+http /price?inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /trades?n=5&inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=BYBIT:BTCUSDT.PERP	400 {"error":"BAD_REQUEST","reason":"needs a perpetual symbol and start ≤ end"}
 http: sent	436579000 https://api.binance.com/api/v3/klines?sy… 2546 9b426ac7e8f0a526a46719d9cdb34f5cfc9142d639dc7d5fcfda2a51b81e27ac
 Kr names	("kr", "equity") yahoo 005930.KS 005930.KS XKRX KRW Asia/Seoul
 Kr has_tf	1d

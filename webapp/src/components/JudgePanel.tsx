@@ -1,5 +1,5 @@
 // LLM decision engine detail — summary → graphs and tables (12-11 user 'visuals rather than text') → folded decision reasons and exits table.
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { Link } from 'react-router-dom';
 import { cycleLabel, decisionRows } from '../lib/judge';
 import { fmtPx, kstShort } from '../chart/model';
@@ -39,7 +39,7 @@ export default function JudgePanel({ j, us, book }: { j: Judge; us: boolean; boo
             <tr key={r.coin}><td><b>{r.coin}</b></td><td className={sideCls(r.side)}>{r.side}</td><td>{ko(r.mode)}</td><td>{r.confidence ?? ''}</td>
               <td className="jwhy" style={{ textAlign: 'left' }}>{r.reason}</td></tr>))}
         </tbody></table></div>
-        {Object.keys(j.last.failures || {}).length ? <div className="down">{t('Failures')}: {Object.entries(j.last.failures).map(([k, v]) => `${k} ${String(v)}`).join(' · ')}</div> : null}
+        {Object.keys(j.last.failures || {}).length ? <div className="down">{t('Failures')}: {Object.entries(j.last.failures).map(([k, v]) => `${k} ${srv(String(v))}`).join(' · ')}</div> : null}
       </details>
       <div className="panel"><b>{t('Recent exits')}</b>
         {j.exits.length ? (

@@ -35,8 +35,8 @@ const DIRS: [&str; 3] = ["long", "short", "flat"];
 const MODES: [&str; 3] = ["trend", "revert", "flat"];
 
 pub fn sources(snap: &J) -> J { let mut k: Vec<&str> = snap.get("errors").map(J::obj).unwrap_or_default().iter().map(|x| x.0.as_str()).collect(); k.sort_unstable(); k.into() }
-/// 스냅샷에서 프롬프트에 들어가는 칸들.
-pub fn pick(snap: &J, keys: &[&str]) -> Res<J> { keys.iter().map(|k| Ok((k.to_string(), snap.get(k).ok_or_else(|| format!("스냅샷에 {k} 없음"))?.clone()))).collect::<Res<_>>().map(J::Obj) }
+/// The fields of the snapshot that go into the prompt.
+pub fn pick(snap: &J, keys: &[&str]) -> Res<J> { keys.iter().map(|k| Ok((k.to_string(), snap.get(k).ok_or_else(|| format!("the snapshot has no {k}"))?.clone()))).collect::<Res<_>>().map(J::Obj) }
 
 /// positions = 보유를 보여 주는 장부(M65)만. 스냅샷에 bluesky 가 있으면 SNS 장부(M66).
 pub fn prompt(snap: &J, positions: Option<&J>) -> Res<String> {

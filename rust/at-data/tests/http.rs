@@ -40,7 +40,7 @@ fn call(w: &World, method: &str, target: &str) -> (u16, Value) {
     (r.status, serde_json::from_slice(&b).unwrap())
 }
 fn get(w: &World, t: &str) -> (u16, Value) { call(w, "GET", t) }
-fn has(v: &Value, keys: &[&str]) { for k in keys { assert!(v.get(k).is_some(), "{k} 없음: {v}") } }
+fn has(v: &Value, keys: &[&str]) { for k in keys { assert!(v.get(k).is_some(), "no {k}: {v}") } }
 
 #[test]
 fn the_bot_reads_every_price_it_asks_for() {

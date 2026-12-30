@@ -9,11 +9,11 @@ const N: f64 = f64::NAN;
 /// Where inside a bar something was filled: a market order at the open, a price line on the way, the close (process_orders_on_close, immediately).
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum At { Open, Line, Close }
 /// What the paper engine cannot do (it holds one whole position): seen while running, with the first bar.
-pub const ADDS: &str = "들고 있는 것에 더 산다";
-pub const PART: &str = "일부만 닫는다";
-pub const PRICED: &str = "지정가·손절가로 들어간다";
-pub const TRAIL: &str = "봉 안에서 따라가는 손절을 쓴다";
-pub const MARGIN: &str = "증거금이 모자라 강제로 줄었다(default_qty_value 를 줄이거나 margin_long·margin_short 를 0 으로)";
+pub const ADDS: &str = "buys more of what is held";
+pub const PART: &str = "closes only a part";
+pub const PRICED: &str = "enters at a limit or stop price";
+pub const TRAIL: &str = "uses a stop that trails inside the bar";
+pub const MARGIN: &str = "the margin ran short and the position was cut by force (make default_qty_value smaller, or set margin_long and margin_short to 0)";
 #[derive(Clone, Debug)]
 pub struct Conf {
     pub capital: f64, pub size: Size, pub qty: f64, pub pyramid: f64, pub fee: Fee, pub fee_value: f64, pub slip: f64, pub on_close: bool,
@@ -191,7 +191,7 @@ impl Broker {
         self.exits.push(Exit { seq, id, from, qty, pct: if na(pct) { 100.0 } else { pct }, limit, stop, profit, loss, trail, points, offset, wait, lots, off: false });
         // 따라가는 손절의 상태는 켜지는 값을 그대로 다시 냈을 때만 이어진다. 바뀌었거나 처음이면 이 봉 종가에서 새로 본다
         let same = old.is_some_and(|o| if na(points) { na(o.points) && o.trail == trail } else { o.points == points });
-        let (e, d) = (self.exits.last().expect("방금 넣음").clone(), pos.signum());
+        let (e, d) = (self.exits.last().expect("just put in").clone(), pos.signum());
         for k in 0..self.lots.len() {
             if !e.lots.contains(&self.lots[k].seq) { continue }
             if !same { self.lots[k].trail.retain(|t| t.0 != (id, from)) }
@@ -389,7 +389,7 @@ impl Broker {
                 }
             }
         }
-        panic!("한 봉 안의 체결이 끝나지 않음");
+        panic!("the fills inside one bar never end");
     }
     fn trail(&mut self, p: f64) {
         let Some(d) = self.open.first().map(|t| t.dir) else { return };

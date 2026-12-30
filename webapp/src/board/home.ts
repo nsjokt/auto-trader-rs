@@ -1,6 +1,6 @@
 /** Home cards — calculations only (sums of values the server gave, sentences from its condition data). */
 import { store } from '../lib/storage';
-import { t } from '../i18n';
+import { srv, t } from '../i18n';
 import { reasonKo, sg } from './lib';
 import type { JourD, WhyE } from './panels';
 
@@ -27,7 +27,7 @@ export function whyLine(e: WhyE): Line | null {
   if (e.block) return { at: e.judged_at, text: t('{name} — new entries paused: {why}', { name: e.label, why: e.block }), tone: 'warn', rank: 2 };
   const i = e.items[0];
   if (!i || i.n <= 0) return null;
-  const name = e.total > 1 ? `${e.label} ${i.who}` : e.label, miss = i.conds.find(c => c.side === 0);
+  const name = e.total > 1 ? `${srv(e.label)} ${srv(i.who)}` : e.label, miss = i.conds.find(c => c.side === 0);
   if (i.met >= i.n) return { at: e.judged_at, text: t('{name} — all {total} conditions met', { name, total: i.n }), tone: 'ok', rank: 1 };
   return { at: e.judged_at, text: miss ? t('{name} — {met} of {total} conditions met, not entering (missing: {cond})', { name, met: i.met, total: i.n, cond: miss.what })
     : t('{name} — {met} of {total} conditions met, not entering', { name, met: i.met, total: i.n }), tone: '', rank: i.met / i.n };

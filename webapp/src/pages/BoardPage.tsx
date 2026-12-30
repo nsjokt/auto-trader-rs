@@ -15,7 +15,7 @@ import * as P from '../board/panels';
 import { PnlCurve, type Item, type JourD, type PnlD, type WhyE } from '../board/panels';
 import { PickProvider, Row, usePanel, usePick } from '../board/ui';
 import '../board/board.css';
-import { msg, t } from '../i18n';
+import { msg, srv, t } from '../i18n';
 
 interface Top { engines: number; bad: { engine: string; label: string; why: string }[]; coin_usd: number | null; coin_error?: string; equity_usd: number | null; equity_error?: string; open_coin: number; open_equity: number | null; blocked_24h: number;
   unknown_orders: { engine: string; symbol: string; side: string }[]; trading: { trading_state: string; reason?: string }; at: string }
@@ -28,7 +28,7 @@ function StopBox({ act, onClose }: { act: 'stop' | 'resume'; onClose: () => void
     try {
       const r = await fetch(`/api/v2/board/entries/${act}`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} }), b = await bodyOf(r);
       if (r.status === 401) { setMsg(t('Control token does not match')); return; }
-      if (!r.ok || !b.ok) { setMsg(`${t('Failed')}: ${b.error ?? r.status}`); return; }
+      if (!r.ok || !b.ok) { setMsg(`${t('Failed')}: ${srv(b.error) ?? r.status}`); return; }
       if (token) store.setItem(TOKEN_KEY, token);
       qc.invalidateQueries({ queryKey: ['board', 'top'] });
       onClose();
@@ -87,13 +87,13 @@ function Board() {
   const problems = d ? d.unknown_orders.length + broken.length : 0, checks = d ? d.bad.length + unsure.length + (safetyLost ? 1 : 0) : 0;
   const level = !d ? (q.isError ? 'bad' : '') : old || (!problems && (stopped || checks)) ? 'warn' : problems ? 'bad' : 'ok';
   const todo: [string, string][] = d ? [...d.unknown_orders.map(o => ['bad', `${t('Order with unknown result')}: ${o.symbol} ${o.side === 'buy' ? t('buy') : t('sell')}`] as [string, string]),
-    ...broken.map(i => ['bad', `${i.text} — ${i.detail}`] as [string, string]), ...d.bad.map(b => ['warn', `${b.label} — ${b.why}`] as [string, string]),
-    ...unsure.map(i => ['warn', `${i.text} — ${i.detail}`] as [string, string]), ...(safetyLost ? [['bad', t('{what} unreadable — {why}', { what: t('Safeguards'), why: safetyLost })] as [string, string]] : [])] : [];
+    ...broken.map(i => ['bad', `${srv(i.text)} — ${srv(i.detail)}`] as [string, string]), ...d.bad.map(b => ['warn', `${srv(b.label)} — ${srv(b.why)}`] as [string, string]),
+    ...unsure.map(i => ['warn', `${srv(i.text)} — ${srv(i.detail)}`] as [string, string]), ...(safetyLost ? [['bad', t('{what} unreadable — {why}', { what: t('Safeguards'), why: safetyLost })] as [string, string]] : [])] : [];
   const sums = pnl.data ? windows(pnl.data.trades, now) : null, running = why.data?.engines.filter(e => !e.stale).length, lines = nowLines(why.data?.engines, jour.data?.trades);
   const held = d && d.open_equity != null ? d.open_coin + d.open_equity : null;
   return <div className="board">
     {d && d.unknown_orders.length > 0 && <div className="alarm"><b className="bad">{t('{n} orders with unknown result', { n: d.unknown_orders.length })}</b> {d.unknown_orders.map(o => `${o.symbol} ${o.side === 'buy' ? t('buy') : t('sell')}`).join(', ')}. {t('That strategy has stopped new entries and keeps checking.')}</div>}
-    {d && d.bad.length > 0 && <div className="alarm">{d.bad.map(b => <div key={b.engine}><b className="bad">{b.label}</b> {b.why}</div>)}</div>}
+    {d && d.bad.length > 0 && <div className="alarm">{d.bad.map(b => <div key={b.engine}><b className="bad">{srv(b.label)}</b> {srv(b.why)}</div>)}</div>}
     <div className="home">
       <section className={`hc lv-${level}`} data-card="ok"><h3>{t('① Is everything OK?')}</h3>
         {!d ? <span className={q.isError ? 'bad' : 'm'}>{q.isError ? t('Could not load the status — retrying ({err})', { err: (q.error as Error).message }) : t('Loading…')}</span> : <>
@@ -106,12 +106,12 @@ function Board() {
           <Row a={<Term k="safeguards">{t('Safeguards')}</Term>} b={items ? (kept === items.length ? t('All {n} kept', { n: items.length }) : t('{k} of {n} kept', { k: kept, n: items.length })) : safetyLost ? t('unreadable') : '…'}
             cls={items ? (kept === items.length ? 'ok' : broken.length ? 'bad' : 'warn') : safetyLost ? 'bad' : 'm'} />
           <Row a={t('Blocked today')} b={d.blocked_24h} />
-          <Row a={t('Coin capital')} b={<b title={d.coin_error}>{d.coin_error ? t('unreadable') : usd(d.coin_usd)}</b>} /><Row a={t('US stocks')} b={<b title={d.equity_error}>{d.equity_error ? t('unreadable') : usd(d.equity_usd)}</b>} />
+          <Row a={t('Coin capital')} b={<b title={srv(d.coin_error)}>{d.coin_error ? t('unreadable') : usd(d.coin_usd)}</b>} /><Row a={t('US stocks')} b={<b title={srv(d.equity_error)}>{d.equity_error ? t('unreadable') : usd(d.equity_usd)}</b>} />
           <span className="hacts"><Link to="/ops">{t('Open the Checks screen ›')}</Link>
             {d.trading.trading_state !== 'HALTED' && <button className="stop" onClick={() => setAsk(stopped ? 'resume' : 'stop')}>{stopped ? t('Allow new entries again') : t('Stop all new entries')}</button>}</span></>}
       </section>
       <section className="hc" data-card="pnl"><h3>{t('② How much have I made?')}</h3>
-        {pnl.isError && !pnl.data && <span className="bad" title={(pnl.error as Error).message}>{t('Coin realised P&L unreadable')} — {(pnl.error as Error).message}</span>}
+        {pnl.isError && !pnl.data && <span className="bad" title={srv((pnl.error as Error).message)}>{t('Coin realised P&L unreadable')} — {srv((pnl.error as Error).message)}</span>}
         {!pnl.data && !pnl.isError && <span className="m">{t('Loading…')}</span>}
         {pnl.data && <>
           <b className={`big n ${tone(pnl.data.total)}`}>{money(pnl.data.total)}</b>

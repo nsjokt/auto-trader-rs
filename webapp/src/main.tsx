@@ -1,13 +1,15 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import BoardPage from './pages/BoardPage';
 import EnginePage from './pages/EnginePage';
 import OpsPage from './pages/OpsPage';
 import ChartPage from './pages/ChartPage';
 import PinePage from './pages/PinePage';
-import { LOCALES, setLang, t, useLang } from './i18n';
+import SettlementPage from './pages/SettlementPage';
+import { getNames } from './api';
+import { LOCALES, setLang, setNames, t, useLang } from './i18n';
 
 const AssistPage = React.lazy(() => import('./pages/AssistPage'));   // the OpenUI bundle is fetched only for this screen
 import './theme.css';
@@ -19,6 +21,8 @@ const on = ({ isActive }: { isActive: boolean }) => (isActive ? 'on' : '');
 /** The menu and the screens. Keyed on the language at the root, so every t() below is redrawn when it changes. */
 function App() {
   const lang = useLang();
+  // strategy names in the other languages, asked for until they are here; until then the screens show the English ones
+  useQuery({ queryKey: ['names'], queryFn: async () => { const n = await getNames(); setNames(n); return n; }, enabled: lang !== 'en', staleTime: Infinity, refetchInterval: (q) => (q.state.data ? false : 10_000) });
   return (
     <BrowserRouter basename="/app" key={lang}>
       <nav className="nav">
@@ -28,7 +32,7 @@ function App() {
         <NavLink to="/ops" className={on}>{t('Checks')}</NavLink>
         <NavLink to="/pine" className={on}>Pine</NavLink>
         <NavLink to="/assist" className={on}>{t('Assist')}</NavLink>
-        <a href="/settlement">{t('Settlement')}</a>
+        <NavLink to="/settlement" className={on}>{t('Settlement')}</NavLink>
         <select className="lang" aria-label={t('Language')} value={lang} onChange={(e) => setLang(e.target.value)}>
           {Object.entries(LOCALES).map(([code, l]) => <option key={code} value={code}>{l.name}</option>)}
         </select>
@@ -41,6 +45,7 @@ function App() {
         <Route path="/chart" element={<ChartPage />} />
         <Route path="/pine" element={<PinePage />} />
         <Route path="/pine/:script/:tag" element={<PinePage />} />
+        <Route path="/settlement" element={<SettlementPage />} />
         <Route path="/assist" element={<React.Suspense fallback={<div className="muted">{t('Loading…')}</div>}><AssistPage /></React.Suspense>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
