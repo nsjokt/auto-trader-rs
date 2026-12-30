@@ -237,9 +237,10 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
 }
 
 /// 켜진 운영 전략 전부의 결산 결과를 읽는다. 하나라도 없거나 비면 오류 — 빠진 전략과의 상관을 '낮음' 으로 적지 않는다.
-fn settled(root: &Path, data: &Path, dir: &Path, now: f64) -> Res<Vec<Op>> {
-    let cfg = at_runtime::yaml::config(&root.join("config.yaml"))?;
-    let (coins, stocks) = strategies(&cfg)?;
+/// own = the candidate: a strategy file already on paper is not compared with itself.
+fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec<Op>> {
+    let (mut coins, stocks) = strategies(cfg)?;
+    coins.retain(|s| *s != own);
     let read = |f: String| -> Res<Value> { let p = dir.join(f); serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display())) };
     let (mut out, mut seen): (Vec<Op>, BTreeMap<String, Option<BTreeMap<i64, f64>>>) = (vec![], BTreeMap::new());
     for s in coins {
@@ -265,8 +266,9 @@ fn settled(root: &Path, data: &Path, dir: &Path, now: f64) -> Res<Vec<Op>> {
 
 /// 후보 한 벌을 판정해 out 에 적고 다시 읽는다 → (판정, 마지막 줄). a.venues 의 첫째 = 운영할 거래소.
 pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
-    let c = find(&a.name).ok_or_else(|| format!("{}: 후보가 아님(at-lab list) — 운영 전략의 재생은 결산이 본다", a.name))?;
+    let c = find(&a.name).ok_or_else(|| format!("{}: 후보가 아님(at-lab list) — 운영 전략의 재생은 결산이 본다{}", a.name, crate::plugins::refused(&a.name)))?;
     let ([market], [target], [tf]) = (&a.markets[..], &a.targets[..], &a.tfs[..]) else { return Err("판정은 한 칸씩 — --markets·--targets·--tfs 는 하나만(--targets 안의 + 는 됨)".into()) };
+    if let Some(w) = c.not_for(market, tf) { return Err(format!("{}: {w}", a.name)) }
     let fit: Vec<&Set> = c.sets.iter().filter(|s| (s.tf.is_empty() || s.tf == tf) && (a.sets.is_empty() || a.sets.iter().any(|x| x == s.name))).collect();
     let [set] = fit[..] else { return Err(format!("매개변수 벌을 하나만 고른다(--sets) — 맞는 것 {}개: {}", fit.len(), fit.iter().map(|s| s.name).collect::<Vec<_>>().join(" "))) };
     let ask = Ask { name: a.name.clone(), root: a.root.clone(), data: a.data.clone(), venues: a.venues.clone(), markets: a.markets.clone(), targets: a.targets.clone(), tfs: a.tfs.clone(), sets: vec![set.name.into()], start: None, end: None, common: true, min_trades: MIN_TRADES, workers: a.workers, now: a.now };
@@ -275,9 +277,11 @@ pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
     // 거래가 모자란 거래소는 센 것으로 치지 않는다
     let venues: Vec<(String, Option<f64>)> = rows.iter().map(|r| (r.at[0].clone(), r.scores.last().filter(|s| r.state == State::Ran && s.trades.len() >= MIN_TRADES).map(|s| s.calmar))).collect();
     let syms = target.split('+').map(|b| load(&a.data, (&a.venues[0], market, b), tf, set.rules.path, a.now).map(|s| (b.to_string(), s)).map_err(|e| format!("{b}: {e:?}"))).collect::<Res<Vec<_>>>()?;
-    let ops = settled(&a.root, &a.data, settle, a.now)?;
-    let limit = at_runtime::yaml::config(&a.root.join("config.yaml"))?["auto_promote"]["corr_threshold"].as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or("설정 auto_promote.corr_threshold 가 없거나 0~1 이 아님")?;
-    let l = axes(c, set, &syms, fee(&a.venues[0], market), &venues, &ops, limit, a.workers)?;
+    let cfg = at_runtime::yaml::config(&a.root.join("config.yaml"))?;
+    let ops = settled(&cfg, &a.data, settle, a.now, &a.name)?;
+    let limit = cfg["auto_promote"]["corr_threshold"].as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or("설정 auto_promote.corr_threshold 가 없거나 0~1 이 아님")?;
+    let mut l = axes(c, set, &syms, fee(&a.venues[0], market), &venues, &ops, limit, a.workers)?;
+    l.extend(crate::plugins::axis(&a.name, &cfg[&a.name], &syms));
     let v = verdict(&l);
     let list = |w: &str| l.iter().filter(|a| word(a) == w).map(|a| a.name).collect::<Vec<_>>().join(", ");
     let end = format!("verdict: {v} · fail [{}] · 모름 [{}] · caution [{}]", list("fail"), list("모름"), list("caution"));
@@ -287,7 +291,7 @@ pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
         "- 여기서 재지 않는 것: 라이브 입력 일치(스킬 ⑦ — 운영 엔진으로 옮긴 뒤), 익절이 닿기만 하면 체결된다는 가정. 등록·사이징은 사람이 정한다.".into(), String::new(), "## 자료".into(), String::new()]);
     md.extend(syms.iter().map(|(_, s)| format!("- {}", s.print)));
     md.push(format!("- 결산 {} ({}까지)", settle.display(), ops.iter().map(|o| o.end).min_by(f64::total_cmp).map_or("없음 — ".into(), |t| date(t - 1.0))));
-    let text = md.join("\n") + "\n";
+    let text = md.join("\n") + "\n" + &crate::plugins::mark(&a.name, &at_ops::settle::today(a.now));
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let f = out.join(format!("judge_{}_{market}_{target}_{tf}_{}.md", a.venues[0], set.name));
     at_ops::replace(&f, &text)?;

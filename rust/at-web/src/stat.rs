@@ -12,7 +12,7 @@ pub const ROUTES: &[Route] = &[
     get("/settlement", Light, |cx, q, _| file(q, cx.root.join("reports/settlement.html"), "no-cache, no-store, must-revalidate")),
     get("/settlement/{day}/{file}", Light, |cx, q, a| match safe_join(&cx.root.join("reports/settlement"), &a.join("/")).filter(|_| a[1].ends_with(".png") || a[1].ends_with(".csv")) {
         Some(p) => file(q, p, "no-cache"),
-        None => Resp::error(404, "없음"),
+        None => Resp::error(404, "none"),
     }),
 ];
 
@@ -39,16 +39,16 @@ fn file(q: &Req, p: PathBuf, cache: &str) -> Resp {
         headers.push(("Vary", "Accept-Encoding".into()));
         if q.header("accept-encoding").is_some_and(|a| a.split(',').any(|e| e.trim() == "gzip")) { headers.push(("Content-Encoding", "gzip".into())); p = gz.into() }
     }
-    match std::fs::metadata(&p) { Ok(m) if m.is_file() => Resp { status: 200, headers, body: Body::File(p, m.len()) }, _ => Resp::error(404, "없음") }
+    match std::fs::metadata(&p) { Ok(m) if m.is_file() => Resp { status: 200, headers, body: Body::File(p, m.len()) }, _ => Resp::error(404, "none") }
 }
 
 fn app(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
     let (dist, rel) = (cx.root.join("webapp/dist"), a.first().copied().unwrap_or(""));
     let index = dist.join("index.html");
-    if !index.is_file() { return Resp::error(503, "화면이 아직 빌드되지 않았습니다(webapp/dist 없음)") }
+    if !index.is_file() { return Resp::error(503, "the screen is not built yet (no webapp/dist)") }
     match (safe_join(&dist, rel), rel.starts_with("assets/")) {
         (Some(p), true) => file(q, p, "public, max-age=31536000, immutable"),      // 이름에 내용의 해시가 든다
-        (None, true) => Resp::error(404, "없음"),      // index.html 을 주면 옛 화면이 새 파일을 찾다가 글자를 코드로 읽는다
+        (None, true) => Resp::error(404, "none"),      // with index.html an old screen looking for its files would read text as code
         (Some(p), false) => file(q, p, "no-cache"),
         (None, false) => file(q, index, "no-cache"),      // 화면 안의 주소(/app/board 등)
     }
@@ -58,7 +58,7 @@ fn app(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
 fn chart_view(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let mut parts = vec![];
     for f in ["chart_tools.js", "chart_view.js"].map(|f| cx.root.join("dashboard").join(f)) {
-        match (std::fs::read(&f), f.metadata().and_then(|m| m.modified())) { (Ok(b), Ok(t)) => parts.push((b, t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis()))), _ => { eprintln!("{} 없음", name(&f)); return Resp::error(404, "없음") } }
+        match (std::fs::read(&f), f.metadata().and_then(|m| m.modified())) { (Ok(b), Ok(t)) => parts.push((b, t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis()))), _ => { eprintln!("no {}", name(&f)); return Resp::error(404, "none") } }
     }
     let tag = format!("\"{}-{}\"", parts.iter().map(|p| p.0.len().to_string()).collect::<Vec<_>>().join("-"), parts.iter().map(|p| p.1).max().unwrap_or(0));
     let same = q.header("if-none-match") == Some(&tag);

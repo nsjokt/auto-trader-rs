@@ -81,11 +81,12 @@
   const _mkPlugins = new WeakMap();
   // 눈금·십자선 글자 = 한국시각(화면의 다른 글자와 같게). 봉의 time 은 UTC 초 그대로 둔다 — 표시 맞춤과 그림 저장이 그 값을 쓴다.
   // dateOnly() = 시각이 없는 봉(주식 일·주·월봉): 날짜만 — 시각을 붙이면 없던 '09:00' 이 생긴다.
+  // The month follows the language chosen on the screen (the page's lang attribute), not the browser's.
   function timeText(dateOnly) {
     const kst = t => new Date((t + 9 * 3600) * 1000).toISOString();
     return {
       cross: t => { const s = kst(t); return dateOnly() ? s.slice(0, 10) : `${s.slice(0, 10)} ${s.slice(11, t % 60 ? 19 : 16)} KST`; },
-      tick: (t, type) => { const s = kst(t); return type === 0 ? s.slice(0, 4) : type === 1 ? `${+s.slice(5, 7)}월` : type === 2 ? `${+s.slice(8, 10)}` : dateOnly() ? '' : s.slice(11, type === 4 ? 19 : 16); },
+      tick: (t, type) => { const s = kst(t); return type === 0 ? s.slice(0, 4) : type === 1 ? new Date(s).toLocaleString(document.documentElement.lang || 'en', { month: 'short', timeZone: 'UTC' }) : type === 2 ? `${+s.slice(8, 10)}` : dateOnly() ? '' : s.slice(11, type === 4 ? 19 : 16); },
     };
   }
   // 가격 눈금의 자릿수: 1 이상 = 소수 2자리(예전 그대로), 그 아래는 유효 숫자 4자리쯤 — webapp chartModel.pricePrecision 과 같은 규칙(시험이 견준다)

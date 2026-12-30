@@ -16,10 +16,10 @@ pub const ROUTES: &[Route] = &[
 const MAX_BARS: usize = 20_000;
 const MAX_INDICATORS: usize = 50;
 fn compute(_: &Ctx, q: &Req, _: &[&str]) -> Resp {
-    let Ok(v) = serde_json::from_slice::<Value>(&q.body) else { return Resp::error(400, "본문이 JSON 이 아님") };
+    let Ok(v) = serde_json::from_slice::<Value>(&q.body) else { return Resp::error(400, "the body is not JSON") };
     let n = |k: &str| v[k].as_array().map(Vec::len);
-    let (Some(bars), Some(kinds)) = (n("candles"), n("indicators")) else { return Resp::error(400, "candles·indicators 는 목록이어야 함") };
-    if bars > MAX_BARS || kinds > MAX_INDICATORS { return Resp::error(413, &format!("한 번에 봉 {MAX_BARS}개, 지표 {MAX_INDICATORS}개까지")) }
+    let (Some(bars), Some(kinds)) = (n("candles"), n("indicators")) else { return Resp::error(400, "candles and indicators must be lists") };
+    if bars > MAX_BARS || kinds > MAX_INDICATORS { return Resp::error(413, &format!("at most {MAX_BARS} bars and {MAX_INDICATORS} indicators at a time")) }
     let d = chart::compute(&v);
     Resp::json(if d["error"].is_null() { 200 } else { 422 }, &d)
 }
@@ -32,10 +32,10 @@ fn seconds(iv: &str) -> Option<i64> {
 fn magnifier(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let arg = |k: &str| q.arg(k).unwrap_or("");
     let (coin, at, iv) = (arg("coin"), arg("bar_time"), q.arg("interval").unwrap_or("2h"));
-    if !(1..=15).contains(&coin.len()) || !coin.bytes().all(|b| b.is_ascii_alphanumeric()) { return Resp::error(400, "종목 이름이 이상함") }
-    let Ok(t) = parse_iso(&if at.len() == 10 { format!("{at}T00:00:00") } else { at.trim_end_matches('Z').into() }) else { return Resp::error(400, "봉 시각이 이상함") };
-    let Some(sec) = seconds(iv) else { return Resp::error(400, "모르는 봉 주기") };
-    let Some(v) = ["o", "h", "l", "c"].iter().map(|k| arg(k).parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<_>>>() else { return Resp::error(400, "o·h·l·c 는 숫자") };
+    if !(1..=15).contains(&coin.len()) || !coin.bytes().all(|b| b.is_ascii_alphanumeric()) { return Resp::error(400, "odd symbol name") }
+    let Ok(t) = parse_iso(&if at.len() == 10 { format!("{at}T00:00:00") } else { at.trim_end_matches('Z').into() }) else { return Resp::error(400, "odd bar time") };
+    let Some(sec) = seconds(iv) else { return Resp::error(400, "unknown bar interval") };
+    let Some(v) = ["o", "h", "l", "c"].iter().map(|k| arg(k).parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<_>>>() else { return Resp::error(400, "o, h, l and c are numbers") };
     let t = t.div_euclid(1_000_000);
     // 그 봉의 시간이 다 있는(거래가 없어 빠진 것 1% 까지) 파일 가운데 가장 잘게 나눈 것 — 5·10·30초봉은 더 받지 않는 파일이라 옛 봉에만 맞는다
     let read = || -> Res<(&'static str, Vec<magnify::Ohlc>)> {
@@ -50,7 +50,7 @@ fn magnifier(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
         }
         Ok(("", vec![]))
     };
-    let (tf, bars) = match read() { Ok(x) => x, Err(e) => { eprintln!("돋보기 {coin}: {e}"); return Resp::error(503, "작은 봉 파일을 못 읽음") } };
+    let (tf, bars) = match read() { Ok(x) => x, Err(e) => { eprintln!("magnifier {coin}: {e}"); return Resp::error(503, "could not read the file of small bars") } };
     Resp::json(200, &magnify::magnify((t, v[0], v[1], v[2], v[3]), sec, (tf, &bars)))
 }
 
@@ -68,14 +68,14 @@ fn macros(cx: &Ctx) -> Res<Value> {
     let got: Vec<Res<(f64, Option<f64>)>> = each(&SIGNALS, |(id, _)| {
         let d = (cx.web)(&format!("https://api.stlouisfed.org/fred/series/observations?series_id={id}&api_key={}&file_type=json&observation_start={}&observation_end={}&sort_order=desc&limit=60", cx.fred_key, day(if *id == "M2SL" { 120.0 } else { 60.0 }), day(0.0)), 10);      // M2 는 월간이고 늦게 나온다 — 60일 창에서는 달의 어느 날이냐에 따라 한 달 전 값이나 값 전부가 빠진다
         if let Err(e) = &d { eprintln!("FRED {id}: {e}") }
-        signal(&d?).ok_or("쓸 수 있는 값이 하나도 없음".into())
+        signal(&d?).ok_or("not one usable value".into())
     });
     // 하나라도 못 받으면 점수를 내지 않는다 — 빠진 신호를 0 으로 센 점수는 잰 값처럼 보인다
     let lost: Vec<String> = SIGNALS.iter().zip(&got).filter_map(|((id, _), g)| Some(format!("{id} {}", g.as_ref().err()?))).collect();
     if !lost.is_empty() { return Err(lost.join(", ")) }
     // 한 달에 5% 움직이면 그 신호는 최대. 한 달 전 값이 아직 없는 자료(월간)는 변화를 셈하지 않는다
     let parts: Vec<f64> = SIGNALS.iter().zip(&got).filter_map(|((_, w), g)| Some(w * (g.as_ref().ok()?.1? / 0.05).clamp(-1.0, 1.0))).collect();
-    if parts.is_empty() { return Err("쓸 수 있는 값이 하나도 없음".into()) }      // 0점·중립은 잰 값이 아니다
+    if parts.is_empty() { return Err("not one usable value".into()) }      // 0 points and neutral are not measured values
     let score: f64 = parts.iter().sum();
     Ok(json!({"score": round(score, 4), "regime": if score > 0.30 { "bull" } else if score < -0.30 { "bear" } else { "neutral" },
         "signals": SIGNALS.iter().zip(got).filter_map(|((id, _), g)| g.ok().map(|g| (id.to_string(), json!({"value": g.0, "change_30d_pct": g.1})))).collect::<serde_json::Map<_, _>>()}))

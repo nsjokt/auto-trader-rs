@@ -1,6 +1,6 @@
-//! 미국 주식 전략의 하루 — 봇(core/rust_seat.EquitySeat)이 하던 일: 필요한 종목의 일봉·배당이 다 들어오면 "이 날까지"(<엔진>.ready.json)를 적고, 진행된 뒤 체결을 원장에 베끼고 생존 줄을 남긴다.
+//! 주식 전략의 하루(거래일 = 명세의 market 이 가리키는 시장의 달력) — 봇(core/rust_seat.EquitySeat)이 하던 일: 필요한 종목의 일봉·배당이 다 들어오면 "이 날까지"(<엔진>.ready.json)를 적고, 진행된 뒤 체결을 원장에 베끼고 생존 줄을 남긴다.
 //! 판단·체결·지갑 저장은 rustbot 이 한다. 여기는 지갑을 읽기만 한다.
-use crate::{calendar as cal, collect::files_day, store::put};
+use crate::{calendar as cal, collect::files_day, store::put, venue::{Place, Stocks}};
 use at_runtime::data::Res;
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::{json, Value};
@@ -17,6 +17,10 @@ const WAIT_S: f64 = 90.0;
 pub struct Days { pub state: PathBuf, pub logs: Option<PathBuf>, told: BTreeMap<String, Vec<(String, &'static str)>>, beat: BTreeMap<String, (String, i64)> }
 
 fn read(p: &Path) -> Res<Value> { std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display())) }
+/// The symbols whose daily bars a stock engine waits for.
+pub fn needs(v: &Value) -> Vec<&str> { v["symbols"].as_array().into_iter().flatten().chain([&v["equity_symbol"], &v["bond_symbol"]]).filter_map(Value::as_str).collect() }
+/// The market a spec trades in, by its `market`.
+fn market(v: &Value) -> Res<&'static dyn Stocks> { Place::ALL.iter().filter(|p| v["market"] == p.id().venue).find_map(|p| p.stocks()).ok_or_else(|| format!("시장 {} 의 달력이 시세 목록(at-data venue.rs)에 없음", v["market"])) }
 fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("명세에 {k} 없음")) }
 
 impl Days {
@@ -30,12 +34,15 @@ impl Days {
             Err(e) => vec![Err(format!("{}: {e}", dir.display()))],
         };
         specs.sort();
-        let (day, mut out) = (cal::iso(cal::last_done(now)), vec![]);
+        // a file whose market cannot be told counts its days with the first market of the list
+        let any = Place::ALL.iter().find_map(|p| p.stocks()).map_or(now.div_euclid(cal::DAY_MS), |s| s.calendar().last_done(now));
+        let mut out = vec![];
         for p in specs {
             let name = p.as_ref().map_or("명세 폴더".into(), |p| p.file_name().unwrap_or_default().to_string_lossy().replace(".spec.json", ""));
+            let mut day = cal::iso(any);
             let bad = match p.and_then(|p| read(&p)) {
                 Ok(v) if v["market"].is_null() || v["runtime"] != "rust" => None,
-                Ok(v) => self.one(&name, &v, &day, now).unwrap_or_else(|e| Some(("오류", e))),
+                Ok(v) => market(&v).and_then(|m| { day = cal::iso(m.calendar().last_done(now)); self.one(&name, &v, m, &day, now) }).unwrap_or_else(|e| Some(("오류", e))),
                 Err(e) => Some(("명세", e)),
             };
             let Some((what, why)) = bad else { continue };
@@ -50,22 +57,23 @@ impl Days {
 
     fn at(&self, v: &Value, k: &str) -> Res<PathBuf> { Ok(self.state.join(text(v, k)?.strip_prefix("data/").ok_or_else(|| format!("{k} 는 data/ 아래여야 한다"))?)) }
 
-    fn one(&mut self, name: &str, v: &Value, day: &str, now: i64) -> Res<Option<(&'static str, String)>> {
+    fn one(&mut self, name: &str, v: &Value, m: &dyn Stocks, day: &str, now: i64) -> Res<Option<(&'static str, String)>> {
         let w = read(&self.at(v, "state_path")?)?;
         let end = w["equity_curve"].as_array().ok_or("지갑에 equity_curve 없음")?.last().and_then(|x| x[0].as_str()).unwrap_or("").to_string();
         if end.as_str() >= day {
             let seen = (end, now.div_euclid(cal::DAY_MS));
             if self.beat.get(name) == Some(&seen) { return Ok(None) }
-            self.fills(text(v, "account")?, &w)?;
+            self.fills(text(v, "account")?, m.currency(), &w)?;
             self.line(v, &w, now)?;
             self.beat.insert(name.into(), seen);
             return Ok(None)
         }
-        let (dir, want) = (self.at(v, "data_dir")?, cal::last_done(now));
-        let mut need: Vec<&str> = v["symbols"].as_array().into_iter().flatten().chain([&v["equity_symbol"], &v["bond_symbol"]]).filter_map(Value::as_str).collect();
+        let (dir, last_done) = (self.at(v, "data_dir")?, |t| m.calendar().last_done(t));
+        let want = last_done(now);
+        let mut need = needs(v);
         if need.is_empty() { return Err("명세에 종목이 없음".into()) }
         need.retain(|s| files_day(&dir.join(format!("{s}_1d.parquet"))) < want);
-        if !need.is_empty() { return Ok((cal::last_done(now - HOUR) == want).then(|| ("일봉", format!("일봉이 늦음: {} — 오면 저절로 이어진다. 계속되면 시세 등록부(US:종목.EQ 1d)와 시세 서비스 로그를 볼 것", need.join(", "))))) }
+        if !need.is_empty() { return Ok((last_done(now - HOUR) == want).then(|| ("일봉", format!("일봉이 늦음: {} — 오면 저절로 이어진다. 계속되면 시세 등록부({}:종목.{} 1d)와 시세 서비스 로그를 볼 것", need.join(", "), m.id().venue, m.id().market)))) }
         let ready = self.state.join(format!("rust/{name}.ready.json"));
         let (old, s) = (read(&ready).unwrap_or_default(), now as f64 / 1000.0);      // 없음·깨짐 = 아직 신호를 안 줌 → 바로 아래에서 새로 쓴다
         if old["until"] != day {
@@ -82,7 +90,7 @@ impl Days {
     }
 
     /// 지갑의 체결을 원장 fills 에(core/exec/equity_venue._sync_fills 와 같은 줄). 이미 있는 줄은 그대로 — 지갑 파일이 사라졌을 때 새 지갑으로 시작하는 것을 막는 근거다(at-engines/boot.rs).
-    fn fills(&self, account: &str, w: &Value) -> Res<()> {
+    fn fills(&self, account: &str, currency: &str, w: &Value) -> Res<()> {
         let trades = w["trades"].as_array().ok_or("지갑에 trades 없음")?;
         if trades.is_empty() { return Ok(()) }
         let p = self.state.join("trades.db");
@@ -94,8 +102,8 @@ impl Days {
                          symbol TEXT NOT NULL, side TEXT NOT NULL, quantity REAL NOT NULL, price REAL NOT NULL, notional REAL NOT NULL, cost REAL NOT NULL, PRIMARY KEY (account, seq))").map_err(e)?;
         for (i, x) in trades.iter().enumerate() {
             let (Some(day), Some(sym), Some(side), Some(px), Some((usd, cost))) = (x["date"].as_str(), x["ticker"].as_str(), x["side"].as_str(), x["price"].as_f64().filter(|p| *p > 0.0), x["delta_usd"].as_f64().zip(x["cost_usd"].as_f64())) else { return Err(format!("지갑의 체결 {i} 모양 이상: {x}")) };
-            t.execute("INSERT OR IGNORE INTO fills VALUES (?, ?, ?, ?, 'equity', ?, 'USD', ?, ?, ?, ?, ?, ?)",
-                      params![account, i as i64, day, format!("{}:{sym}.EQ", account.to_uppercase()), account, sym, side, usd.abs() / px, px, usd.abs(), cost]).map_err(e)?;
+            t.execute("INSERT OR IGNORE INTO fills VALUES (?, ?, ?, ?, 'equity', ?, ?, ?, ?, ?, ?, ?, ?)",
+                      params![account, i as i64, day, format!("{}:{sym}.EQ", account.to_uppercase()), account, currency, sym, side, usd.abs() / px, px, usd.abs(), cost]).map_err(e)?;
         }
         t.commit().map_err(e)
     }

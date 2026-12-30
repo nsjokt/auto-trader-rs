@@ -244,7 +244,7 @@ fn an_exchange_that_blocks_us_is_reported_once_and_when_it_ends() {
 /// 미국 일봉 하나를 받아 저장소와 엔진 파일을 함께 채운다. 야후가 아직 안 준 날은 길어지는 간격으로만.
 #[test]
 fn a_stock_day_goes_to_the_store_and_to_the_engine_file() {
-    use at_data::calendar as cal;
+    use at_data::venue::us as cal;
     static READY: AtomicBool = AtomicBool::new(false);
     let days: Vec<i64> = (cal::day(2026, 12, 1)..=cal::day(2026, 12, 24)).filter(|d| cal::is_trading_day(*d)).collect();
     let all = days.clone();

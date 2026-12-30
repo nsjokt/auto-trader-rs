@@ -15,11 +15,7 @@ const COLS: [&str; 6] = ["open_time", "open", "high", "low", "close", "volume"];
 #[derive(Clone, Debug, Default)]
 pub struct Bars { pub tf: f64, pub t: Vec<f64>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64>, pub rate: Vec<f64>, /** 최소 가격 단위(places 가 파일 전체에서 짐작). 0 = 안 잼 */ pub tick: f64 }
 impl Bars {
-    /// 모든 봉의 값에서 가장 긴 소수 자릿수(여덟째까지 — 그 뒤는 부동소수 찌꺼기). shortcut: 거래소의 실제 단위가 아니다, 틱으로 손절을 거는 스크립트를 재려면 자료에 단위를 싣는다.
-    pub fn places(&self) -> f64 {
-        let n = [&self.o, &self.h, &self.l, &self.c].into_iter().flatten().map(|x| format!("{x:.8}").trim_end_matches('0').split_once('.').map_or(0, |p| p.1.len())).max().unwrap_or(2);
-        10f64.powi(-(n as i32))
-    }
+    pub fn places(&self) -> f64 { at_pine::play::places([&self.o, &self.h, &self.l, &self.c].into_iter().flatten()) }
     pub(crate) fn push(&mut self, t: f64, x: [f64; 5]) { self.t.push(t); self.o.push(x[0]); self.h.push(x[1]); self.l.push(x[2]); self.c.push(x[3]); self.v.push(x[4]); }
     pub(crate) fn row(&self, i: usize) -> [f64; 5] { [self.o[i], self.h[i], self.l[i], self.c[i], self.v[i]] }
     /// 첫 봉과 끝 봉 사이에 없는 봉의 수.

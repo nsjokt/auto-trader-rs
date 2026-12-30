@@ -5,7 +5,7 @@ use crate::ledger::{self as led, arr, has, label, meta, rows, Seat, JUDGES, SINC
 use crate::read_board::{badge, parity};
 use crate::route::{get, Route, Weight::{Heavy, Light}};
 use crate::strategy::{self, PLANS};
-use at_data::httpd::{Body, Req, Resp};
+use at_data::{collect::registered_stocks, httpd::{Body, Req, Resp}};
 use at_runtime::data::{read_candles, Candle, Res};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -17,7 +17,7 @@ pub const ROUTES: &[Route] = &[
     get("/api/v2/engines/{engine}", Light, engine),
     get("/api/v2/engines/{engine}/backtest", Light, |cx, _, a| ok(led::settlement(cx).and_then(|s| trades_of(cx, &s)).and_then(|r| Ok(json!({"engine": a[0], "detail": r.map(|r| settled::detail(&r, a[0])).transpose()?}))))),
     get("/api/v2/judge/{book}", Heavy, seen),
-    get("/api/backtest_replay", Heavy, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => Resp::json(200, &replay(cx, s, &c.to_uppercase(), q.arg("with_candles") == Some("true")).unwrap_or_else(|e| json!({"error": e}))), _ => Resp::error(400, "strategy·coin 이 있어야 함") }),
+    get("/api/backtest_replay", Heavy, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => Resp::json(200, &replay(cx, s, &c.to_uppercase(), q.arg("with_candles") == Some("true")).unwrap_or_else(|e| json!({"error": e}))), _ => Resp::error(400, "strategy and coin are needed") }),
     get("/api/v2/trade_context", Light, context),
     get("/api/v2/pine", Light, |cx, _, _| ok(pine(cx))),
     get("/api/v2/pine/{script}/{tag}", Light, |cx, _, a| if !a.iter().all(|s| plain(s, b"_.-", 120)) { Resp::error(400, "bad name") } else { file(cx.root.join(format!("reports/pine/{}/{}.json", a[0], a[1])), || Resp::error(404, "no result")) }),
@@ -34,15 +34,15 @@ pub const ROUTES: &[Route] = &[
     }))),
     get("/api/tv/positions", Light, |cx, _, _| ok(held(cx))),
     get("/api/live/strategies", Light, |cx, _, _| strategies(cx).unwrap_or_else(|e| Resp::error(503, &e))),
-    get("/api/bot/trades", Light, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => match int(q, "limit") { Ok(n) => ok(trades(cx, s, &c.to_uppercase(), n.unwrap_or(100) as usize).map(|t| json!({"trades": t}))), Err(r) => r }, _ => Resp::error(400, "strategy·coin 이 있어야 함") }),
+    get("/api/bot/trades", Light, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => match int(q, "limit") { Ok(n) => ok(trades(cx, s, &c.to_uppercase(), n.unwrap_or(100) as usize).map(|t| json!({"trades": t}))), Err(r) => r }, _ => Resp::error(400, "strategy and coin are needed") }),
     get("/api/bot/live_state/{strategy}/{coin}", Light, |cx, _, a| ok(live_state(cx, a[0], &a[1].to_uppercase()))),
 ];
 
 pub fn ok(r: Res<Value>) -> Resp { match r { Ok(v) => Resp::json(200, &v), Err(e) => Resp::error(503, &e) } }
-/// 숫자 인자. 안 적었으면 None, 적었는데 숫자가 아니면 400 — 기본값으로 답하면 묻지 않은 것을 답한다.
-pub fn int(q: &Req, k: &str) -> Result<Option<u32>, Resp> { q.arg(k).map(|n| n.parse().map_err(|_| Resp::error(400, &format!("{k} 는 0 이상의 정수")))).transpose() }
-/// 저장된 JSON 을 그대로. 있는데 깨졌으면 500 — '없음'이라 하면 화면이 다음 저장으로 덮는다.
-fn file(p: PathBuf, none: impl Fn() -> Resp) -> Resp { match json_file(&p) { Ok(Some(v)) => Resp::json(200, &v), Ok(None) => none(), Err(_) => Resp::error(500, "저장본을 읽을 수 없음") } }      // 까닭은 json_file 이 기록에 남긴다
+/// Number argument. Not given = None, given but not a number = 400 — a default would answer something nobody asked.
+pub fn int(q: &Req, k: &str) -> Result<Option<u32>, Resp> { q.arg(k).map(|n| n.parse().map_err(|_| Resp::error(400, &format!("{k} is an integer of 0 or more")))).transpose() }
+/// Saved JSON as it is. There but broken = 500 — told 'none', the screen would write over it at its next save.
+fn file(p: PathBuf, none: impl Fn() -> Resp) -> Resp { match json_file(&p) { Ok(Some(v)) => Resp::json(200, &v), Ok(None) => none(), Err(_) => Resp::error(500, "could not read what was saved") } }      // json_file leaves the reason in the log
 /// 파일 이름으로 써도 되는 글자만.
 pub fn plain(s: &str, more: &[u8], max: usize) -> bool { !s.is_empty() && s.len() <= max && s != "." && !s.contains("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || more.contains(&b)) }
 /// 그림 저장 파일. 이름이 이상하면 None.
@@ -67,12 +67,12 @@ pub fn lines<'a>(cx: &Ctx, c: &Connection, seats: &'a [Seat]) -> Res<Vec<Line<'a
     }
     out.sort_by_key(|l| PLANS.iter().position(|p| p.id == l.group).unwrap_or(PLANS.len()));
     out.extend(seats.iter().filter(|s| s.aux).map(|s| Line { engine: s.engine.clone(), label: s.label.clone(), group: s.strategy.clone(), group_label: s.label.clone(), status: if s.state.is_none() { "off" } else if s.ok { "active" } else { "paused" }, coin: false, seat: Some(s) }));
-    out.extend(JUDGES.iter().map(|(e, n)| Line { engine: e.to_string(), label: n.to_string(), group: e.to_string(), group_label: n.to_string(), status: if cx.root.join("data").join(e).join("judgments.jsonl").metadata().is_ok_and(|m| m.len() > 0) { "active" } else { "paused" }, coin: false, seat: None }));
+    out.extend(JUDGES.iter().map(|(e, n)| Line { engine: e.to_string(), label: n.to_string(), group: e.to_string(), group_label: n.to_string(), status: if cx.root.join("data").join(e).join("judgments.jsonl").metadata().is_ok_and(|m| m.len() > 0) { "active" } else if led::judge_ran(cx, e) { "paused" } else { "off" }, coin: false, seat: None }));
     Ok(out)
 }
 /// 배분 자본. 지갑 파일이 아직 없으면 빈 것.
 fn alloc(cx: &Ctx) -> Res<HashMap<String, f64>> {
-    match json_file(&cx.root.join("data/wallet_status.json"))? { None => Ok(HashMap::new()), Some(w) if w["wallets"].is_array() => Ok(calc::allocations(&w)), _ => Err("지갑 상태 파일에 지갑 목록이 없음".into()) }
+    match json_file(&cx.root.join("data/wallet_status.json"))? { None => Ok(HashMap::new()), Some(w) if w["wallets"].is_array() => Ok(calc::allocations(&w)), _ => Err("the wallet status file has no list of wallets".into()) }
 }
 
 /// 목록과 상세가 같이 쓰는 한 곳 → 두 화면의 숫자가 다를 수 없다. {stats, positions, trades}
@@ -85,7 +85,8 @@ fn view(cx: &Ctx, c: &Connection, l: &Line, from: &str, alloc: &HashMap<String, 
         return Ok(json!({"stats": s, "positions": [], "trades": []}));
     }
     let t: Vec<Value> = rows(c, "SELECT engine, symbol, opened_at, closed_at, size_usd, pnl_usd, metadata FROM trades WHERE engine = ? AND closed_at >= ? ORDER BY closed_at DESC", [&l.engine[..], from])?.iter().map(calc::trade).collect();
-    let p: Vec<Value> = rows(c, "SELECT engine, position_id, symbol, size_usd, opened_at, engine_state FROM open_positions WHERE engine = ? ORDER BY opened_at DESC", [&l.engine])?.iter().map(calc::position).collect();
+    let mut p: Vec<Value> = rows(c, "SELECT engine, position_id, symbol, size_usd, opened_at, engine_state FROM open_positions WHERE engine = ? ORDER BY opened_at DESC", [&l.engine])?.iter().map(calc::position).collect();
+    led::exits(cx, &mut p);
     let nums = |k: &str| t.iter().filter_map(|x| x[k].as_f64()).collect::<Vec<_>>();
     Ok(json!({"stats": calc::stats(&nums("pnl_usd"), &nums("pnl_pct"), alloc.get(&l.engine).copied()), "positions": p, "trades": t}))
 }
@@ -97,8 +98,8 @@ fn engines(cx: &Ctx, period: &str, from: &str) -> Res<Value> {
     let all = lines(cx, &c, &seats)?;
     let (mut out, mut stock, mut coin_pnl, mut eq) = (vec![], vec![], Some(0.0), (Some(0.0), 0.0));
     for l in &all {
-        // 파일 하나를 못 읽으면 그 줄만 빈칸 — 나머지 엔진은 나온다
-        let v = view(cx, &c, l, from, &alloc).unwrap_or_else(|e| { eprintln!("엔진 목록 {}: {e}", l.engine); let mut s = calc::stats(&[], &[], None); s["pnl_usd"] = Value::Null; json!({"stats": s, "positions": [], "trades": [], "error": e}) });
+        // an unreadable file empties only its own row — the other engines stay
+        let v = view(cx, &c, l, from, &alloc).unwrap_or_else(|e| { eprintln!("engine list {}: {e}", l.engine); let mut s = calc::stats(&[], &[], None); s["pnl_usd"] = Value::Null; json!({"stats": s, "positions": [], "trades": [], "error": e}) });
         let (s, held) = (&v["stats"], v["positions"].as_array().cloned().unwrap_or_default());
         // 한 엔진이라도 모르면 합계도 모른다
         let add = |x: Option<f64>| Some(x? + s["pnl_usd"].as_f64()?);
@@ -113,7 +114,7 @@ fn engines(cx: &Ctx, period: &str, from: &str) -> Res<Value> {
     let rest = rows(&c, "SELECT engine, COUNT(*) AS n, SUM(pnl_usd) AS pnl FROM trades WHERE closed_at >= ? GROUP BY engine ORDER BY engine", [from])?;
     let (floor, old): (Vec<_>, Vec<_>) = rest.into_iter().filter(|r| !listed.contains(r["engine"].as_str().unwrap_or(""))).partition(|r| r["engine"] == "floor_income");
     let sum = |v: &[Map<String, Value>]| (v.iter().filter_map(|r| r["n"].as_i64()).sum::<i64>(), round(v.iter().filter_map(|r| r["pnl"].as_f64()).sum::<f64>(), 2));      // 화면의 줄들을 더하면 계좌 손익이 되게
-    let extras: Vec<Value> = [("floor_income", "가상 이자(유휴 자금)", &floor, false), ("retired", "퇴역 엔진", &old, true)].iter().filter(|x| !x.2.is_empty()).map(|(k, n, v, each)| {
+    let extras: Vec<Value> = [("floor_income", "Virtual interest (idle cash)", &floor, false), ("retired", "Retired engines", &old, true)].iter().filter(|x| !x.2.is_empty()).map(|(k, n, v, each)| {
         let e: Vec<Value> = v.iter().filter(|_| *each).map(|r| json!({"engine": r["engine"], "n": r["n"], "pnl_usd": round(r["pnl"].as_f64().unwrap_or(0.0), 2)})).collect();
         json!({"key": k, "label": n, "n": sum(v).0, "pnl_usd": sum(v).1, "engines": e})
     }).collect();
@@ -142,7 +143,7 @@ fn detail(cx: &Ctx, e: &str, from: &str) -> Res<Option<Value>> {
     let held: Vec<Value> = v["positions"].as_array().cloned().unwrap_or_default();
     let px = if hedge { HashMap::new() } else { led::prices(cx, &c, &held.iter().map(|p| p["position_id"].clone()).collect::<Vec<_>>())? };
     for p in v["positions"].as_array_mut().into_iter().flatten() {
-        let x = if l.seat.is_some() { led::last_close(cx, p["symbol"].as_str().unwrap_or("")) } else { px.get(p["position_id"].as_str().unwrap_or("")).cloned().unwrap_or(Err(if hedge { "두 시장의 가격 차를 사는 전략 — 한쪽 가격으로 손익을 재지 않음" } else { "여는 주문의 기록이 없어 어느 종목의 가격을 볼지 모름" }.into())) };
+        let x = if l.seat.is_some() { led::last_close(cx, p["symbol"].as_str().unwrap_or("")) } else { px.get(p["position_id"].as_str().unwrap_or("")).cloned().unwrap_or(Err(if hedge { "a strategy that trades the price gap of two markets — its P&L is not measured on one price" } else { "no record of the opening order, so it is unknown which symbol's price to look at" }.into())) };
         calc::mark(p, x);
     }
     let mut syms: Vec<Value> = vec![];
@@ -158,33 +159,33 @@ fn detail(cx: &Ctx, e: &str, from: &str) -> Res<Option<Value>> {
 
 /// 판단 하나가 그때 본 자료. 스냅샷 파일은 회차마다 커지므로 물은 회차·종목만 보낸다.
 fn seen(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
-    let Some((e, _)) = JUDGES.iter().find(|j| j.0 == a[0]) else { return Resp::error(404, "없는 판단 장부") };
-    let (Some(cycle), Some(coin)) = (q.arg("cycle"), q.arg("coin")) else { return Resp::error(400, "cycle·coin 이 있어야 함") };
+    let Some((e, _)) = JUDGES.iter().find(|j| j.0 == a[0]) else { return Resp::error(404, "no such decision ledger") };
+    let (Some(cycle), Some(coin)) = (q.arg("cycle"), q.arg("coin")) else { return Resp::error(400, "cycle and coin are needed") };
     let find = |f: &str| led::lines(&cx.root.join("data").join(e).join(f)).map(|l| l.into_iter().rfind(|r| r["cycle"] == cycle));
     let (snap, judged) = match (find("snapshots.jsonl"), find("judgments.jsonl")) { (Ok(s), Ok(j)) => (s, j), (Err(e), _) | (_, Err(e)) => return Resp::error(503, &e) };
     let Some(snap) = snap else {
-        return Resp::error(404, match judged.as_ref().map(|j| j["status"] == "missed") { Some(true) => "늦어서 모델을 부르지 않은 회차 — 본 자료가 없음", Some(false) => "판단 기록은 있으나 그때 본 자료가 저장돼 있지 않음", None => "그 회차의 기록이 없음" });
+        return Resp::error(404, match judged.as_ref().map(|j| j["status"] == "missed") { Some(true) => "too late, the model was not called in this round — there is no data it saw", Some(false) => "there is a decision, but the data it saw was not saved", None => "no record of that round" });
     };
-    judge::seen(&snap["snapshot"], &judged.unwrap_or_default(), coin, *e == "live_judge_us").map_or_else(|| Resp::error(404, "그 회차의 자료에 이 종목이 없음"), |v| Resp::json(200, &v))
+    judge::seen(&snap["snapshot"], &judged.unwrap_or_default(), coin, *e == "live_judge_us").map_or_else(|| Resp::error(404, "the data of that round does not have this symbol"), |v| Resp::json(200, &v))
 }
 
 // ── 결산 · 거래 맥락 ──
 /// 그 결산의 거래 원장. 결산이 없으면 None, 결산은 있는데 거래 파일이 없으면 오류.
 fn trades_of(cx: &Ctx, snap: &Value) -> Res<Option<Vec<settled::Row>>> {
     if snap.is_null() { return Ok(None) }
-    let day = snap["date"].as_str().ok_or("결산에 날짜가 없음")?;
-    let t = std::fs::read_to_string(cx.root.join(format!("reports/settlement/{day}/trades_crypto.csv"))).map_err(|e| { eprintln!("결산 거래 {day}: {e}"); format!("{day} 결산의 거래 파일을 못 읽음") })?;
+    let day = snap["date"].as_str().ok_or("the settlement has no date")?;
+    let t = std::fs::read_to_string(cx.root.join(format!("reports/settlement/{day}/trades_crypto.csv"))).map_err(|e| { eprintln!("settled trades {day}: {e}"); format!("could not read the trade file of settlement {day}") })?;
     settled::csv(&t).map(Some)
 }
 fn replay(cx: &Ctx, plan: &str, coin: &str, candles: bool) -> Res<Value> {
     let snap = led::settlement(cx)?;
-    let t = trades_of(cx, &snap)?.ok_or("결산이 없음 — at-ops settle")?;
+    let t = trades_of(cx, &snap)?.ok_or("no settlement — at-ops settle")?;
     let e = settled::engine(&t, plan, coin)?;
     let (tf, apr) = (strategy::tf(e), config(cx)?["account"]["floor_apr_annual"].as_f64().unwrap_or(0.0));      // 안 적은 설정 = 이자 없음(엔진과 같은 규칙)
     let bars = candles.then(|| -> Res<Vec<Candle>> {
-        if !plain(coin, b"", 20) { return Err("종목 이름이 이상함".into()) }
+        if !plain(coin, b"", 20) { return Err("odd symbol name".into()) }
         let f = if strategy::venue(e) == "okx" { format!("OKX_{coin}_USDT_SWAP_{}.parquet", tf.to_uppercase()) } else { format!("{coin}USDT_{tf}.parquet") };
-        read_candles(&cx.root.join("data/ohlcv").join(&f)).and_then(|b| if b.is_empty() { Err("빈 파일".into()) } else { Ok(b) }).map_err(|e| { eprintln!("백테 봉: {e}"); format!("봉 파일 {f} 을 못 읽음") })
+        read_candles(&cx.root.join("data/ohlcv").join(&f)).and_then(|b| if b.is_empty() { Err("empty file".into()) } else { Ok(b) }).map_err(|e| { eprintln!("backtest bars: {e}"); format!("could not read the bar file {f}") })
     });
     let (bars, lost) = match bars { Some(Err(e)) => (None, Some(e)), b => (b.and_then(Res::ok), None) };
     let mut v = settled::replay(&t, &snap, e, coin, bars.as_deref(), apr)?;
@@ -202,13 +203,13 @@ fn first_bars(cx: &Ctx, l: &[(String, f64)], held: Option<(f64, f64)>) -> Res<(V
     Ok((vec![], 86_400.0))
 }
 fn context(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
-    let (Some(e), Some(at)) = (q.arg("engine"), q.arg("opened_at")) else { return Resp::error(400, "engine·opened_at 이 있어야 함") };
+    let (Some(e), Some(at)) = (q.arg("engine"), q.arg("opened_at")) else { return Resp::error(400, "engine and opened_at are needed") };
     let make = || -> Res<Option<Value>> {
         // 같은 시각에 여럿을 열기도 한다(listing events · ETFs) → 종목으로 고른다
         let r = rows(&led::main_db(cx)?, "SELECT symbol, opened_at, closed_at, metadata FROM trades WHERE engine = ?1 AND substr(opened_at, 1, 19) = ?2 AND (?3 IS NULL OR symbol = ?3) ORDER BY id LIMIT 1", (e, at.get(..19).unwrap_or(at), q.arg("symbol")))?;
         let Some(r) = r.first() else { return Ok(None) };
         let (md, coin) = (meta(&r["metadata"]), r["symbol"].as_str().unwrap_or(""));
-        if !plain(coin, b"", 20) { return Err("종목 이름이 이상함".into()) }
+        if !plain(coin, b"", 20) { return Err("odd symbol name".into()) }
         let t = |k: &str| -> Res<f64> { Ok(at_runtime::replay::parse_iso(r[k].as_str().unwrap_or(""))? as f64 / 1e6) };
         let days = |c: &str| vec![(format!("ohlcv/{c}USDT_1d.parquet"), 86_400.0), (format!("futures/{c}USDT_1d_fut.parquet"), 86_400.0)];
         let mut fine = vec![(format!("ohlcv/{coin}USDT_1h.parquet"), 3600.0)];
@@ -218,14 +219,14 @@ fn context(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
         let at = (t("opened_at")?, t("closed_at")?);
         let mut out = json!({});
         let mut get = |k: &str, what: String, l: &[(String, f64)], held: Option<(f64, f64)>| {
-            let r = first_bars(cx, l, held).map_err(|e| { eprintln!("거래 맥락: {e}"); format!("{what} 파일을 못 읽음") }).and_then(|b| if b.0.is_empty() { Err(format!("{what} 이 없음")) } else { Ok(b) });
+            let r = first_bars(cx, l, held).map_err(|e| { eprintln!("trade context: {e}"); format!("could not read the file of {what}") }).and_then(|b| if b.0.is_empty() { Err(format!("no {what}")) } else { Ok(b) });
             told(&mut out, k, r).unwrap_or((vec![], 86_400.0))
         };
-        let ((day, _), (btc, _)) = (get("market_error", format!("{coin} 일봉"), &days(coin), None), get("btc_error", "BTC 일봉".into(), &days("BTC"), None));
-        let (bars, tf) = get("path_error", format!("보유 기간을 다 덮는 {coin} 봉"), &fine, Some(at));
+        let ((day, _), (btc, _)) = (get("market_error", format!("{coin} daily bars"), &days(coin), None), get("btc_error", "BTC daily bars".into(), &days("BTC"), None));
+        let (bars, tf) = get("path_error", format!("{coin} bars that cover the whole holding"), &fine, Some(at));
         out["context"] = context::trade(&md, at, &day, &btc, &bars, tf);
         out["entry_state"] = md["entry_state"].clone();
-        for (k, head) in [("market_error", ""), ("btc_error", "btc_")] { if out[k].is_null() && out["context"][format!("{head}ret7_pct")].is_null() { out[k] = json!("진입 때의 일봉이 모자라거나 끊겨 있음") } }
+        for (k, head) in [("market_error", ""), ("btc_error", "btc_")] { if out[k].is_null() && out["context"][format!("{head}ret7_pct")].is_null() { out[k] = json!("daily bars at the entry are missing or cut off") } }
         Ok(Some(out))
     };
     match make() { Ok(Some(v)) => Resp::json(200, &v), Ok(None) => Resp::error(404, "trade_not_found"), Err(e) => Resp::error(503, &e) }
@@ -234,12 +235,12 @@ fn context(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
 /// 호스트 명령이 만든 Pine 실행 결과의 목록. 여기서 스크립트를 돌리지 않는다.
 fn pine(cx: &Ctx) -> Res<Value> {
     let d = cx.root.join("reports/pine");
-    let list = |f: &str| rows_in(&d.join(f), || format!("{f} 의 내용이 깨짐"));
+    let list = |f: &str| rows_in(&d.join(f), || format!("{f} is broken"));
     let mut out: Vec<Value> = vec![];
     for dir in files(&d, "")?.iter().filter(|p| p.is_dir()) { for f in files(dir, ".json")? {
         let tag = name(&f).trim_end_matches(".json");
         if tag.ends_with("_capture") || tag.ends_with("_events") { continue }
-        let j = match json_file(&f) { Ok(Some(j)) if j.is_object() => j, Ok(None) => continue, _ => { out.push(json!({"script": name(dir), "tag": tag, "error": "결과 파일을 못 읽음", "reject": []})); continue } };      // None = 목록을 읽은 사이에 지워진 것
+        let j = match json_file(&f) { Ok(Some(j)) if j.is_object() => j, Ok(None) => continue, _ => { out.push(json!({"script": name(dir), "tag": tag, "error": "could not read the result file", "reject": []})); continue } };      // None = deleted while the list was read
         out.push(json!({"script": name(dir), "tag": tag, "file": j["script"], "coin": j["coin"], "interval": j["interval"], "market": j["market"], "made_at": j["made_at"], "reject": j["reject"].as_array().cloned().unwrap_or_default(), "n": j["detail"]["n"], "pnl_usd": j["detail"]["pnl_usd"]}));
     } }
     let watch: Vec<Value> = list("watch.json")?.iter().map(|w| json!({"script": w["script"].as_str().unwrap_or("").rsplit('/').next(), "coin": w["coin"], "interval": w["interval"], "market": w["market"]})).collect();      // 맥의 폴더 이름은 내보내지 않는다
@@ -251,15 +252,15 @@ fn snapshots(cx: &Ctx, e: &str, limit: u32) -> Res<Value> {
     let c = led::main_db(cx)?;
     let mut s = if has(&c, "equity_snapshots")? { rows(&c, "SELECT at, capital, unrealized, equity, reason FROM equity_snapshots WHERE engine = ? ORDER BY at DESC LIMIT ?", (e, limit))? } else { vec![] };
     s.reverse();
-    // 끌 때 남긴 줄과 값을 못 잰 줄(equity 가 빈 줄)은 지표에서 뺀다
-    let daily = s.iter().filter(|r| r["reason"] == "daily").filter_map(|r| Some((r["at"].as_str().unwrap_or(""), r["equity"].as_f64()?))).map(|(t, v)| Ok((at_runtime::replay::parse_iso(t).map_err(|_| format!("자산 기록의 시각이 이상함: {t}"))? as f64 / 1e6, v))).collect::<Res<Vec<_>>>()?;
+    // rows left at switching off and rows without a value (empty equity) stay out of the metrics
+    let daily = s.iter().filter(|r| r["reason"] == "daily").filter_map(|r| Some((r["at"].as_str().unwrap_or(""), r["equity"].as_f64()?))).map(|(t, v)| Ok((at_runtime::replay::parse_iso(t).map_err(|_| format!("odd time in the capital record: {t}"))? as f64 / 1e6, v))).collect::<Res<Vec<_>>>()?;
     Ok(json!({"metrics": calc::curve_metrics(&daily), "series": arr(s)}))
 }
 /// 목록 파일. 없으면 빈 것, 있는데 깨졌으면 오류.
 fn rows_in(p: &Path, why: impl Fn() -> String) -> Res<Vec<Value>> { match json_file(p) { Ok(None) => Ok(vec![]), Ok(Some(Value::Array(l))) => Ok(l), _ => Err(why()) } }
 /// 걸어 둔 가격 알림 전부. 파일이 없을 때만 빈 목록 — 깨진 파일을 비었다고 읽으면 다음 저장이 걸려 있던 알림을 모두 덮는다.
 pub fn alerts(cx: &Ctx) -> Res<Vec<Value>> {
-    rows_in(&cx.root.join("data/price_alerts.json"), || "알림 파일(price_alerts.json)의 내용이 깨짐 — 고치거나 옮기기 전에는 알림이 울리지 않고 새로 걸 수도 없음".into())
+    rows_in(&cx.root.join("data/price_alerts.json"), || "the alert file (price_alerts.json) is broken — until it is repaired or moved no alert rings and none can be added".into())
 }
 
 // ── 차트 화면 ──
@@ -269,6 +270,7 @@ fn strategies(cx: &Ctx) -> Res<Resp> {
     let seats = led::roster(cx, &c)?;
     let mut out: Vec<(String, Value)> = vec![];
     for p in PLANS.iter() {
+        if cfg[p.id].is_null() && at_engines::plugins::find(p.id).is_some() { continue }      // a strategy file nobody switched on is a candidate, not a strategy of this account
         let mut why = json!({});
         let mut coins = told(&mut why, "error", p.coins(&cfg)).unwrap_or_default();
         if coins.is_empty() {
@@ -286,10 +288,9 @@ fn strategies(cx: &Ctx) -> Res<Resp> {
     let stock = |coins: Vec<String>, on: bool| json!({"interval": "1d", "watchlist": coins, "view": "single", "exchange": "equity", "exchange_locked": true, "operating": on});
     // 종목을 하나씩 적는 전략(equity_symbol)에는 목록이 없다
     let own = |s: &str, why: &mut Value| if cfg["equity"][s]["symbols"].is_null() && cfg["equity"][s]["equity_symbol"].is_string() { vec![] } else { told(why, "error", strategy::list(&cfg, &["equity", s, "symbols"])).unwrap_or_default() };
-    // 주식 차트 = 키움 관심종목 + 주식 전략이 보는 종목
+    // the stock chart = the stocks the registry collects + what the stock strategies read
     let mut lost = json!({});
-    let kr = told(&mut lost, "error", json_file(&cx.root.join("config/kr_watchlist.json"))).flatten().unwrap_or(Value::Null);      // 관심종목 파일은 없어도 된다
-    let mut all: Vec<String> = kr["symbols"].as_array().into_iter().flatten().filter_map(|s| { let c = s["code"].as_str()?.trim().to_uppercase(); let n = c.trim_end_matches(".KS").trim_end_matches(".KQ"); (n.len() == 6 && n.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{n}{}", if c.ends_with(".KQ") { ".KQ" } else { ".KS" })) }).collect();
+    let mut all: Vec<String> = told(&mut lost, "error", registered_stocks(&cx.root.join("config/instruments.yaml"))).unwrap_or_default().iter().map(|(p, base)| p.symbol(base)).collect();
     for s in seats.iter().filter(|s| s.aux) { all.extend(own(&s.strategy, &mut lost)); all.extend(cfg["equity"][&s.strategy]["equity_symbol"].as_str().map(String::from)) }
     let once = |l: Vec<String>| { let mut seen = HashSet::new(); l.into_iter().filter(|s| seen.insert(s.clone())).collect::<Vec<_>>() };
     let all = once(all);
@@ -317,12 +318,14 @@ fn stock_held(cx: &Ctx, s: &Seat) -> Res<Vec<Value>> { Ok(stock_view(s, "")?["po
 fn coin_held(cx: &Ctx, c: &Connection) -> Res<Vec<Value>> {
     let r = rows(c, "SELECT engine, position_id, symbol, trade_type, size_usd, opened_at, engine_state FROM open_positions ORDER BY opened_at DESC", [])?;
     let px = led::prices(cx, c, &r.iter().map(|x| x["position_id"].clone()).collect::<Vec<_>>())?;
-    Ok(r.iter().map(|x| {
+    let mut l: Vec<Value> = r.iter().map(|x| {
         let mut p = calc::position(x);
-        if p["side"] == "?" && x["trade_type"] == "hedged_kimp" { p["side"] = json!("양방") }
+        if p["side"] == "?" && x["trade_type"] == "hedged_kimp" { p["side"] = json!("both ways") }
         if let Some(v) = px.get(x["position_id"].as_str().unwrap_or("")) { p["mark"] = json!(told(&mut p, "price_error", v.clone())) }
         p
-    }).collect())
+    }).collect();
+    led::exits(cx, &mut l);
+    Ok(l)
 }
 /// 모든 보유. 주식 지갑 하나를 못 읽으면 나머지는 보이고 그 까닭이 positions_error 에 남는다(error 는 화면이 '전부 실패'로 읽는다).
 fn held(cx: &Ctx) -> Res<Value> {
@@ -352,10 +355,10 @@ fn live_state(cx: &Ctx, plan: &str, coin: &str) -> Res<Value> {
     Ok(json!({"positions": coin_held(cx, &c)?.into_iter().filter(|p| p["symbol"] == coin && is_plan(&p["engine"], plan)).collect::<Vec<_>>(), "realized_pnl_usd": round(sum, 2)}))
 }
 
-/// A registered strategy's description per screen language (language code → [one line, a few sentences]); null when it has none.
+/// A registered strategy's description per screen language (language code → [one line, a few sentences, the strategy's name or ""]); null when it has none.
 fn about(group: &str) -> Value {
     match at_engines::registry::find(group).map(|s| s.about).filter(|a| !a.is_empty()) {
-        Some(a) => Value::Object(a.iter().map(|(lang, short, long)| (lang.to_string(), json!([short, long]))).collect()),
+        Some(a) => Value::Object(a.iter().map(|(lang, short, long, name)| (lang.to_string(), json!([short, long, name]))).collect()),
         None => Value::Null,
     }
 }

@@ -1,0 +1,164 @@
+//! The folder `strategies/` → the generated list (at_pine::plugins): files in and out, every refusal, and that a bad file never fails the build.
+use at_pine::convert::symbols;
+use at_pine::plugins::{build, hash, header, Entry, Pick};
+use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+/// A scratch folder with strategies/ and out/ in it, gone at the end.
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Dir { let d = std::env::temp_dir().join(format!("at_plugins_{name}_{}", std::process::id())); if d.exists() { std::fs::remove_dir_all(&d).unwrap() } std::fs::create_dir_all(d.join("s/private")).unwrap(); std::fs::create_dir(d.join("out")).unwrap(); let d = Dir(d); d.rustc(YES); d }
+    fn put(&self, f: &str, text: impl AsRef<[u8]>) { std::fs::write(self.0.join("s").join(f), text).unwrap() }
+    fn with(&self, private: bool, rustc: &str) -> Vec<Entry> { build(&self.0.join("s"), private, &self.0.join("out"), OsStr::new(rustc), &[OsStr::new(env!("CARGO_BIN_EXE_at-pine")), OsStr::new("convert")]).unwrap() }
+    /// A compiler that does what the script says (YES = accepts everything, so a test of the header does not wait for rustc).
+    fn rustc(&self, script: &str) { let f = self.0.join("rustc.sh"); std::fs::write(&f, format!("#!/bin/sh\n{script}\n")).unwrap(); std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap() }
+    fn go(&self) -> Vec<Entry> { self.with(true, self.0.join("rustc.sh").to_str().unwrap()) }
+    fn list(&self) -> String { std::fs::read_to_string(self.0.join("out/plugins/list.rs")).unwrap() }
+}
+impl Drop for Dir { fn drop(&mut self) { std::fs::remove_dir_all(&self.0).unwrap() } }
+
+const YES: &str = "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done";
+const BODY: &str = "strategy('t')\nif close > open\n    strategy.entry('L', strategy.long)\n";
+fn head(name: &str) -> String { format!("//@version=6\n// name: {name}\n// what: a test\n// market: spot\n// interval: 1d\n\n") }
+fn good(name: &str) -> String { head(name) + BODY }
+/// An indicator with the given header lines added.
+fn ind(more: &str) -> String { format!("//@version=6\n// name: x\n// what: a test\n// market: perp\n// interval: 4h\n{more}\nindicator('t')\nplot(ta.rsi(close, 14), 'RSI')\n") }
+fn names(l: &[Entry]) -> Vec<(&str, bool)> { l.iter().map(|x| (x.file.as_str(), x.why.is_empty())).collect() }
+
+#[test]
+fn a_file_put_in_is_in_the_list_and_one_taken_out_leaves_nothing() {
+    let d = Dir::new("in_out");
+    d.put("b.pine", good("b"));
+    d.put("private/a.pine", good("a"));
+    d.put("notes.txt", "not a strategy");
+    d.put(".hidden.pine", "not a strategy either");
+    let l = d.with(true, "rustc");
+    assert_eq!(names(&l), [("private/a.pine", true), ("b.pine", true)], "{:?}", l.iter().map(|x| &x.why).collect::<Vec<_>>());      // by name, not by folder
+    let l = d.list();
+    assert!(l.contains("mod p_a;") && l.contains("p_b::Pine::new") && l.contains("name: \"b\", what: \"a test\", market: \"spot\", interval: \"1d\"") && l.contains("PRIVATE: bool = true"), "{l}");
+    assert!(l.contains(&hash(good("b").as_bytes())));
+    // without the private part
+    assert_eq!(names(&d.with(false, "rustc")), [("b.pine", true)]);
+    assert!(!d.list().contains("private/a") && d.list().contains("PRIVATE: bool = false") && !d.0.join("out/plugins/a.rs").exists());
+    std::fs::remove_file(d.0.join("s/b.pine")).unwrap();
+    std::fs::remove_file(d.0.join("s/private/a.pine")).unwrap();
+    assert_eq!(d.go().len(), 0);
+    assert!(!d.list().contains("mod ") && !d.0.join("out/plugins/b.rs").exists());
+    // no folder at all
+    std::fs::remove_dir_all(d.0.join("s")).unwrap();
+    assert_eq!(d.go().len(), 0);
+    assert!(d.list().contains("pub static BUILT: &[Plugin] = &[\n];"), "{}", d.list());
+}
+
+/// Every refusal says the line and why; the good file beside it stays usable.
+#[test]
+fn a_bad_file_is_refused_with_its_line_and_the_others_stay() {
+    let d = Dir::new("refused");
+    let edit = |a: &str, b: &str| { let g = good("x"); assert!(g.contains(a)); g.replacen(a, b, 1).into_bytes() };
+    let cases: Vec<(&str, Vec<u8>, &[&str])> = vec![
+        ("empty", vec![], &["1줄", "빈 파일"]), ("blank lines", b"\n\r\n  \n".to_vec(), &["1줄", "빈 파일"]),
+        ("huge", format!("{}//{}", good("x"), "x".repeat(300_000)).into_bytes(), &["1줄", "너무 큼"]),
+        ("not UTF-8", [good("x").as_bytes(), b"// \xff\n"].concat(), &["10줄", "UTF-8"]),
+        ("no header", BODY.into(), &["1줄: 머리말에 name 없음", "머리말에 what 없음", "머리말에 market 없음", "머리말에 interval 없음"]),
+        ("unknown key", edit("// what: a test", "// what: a test\n// coin: any"), &["4줄: 모르는 머리말 \"coin\""]),
+        ("key in capitals", edit("// name", "// Name"), &["2줄: 모르는 머리말 \"Name\"", "name 없음"]),
+        ("not a pair", edit("// what: a test", "// what: a test\n// some words"), &["4줄: 머리말은 한 줄에"]),
+        ("twice", edit("// what: a test", "// what: a test\n// market: perp"), &["5줄: market 를 두 번"]),
+        ("empty value", edit("a test", ""), &["3줄: what: 값이 비었"]),
+        ("control character", edit("a test", "a \u{1b}[31mtest"), &["3줄: what: 값이 비었"]),
+        ("market", edit("spot", "futures"), &["4줄: market: \"futures\"", "spot · perp"]),
+        ("interval", edit("1d", "15m"), &["5줄: interval: \"15m\"", "1h · 2h · 4h · 8h · 1d"]),
+        ("name of another file", good("y").into(), &["2줄: name: \"y\"", "\"x\""]),
+        ("name with a capital", edit("name: x", "name: X"), &["2줄: name: \"X\""]),
+        ("symbol", edit("close >", "request.security('SPY', '1D', close) >"), &["8줄: 종목 \"SPY\""]),
+        ("converter", edit("close >", "ta.nothing(close) >"), &["8줄: 모르는"]),
+        ("header and converter at once", edit("spot", "x").into_iter().chain(*b"y = ta.nothing(close)\n").collect(), &["4줄", "10줄"]),
+        ("version", edit("=6", "=4"), &["Pine v4"]),
+        ("strategy with a condition", edit("// what: a test", "// what: a test\n// hold: 3"), &["4줄: strategy()"]),
+        ("indicator without one", ind("").into(), &["2줄: indicator()", "RSI"]),
+        ("indicator that never closes", ind("// long: RSI<30\n").into(), &["6줄: 한쪽만"]),
+        ("indicator, no such plot", ind("// long: MACD<30\n// hold: 3\n").into(), &["6줄: plot \"MACD\"", "RSI"]),
+        ("four keys in one line", ind("// long: RSI<30   short: RSI>70   hold: 3\n").into(), &["6줄"]),
+        ("hold", ind("// long: RSI<30\n// hold: 0\n").into(), &["7줄: hold: \"0\""]),
+        ("a crash of the converter", edit("close >", &format!("{}close{} >", "(".repeat(100_000), ")".repeat(100_000))), &["1줄: 변환기가 견디지 못함"]),
+    ];
+    d.put("ok.pine", good("ok"));
+    for (what, text, want) in cases {
+        d.put("x.pine", text);
+        let l = d.go();
+        assert_eq!(names(&l), [("ok.pine", true), ("x.pine", false)], "{what}");
+        for w in want { assert!(l[1].why.iter().any(|x| x.contains(w)), "{what}: {w:?} not in {:?}", l[1].why) }
+        assert!(d.list().contains("mod p_ok;") && !d.list().contains("mod p_x;"), "{what}");
+    }
+    // not a file that can be read
+    std::fs::remove_file(d.0.join("s/x.pine")).unwrap();
+    std::fs::create_dir(d.0.join("s/x.pine")).unwrap();
+    std::os::unix::fs::symlink("nowhere", d.0.join("s/z.pine")).unwrap();
+    let l = d.go();
+    assert_eq!(names(&l), [("ok.pine", true), ("x.pine", false), ("z.pine", false)]);
+    assert!(l[1..].iter().all(|x| x.why[0].contains("못 읽음")), "{l:?}");
+}
+
+#[test]
+fn two_files_with_one_name_are_both_refused() {
+    let d = Dir::new("twice");
+    d.put("x.pine", good("x"));
+    d.put("private/x.pine", good("x"));
+    let l = d.go();
+    assert_eq!(names(&l), [("private/x.pine", false), ("x.pine", false)]);
+    assert!(l[0].why == ["2줄: 같은 이름의 파일이 또 있음: x.pine"] && l[1].why == ["2줄: 같은 이름의 파일이 또 있음: private/x.pine"], "{l:?}");
+    assert_eq!(names(&d.with(false, "rustc")), [("x.pine", true)]);
+}
+
+/// Converted code that does not compile (a converter mistake), or no compiler at all, is a refusal too.
+#[test]
+fn code_that_does_not_compile_never_reaches_the_crate() {
+    let d = Dir::new("rustc");
+    d.put("x.pine", good("x"));
+    let why = |l: Vec<Entry>| { assert!(!d.list().contains("mod ") && d.list().contains("make: None"), "{}", d.list()); l[0].why.join(" ") };
+    d.rustc(&format!("case \"$*\" in *--extern*) echo 'error[E0001]: wrong'; exit 1;; esac\n{YES}"));      // the runtime builds, the plug-in does not
+    let w = why(d.go());
+    assert!(w.contains("빌드되지 않음") && w.contains("error[E0001]: wrong"), "{w}");
+    d.rustc("exit 0");      // says yes and writes nothing
+    assert!(why(d.go()).contains("빌드 검사를 못 돌림"));
+    assert!(why(d.with(true, "/no/such/rustc")).contains("빌드 검사를 못 돌림"));
+}
+
+/// A byte-order mark and Windows line ends change nothing but the hash.
+#[test]
+fn a_file_saved_on_windows_is_the_same_strategy() {
+    let d = Dir::new("windows");
+    d.put("x.pine", good("x"));
+    let a = d.go();
+    d.put("x.pine", format!("\u{feff}{}", good("x").replace('\n', "\r\n")));
+    let b = d.go();
+    assert!(a[0].why.is_empty() && b[0].why.is_empty(), "{:?}", b[0].why);
+    assert_eq!((&a[0].code, &a[0].head), (&b[0].code, &b[0].head));
+    assert_ne!(a[0].hash, b[0].hash);
+}
+
+#[test]
+fn an_edited_file_has_another_hash() {
+    let (a, b) = (good("x"), good("x").replace("close > open", "close < open"));
+    assert!(a != b && hash(a.as_bytes()) != hash(b.as_bytes()) && hash(a.as_bytes()) == hash(good("x").as_bytes()));
+    assert_eq!(hash(b"a"), "af63dc4c8601ec8c");      // the published FNV-1a value
+}
+
+#[test]
+fn the_header_is_the_comment_block_at_the_top() {
+    let h = header(&ind("// long: RSI<30\n// short: RSI>70\n// exit: RSI>50\n// hold: 12\n")).unwrap();
+    assert_eq!(h.pick, Pick { long: "RSI<30".into(), short: "RSI>70".into(), exit: "RSI>50".into(), hold: 12 });
+    assert_eq!((h.name.as_str(), h.what.as_str(), h.market.as_str(), h.interval.as_str(), h.line, h.pick_line), ("x", "a test", "perp", "4h", 2, 6));
+    // blank lines above it are fine, comments after the blank line below it are free text, a value may hold a colon
+    let h = header("\n//\n// name: x\n// what: a: b\n// market: spot\n// interval: 1h\n//@version=6\n\n// license: https://example.org\n").unwrap();
+    assert_eq!((h.what.as_str(), h.line), ("a: b", 3));
+}
+
+#[test]
+fn symbols_written_in_a_file_are_found() {
+    let lines = |s: &str| symbols(&format!("//@version=6\nstrategy('t')\n{s}\n")).iter().map(|f| f.line).collect::<Vec<_>>();
+    for s in ["x = request.security('SPY', '1D', close)", "x = request.security(symbol = \"SPY\", timeframe = '1D', expression = close)", "x = request.security(true ? 'SPY' : syminfo.tickerid, '1D', close)", "s = input.symbol('SPY')", "s = input.symbol(title = 'Pair', defval = 'SPY')",
+              "s = 'BINANCE:BTCUSDT'", "s = 'ETHUSD'", "if syminfo.ticker == 'SOLUSDT.P'", "s = 'KRX:005930'"] { assert_eq!(lines(s), [3], "{s}") }
+    for s in ["x = request.security(syminfo.tickerid, '1D', close)", "x = request.security('', '1D', close)", "s = input.symbol('', 'SPY')", "plot(close, 'RSI')", "plot(close, 'TP:2')", "s = 'USD'", "s = str.format_time(time, 'yyyy-MM-dd HH:mm')", "// BINANCE:BTCUSDT", "s = input.string('EMA', 'Type')", "x = f('SPY')"] { assert_eq!(lines(s), [0; 0], "{s}") }
+}

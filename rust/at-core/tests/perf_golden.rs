@@ -10,7 +10,7 @@ fn close(a: f64, b: f64) -> bool {
 #[test]
 fn perf_matches_python_golden() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/m89/fn/perf.json");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("골든 파일")).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("golden file")).unwrap();
     let cases = doc["cases"].as_array().unwrap();
     assert!(cases.len() >= 500);
     let mut bad = Vec::new();
@@ -33,8 +33,8 @@ fn perf_matches_python_golden() {
             _ => false,
         };
         if !ok {
-            bad.push(format!("사례 {i}: 기대 {w} · 결과 {got:?}"));
+            bad.push(format!("case {i}: expected {w} · got {got:?}"));
         }
     }
-    assert!(bad.is_empty(), "불일치 {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(bad.is_empty(), "does not match {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
 }

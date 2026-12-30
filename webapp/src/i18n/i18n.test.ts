@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Stats } from '../api';
 import StatsBar from '../components/StatsBar';
+import { named } from '../lib/strategy';
 import { LOCALES, getLang, setLang, t } from '.';
 
 const raw = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}', '!./locales/*'], { query: '?raw', import: 'default', eager: true });
@@ -44,6 +45,18 @@ describe('i18n', () => {
     setLang('en');
     const en = draw();
     expect([en.includes('Win rate'), en.includes('Realised P&amp;L'), en.includes('승률')]).toEqual([true, true, false]);
+  });
+  it('names a strategy in the chosen language when its registration has a name in it, and leaves the rest of the label', () => {
+    const e = { group_label: 'Trend', about: { en: ['a', 'b', ''], ko: ['가', '나', '추세'] } as Record<string, [string, string, string?]> };
+    const shown = () => [named('Trend BTC 1D', e), named('Trend', e), named('Trend BTC 1D', { ...e, about: { ko: ['가', '나'] } }), named('Trend BTC 1D', { ...e, about: null }), named('Retired engines')];
+    expect(shown()).toEqual(['Trend BTC 1D', 'Trend', 'Trend BTC 1D', 'Trend BTC 1D', 'Retired engines']);
+    setLang('ko');
+    expect(shown()).toEqual(['추세 BTC 1D', '추세', 'Trend BTC 1D', 'Trend BTC 1D', '퇴역 엔진']);
+  });
+  it('puts the saved language on the page when it opens (the chart axis reads it there)', async () => {
+    kept['at.lang'] = 'ko'; page.documentElement.lang = 'en'; vi.resetModules();
+    expect([(await import('.')).getLang(), page.documentElement.lang]).toEqual(['ko', 'ko']);
+    delete kept['at.lang'];
   });
   it('every locale covers every text the screens use, and holds nothing unused', () => {
     const keys = used();

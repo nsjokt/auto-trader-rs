@@ -5,7 +5,7 @@
 
 ## 1. At a glance
 
-auto_trader paper-trades crypto and US stocks. Everything is Rust; only the web UI is TypeScript (React). Nine Docker services run as one stack. There is no code path that sends an order to a real exchange.
+auto_trader paper-trades crypto and US stocks. Everything is Rust; only the web UI is TypeScript (React). Nine Docker services run as one stack. Korean stocks are collected and shown on the chart; no engine trades them. There is no code path that sends an order to a real exchange.
 
 This public copy carries the frame and one example strategy, the trend satellite (`directional`), plus the manual paper order. The operating repository adds more strategies the same way (section 5); they are not published.
 
@@ -20,9 +20,9 @@ The four diagrams in this document (`docs/img/*.svg`) are plain hand-written SVG
 | `at-core` | Pure math: paper-fill slippage (`fill.rs`), the shared guard verdict (`guard.rs`), performance metrics (`perf.rs`) | none |
 | `at-pine` | Converter from Pine Script to Rust and the runtime its output uses | none |
 | `at-runtime` | The floor engines stand on: clock, replay driver, live loop, ledger, paper wallets (spot and perpetual), order states, risk limits, market-data reads, config reader | `at-core` |
-| `at-engines` | Strategies (decisions) and assembly: the registration table (`registry.rs`), config into engine specs (`spec.rs`, `boot.rs`), an engine picked by the spec's `strategy` through the table | `at-core` `at-pine` `at-runtime` |
+| `at-engines` | Strategies (decisions) and assembly: the registration table (`registry.rs`), config into engine specs (`spec.rs`, `boot.rs`), an engine picked by the spec's `strategy` through the table. `plugins.rs` = the strategy files of `strategies/`, converted at build time; `plugin.rs` = the one engine that trades them on paper once switched on | `at-core` `at-pine` `at-runtime` |
 | `at-bot` | The trading binary: `run` (live), `replay`, `spec` (build specs), `desk` (alerts and account watch) | `at-engines` `at-runtime` |
-| `at-data` | Fetching, the storage gate, the store, prices, the US calendar, and the HTTP service that serves them | `at-core` `at-runtime` |
+| `at-data` | Fetching, the storage gate, the store, prices, one interface per market (`venue.rs`: Binance, OKX, Upbit, US stocks, Korean KOSPI stocks) with its trading calendar, and the HTTP service that serves them | `at-core` `at-runtime` |
 | `at-jobs` | The job scheduler and its jobs (reports, parity watch, backup, collection, LLM judgement ledgers) and the messenger | `at-data` `at-engines` `at-runtime` |
 | `at-web` | Web server: route tables, guard, read routes, write routes, and the calculations the screens show | `at-core` `at-data` `at-jobs` `at-pine` `at-runtime` |
 | `at-ops` | Host-side tool: tests, settlement, deploy, checks, mutation testing, bar-close emulator, watchdog | `at-jobs` `at-engines` `at-runtime` |

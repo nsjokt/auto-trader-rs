@@ -1,6 +1,6 @@
 //! 시세 서비스의 주소들 — 답 모양은 core/marketdata/service.py make_app 과 같다. 읽는 쪽: rust/at-runtime/src/quotes.rs · core/marketdata/client.py · dashboard/board.py.
 //! 하나 더: GET /pass?venue=binance|binance_perp|okx|okx_perp|upbit&kind=klines|ticker24&symbol=<코인>&tf=&limit=&before_ms= — 저장도 등록도 하지 않는 조회(차트용).
-use crate::{collect::{Key, Svc}, httpd::{Req, Resp}, price::No, query, venue::{has_tf, parse_id, Place}};
+use crate::{collect::{Key, Svc}, httpd::{Req, Resp}, price::No, query, venue::{by_chart_name, chart_names, has_tf, parse_id}};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,7 +37,7 @@ fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
         "/trades" => { let n = int(r, "n", 1, 200)?.unwrap_or(100); send(s.trades(&need(r, "inst_id")?, n)) }
         "/funding" => {
             let (id, a, b) = (need(r, "inst_id")?, int(r, "start", 0, T)?, int(r, "end", 0, T)?);
-            match (parse_id(&id), a, b) { (Some((Place::BnPerp | Place::OkxPerp, _)), Some(a), Some(b)) if a <= b => send(s.funding(&id, a, b)), _ => Resp::json(400, &json!({"error": "BAD_REQUEST", "reason": "무기한 종목과 start ≤ end 가 필요"})) }
+            match (parse_id(&id).filter(|x| x.0.folder().1 == "perp"), a, b) { (Some(_), Some(a), Some(b)) if a <= b => send(s.funding(&id, a, b)), _ => Resp::json(400, &json!({"error": "BAD_REQUEST", "reason": "무기한 종목과 start ≤ end 가 필요"})) }
         }
         "/bars" => {
             let k = series()?;
@@ -55,7 +55,7 @@ fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
             s.bars(&k, ask, adjust).map_or_else(|e| Resp::error(500, &e), |v| Resp::json(200, &v))
         }
         "/pass" => {
-            let p = match need(r, "venue")?.as_str() { "binance" => Place::BnSpot, "binance_perp" => Place::BnPerp, "okx" => Place::OkxSpot, "okx_perp" => Place::OkxPerp, "upbit" => Place::Upbit, _ => return Err(Resp::error(422, "venue 는 binance·binance_perp·okx·okx_perp·upbit")) };
+            let p = by_chart_name(&need(r, "venue")?).ok_or_else(|| Resp::error(422, &format!("venue 는 {}", chart_names())))?;
             let sym = need(r, "symbol")?;
             if sym.len() > 20 || !sym.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { return Err(Resp::error(422, "symbol 은 대문자·숫자 1~20자(코인 이름)")) }
             let got = match r.arg("kind") {

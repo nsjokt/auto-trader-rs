@@ -5,7 +5,7 @@ use at_jobs::ledger::book::{apply, bar_j, settle, Bar, Book, Event, M};
 use at_jobs::ledger::collect::{ask, minute_bars, Fetch, COINS, FAPI};
 use at_jobs::ledger::js::{self, J};
 use at_jobs::ledger::{exit_record, us};
-use at_data::calendar as cal;
+use at_data::venue::us as cal;
 use std::path::Path;
 
 const DAY: i64 = 86_400_000;

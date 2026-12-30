@@ -11,12 +11,21 @@ mod private;
 fn private() -> &'static [&'static Candidate] { private::ALL }
 #[cfg(not(private))]
 fn private() -> &'static [&'static Candidate] { &[] }
-/// Every candidate, private ones first.
-pub fn all() -> impl Iterator<Item = &'static Candidate> { private().iter().chain(ALL).copied() }
+/// Candidates written in Rust, private ones first.
+pub fn coded() -> impl Iterator<Item = &'static Candidate> { private().iter().chain(ALL).copied() }
+/// Every candidate: the coded ones, then the strategy files (strategies/).
+pub fn all() -> impl Iterator<Item = &'static Candidate> { coded().chain(crate::plugins::candidates()) }
 
 /// 매개변수 한 벌. tf = 이 주기에서만("" = 아무 주기나), p = 신호 함수가 받는 값.
 pub struct Set { pub name: &'static str, pub tf: &'static str, pub p: [f64; 4], pub rules: Rules }
 /// market = "spot"·"perp" 에서만("" = 둘 다). signal = 끝난 봉들 → 봉마다의 신호. k 번째 신호는 k 번째 봉까지만 보고 정한다.
 pub struct Candidate { pub id: &'static str, pub what: &'static str, pub market: &'static str, pub sets: &'static [Set], pub signal: fn(&Bars, &[f64; 4]) -> Signals }
 
+impl Candidate {
+    /// Why this market and interval are not for it.
+    pub fn not_for(&self, market: &str, tf: &str) -> Option<String> {
+        if !self.market.is_empty() && self.market != market { return Some(format!("후보가 {} 에서만 돈다", self.market)) }
+        (!self.sets.iter().any(|s| s.tf.is_empty() || s.tf == tf)).then(|| format!("후보가 {} 봉에서만 돈다", self.sets.iter().map(|s| s.tf).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join("·")))
+    }
+}
 pub fn find(id: &str) -> Option<&'static Candidate> { all().find(|c| c.id == id) }

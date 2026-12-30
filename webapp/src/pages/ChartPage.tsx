@@ -11,7 +11,7 @@ import { chartData } from '../chart/data';
 import { pnlClass, pnlText, signed, usd } from '../lib/format';
 import { dayOnly } from '../lib/time';
 import { keys, ko, press, reasonKo } from '../board/lib';
-import { msg, t as tr } from '../i18n';
+import { msg, t as tr, getLang } from '../i18n';
 import {
   Bar, IND_DEFS, PRESETS, applyPreset, presetFor, coinOf, fmtPx, holdTxt, stopText, indFromCfg, kstShort, lazyDecision,
   isBotOrder, loadInd, mergeByTime, okOrThrow, orderWord, overlayFor, parseDeepLink, posPnlPct, saveInd, stratForEngine, utcSec, IndState, LivePos,
@@ -204,7 +204,7 @@ export default function ChartPage() {
       names.current[symOf] = symbol; barItv.current = d.interval || tf || '1d';
       if (preset.current !== `${mode === 'free' ? '' : strat}|${symbol}`) preset.current = null;      // a different symbol (different strategy) arrived — its saved copy wins. Compared by the symbol of the bars that actually came, not guessed from the list or exchange (Neon 12-25 #1)
       xRef.current.livePx(); render(fresh);
-      setStatus(tr('{n} bars · {ex} · {time}', { n: bars.current.length, ex: ko(ex), time: new Date().toLocaleTimeString('ko-KR') }));
+      setStatus(tr('{n} bars · {ex} · {time}', { n: bars.current.length, ex: ko(ex), time: new Date().toLocaleTimeString(getLang()) }));
       if (xRef.current.srOn()) xRef.current.srApply();
       else if (mode === 'strategy') { overlay(key).catch(drawFail); } else { V.current.setMarkers([]); setPos(null); }
       if (fresh) { xRef.current.loadAlerts(); xRef.current.afterFresh(); }

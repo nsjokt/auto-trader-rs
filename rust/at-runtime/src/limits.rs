@@ -36,7 +36,7 @@ impl Limits {
         if has("risk_state")? { all.extend(c.query_row("SELECT trading_state FROM risk_state WHERE id = 1", [], |r| r.get::<_, String>(0)).optional()?) }
         if has("strategy_state")? { all.extend(c.query_row("SELECT data FROM strategy_state WHERE slot = ?", [STATE_SLOT], |r| r.get::<_, String>(0)).optional()?) }
         let any = |s: &str| all.iter().any(|x| x.trim_matches('"') == s);
-        if let Some(x) = all.iter().find(|x| !["HALTED", "REDUCING", "ACTIVE"].contains(&x.trim_matches('"'))) { return Err(rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, format!("모르는 계좌 상태 {x}").into())) }
+        if let Some(x) = all.iter().find(|x| !["HALTED", "REDUCING", "ACTIVE"].contains(&x.trim_matches('"'))) { return Err(rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, format!("unknown account state {x}").into())) }
         Ok(if any("HALTED") { "HALTED" } else if any("REDUCING") { "REDUCING" } else { "ACTIVE" })
     }
 
@@ -46,7 +46,7 @@ impl Limits {
             let since = iso_naive(((now - 60.0) * 1e6) as i64);
             let mut q = c.prepare("SELECT opened_at FROM open_positions WHERE opened_at > ?1 UNION ALL SELECT opened_at FROM trades WHERE opened_at > ?1")?;
             let v = q.query_map([since], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            self.recent = Some(v.iter().map(|s| crate::replay::parse_iso(s).map_or_else(|e| { eprintln!("한도 서버: 진입 시각을 못 읽음 — 방금으로 셈: {e}"); now }, |us| us as f64 / 1e6)).collect());
+            self.recent = Some(v.iter().map(|s| crate::replay::parse_iso(s).map_or_else(|e| { eprintln!("limit server: could not read the entry time — counted as just now: {e}"); now }, |us| us as f64 / 1e6)).collect());
         }
         let mut q = c.prepare("SELECT symbol, size_usd FROM open_positions ORDER BY rowid")?;
         let open = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -66,7 +66,7 @@ impl Limits {
         match r["op"].as_str() {
             Some("reserve") => match (r["engine"].as_str(), r["coin"].as_str(), r["notional"].as_f64()) {
                 (Some(e), Some(c), Some(n)) if !e.is_empty() && !c.is_empty() => self.reserve(&coin_of(c), n, now, r["ttl"].as_f64().unwrap_or(TTL_S)).unwrap_or_else(|x| {
-                    eprintln!("한도 서버: 원장 읽기 실패 — 진입 막음: {x}");
+                    eprintln!("limit server: ledger read failed — entries blocked: {x}");
                     no("LEDGER_ERROR")
                 }),
                 _ => no("BAD_REQUEST"),

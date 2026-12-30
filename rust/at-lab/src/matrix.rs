@@ -69,7 +69,7 @@ pub(crate) fn spread<T: Sync, R: Send>(what: &str, workers: usize, jobs: &[T], f
 /// 칸 전부. 자료가 없는 칸·안 맞는 칸도 까닭과 함께 한 줄이다.
 pub fn run(a: &Ask) -> Res<Vec<Row>> {
     let lab = find(&a.name);
-    if lab.is_none() && !engine::known(&a.name) { return Err(format!("{}: 후보도 운영 전략도 아님(at-lab list)", a.name)) }
+    if lab.is_none() && !engine::known(&a.name) { return Err(format!("{}: 후보도 운영 전략도 아님(at-lab list){}", a.name, crate::plugins::refused(&a.name))) }
     let sets: Vec<Option<&'static Set>> = match lab { Some(c) => c.sets.iter().filter(|s| a.sets.is_empty() || a.sets.iter().any(|x| x == s.name)).map(Some).collect(), None => vec![None] };
     if let Some(x) = a.sets.iter().find(|x| !sets.iter().flatten().any(|s| s.name == **x)) { return Err(format!("{}: 매개변수 벌 {x} 없음", a.name)) }
     let twice = |l: &[String]| (1..l.len()).any(|i| l[..i].contains(&l[i]));
@@ -93,15 +93,14 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
 
     let mut todo: Vec<Todo> = cells.into_iter().map(|(at, set)| {
         let bases: Vec<&str> = at[2].split('+').collect();
-        let work = match (lab, set) {
-            (Some(c), _) if !c.market.is_empty() && c.market != at[1] => Err(No::NotFor(format!("후보가 {} 에서만 돈다", c.market))),
+        let work = if let Some(w) = lab.and_then(|c| c.not_for(&at[1], &at[3])) { Err(No::NotFor(w)) } else { match (lab, set) {
             (Some(_), None) => Err(No::NotFor("이 주기에 맞는 매개변수 벌이 없음".into())),
             (Some(c), Some(s)) => bases.iter().map(|b| syms[&[at[0].clone(), at[1].clone(), b.to_string(), at[3].clone(), s.rules.path.into()]].clone().map(|y| (b.to_string(), y))).collect::<Result<Vec<_>, _>>().map(|l| {
                 let span = l.iter().fold((f64::MIN, f64::MAX), |x, y| (x.0.max(y.1.span().0), x.1.min(y.1.span().1)));
                 (span, l.iter().map(|y| y.1.print.clone()).collect(), Work::Lab(c, s, l))
             }),
             (None, _) => engine::plan(&cfg, &a.data, &a.name, (&at[0], &at[1], &bases, &at[3]), a.now).map(|p| (p.span, p.print.clone(), Work::Live(p))),
-        };
+        } };
         let mut row = Row { at, set: set.map_or(String::new(), |s| s.name.into()), state: State::Ran, why: String::new(), pass: false, span: (0.0, 0.0), scores: vec![], hold: f64::NAN, print: vec![] };
         let work = match work {
             Ok((span, print, w)) => { (row.span, row.print) = (span, print); Some(w) }

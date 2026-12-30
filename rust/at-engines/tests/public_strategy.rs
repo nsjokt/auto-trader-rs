@@ -112,6 +112,107 @@ fn boot_writes_the_spec_and_wallet_and_a_removed_coin_drains_its_position() {
     assert_eq!((&e.spec(ETH)["window"], e.control(ETH)), (&Value::Null, (1, None)));
 }
 
+// ── strategy files (strategies/) ──
+const SAMPLE: &str = "sma_trend";
+fn with(id: &str, section: Value, coins: &[&str]) -> Value {
+    let mut c = cfg();
+    c[id] = section;
+    c["isolation"]["sleeves"][id] = json!({"deploy_frac": 1, "wallets": {"binance": {"asset": "USDT", "seed": 1}}});
+    for x in coins { c["strategy_weights"][format!("{id}_{}", x.to_lowercase())] = json!(0.01) }
+    c
+}
+fn sample() -> bool { at_engines::plugins::find(SAMPLE).is_some() }      // false = the owner took the sample file out
+#[test]
+fn a_file_switched_on_runs_next_to_the_others_and_rests_when_switched_off() {
+    if !sample() { return }
+    let e = Env::new("file_on");
+    e.run(&cfg());
+    let specs = || { let mut l: Vec<String> = std::fs::read_dir(e.out()).unwrap().map(|x| x.unwrap().file_name().into_string().unwrap()).collect(); l.sort(); l };
+    let texts = |l: &[String]| -> Vec<String> { l.iter().map(|f| std::fs::read_to_string(e.out().join(f)).unwrap()).collect() };
+    let before = specs();
+    let old = texts(&before);
+    let on = with(SAMPLE, json!({"enabled": true, "coins": ["BTC", "ETH"]}), &["BTC", "ETH"]);
+    let (_, bad) = e.run(&on);
+    assert_eq!((bad, texts(&before)), (vec![], old));                                                // nobody else's spec moves
+    assert_eq!(specs().len(), before.len() + 2);
+    let v = e.spec("sma_trend_binance_btc_1d");
+    assert_eq!((&v["strategy"], &v["runtime"], &v["interval"], &v["insts"]["BTC"]["id"], &v["max_position_pct"], &v["catastrophic_sl_pct"], &v["plugin"]["file"]), (&json!(SAMPLE), &json!("rust"), &json!("1d"), &json!("BINANCE:BTCUSDT.SPOT"), &json!(1.0), &json!(0.2), &json!("sma_trend.pine")));
+    assert!(v["wallet"]["USDT"].as_f64().unwrap() > 0.0 && v["wallet_key"] == "paper_spot_binance:sma_trend_binance_btc_1d", "{v}");
+    assert_eq!((e.control("sma_trend_binance_btc_1d"), e.run(&on)), ((1, None), (vec![], vec![])));
+    e.db().execute("INSERT INTO open_positions (position_id, engine, symbol, trade_type, size_usd, opened_at) VALUES ('p', 'sma_trend_binance_eth_1d', 'ETH', 'long', 1.0, '2026-12-25T00:00:00')", []).unwrap();
+    assert_eq!(e.run(&cfg()).1, Vec::<String>::new());
+    assert_eq!((&e.spec("sma_trend_binance_btc_1d")["runtime"], &e.spec("sma_trend_binance_eth_1d")["runtime"], &e.spec("sma_trend_binance_eth_1d")["window"]), (&json!("python"), &json!("rust"), &json!([null, 0.0])));
+}
+/// The file is gone from the build but its section is still on: told every time, the others go on, and what it holds keeps an engine that only closes (tests/plugin.rs: at the next bar close).
+#[test]
+fn a_section_without_its_file_is_told_and_its_holding_is_closed() {
+    let e = Env::new("file_gone");
+    e.run(&cfg());
+    let (gone, idle) = ("lost_file_binance_btc_1d", "lost_file_binance_eth_1d");
+    for (n, c) in [(gone, "BTC"), (idle, "ETH")] {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(e.out().join(format!("directional_binance_{}_1d.spec.json", c.to_lowercase()))).unwrap()).unwrap();
+        for (k, x) in [("name", json!(n)), ("strategy", json!("lost_file")), ("plugin", json!({"file": "lost_file.pine", "hash": "aa"}))] { v[k] = x }
+        std::fs::write(e.out().join(format!("{n}.spec.json")), v.to_string()).unwrap();
+    }
+    e.db().execute("INSERT INTO open_positions (position_id, engine, symbol, trade_type, size_usd, opened_at) VALUES ('p', ?1, 'BTC', 'long', 1.0, '2026-12-25T00:00:00')", [gone]).unwrap();
+    let on = with("lost_file", json!({"enabled": true, "coins": ["BTC", "ETH"]}), &["BTC", "ETH"]);
+    for _ in 0..2 {
+        let bad = e.run(&on).1;
+        assert!(bad.len() == 1 && bad[0].contains("lost_file") && bad[0].contains("no file in strategies/ is named"), "{bad:?}");
+        assert_eq!((&e.spec(gone)["runtime"], &e.spec(gone)["window"], &e.spec(idle)["runtime"], &e.spec(BTC)["runtime"]), (&json!("rust"), &json!([null, 0.0]), &json!("python"), &json!("rust")));
+        assert_eq!(at_engines::build_live(&e.spec(gone), Path::new("/no"), "http://127.0.0.1:9", &e.data.join("trades.db")).map(|x| x.0.name().to_string()).unwrap(), gone);
+    }
+    // switched off, or a switched-on section that is not a strategy at all
+    assert_eq!(at_engines::spec::lost(&with("lost_file", json!({"enabled": false}), &[])), Vec::<String>::new());
+    assert_eq!(at_engines::spec::lost(&cfg()), Vec::<String>::new());
+}
+/// A wrong section stops that engine alone, and says which key.
+#[test]
+fn a_section_says_only_what_the_file_does_not() {
+    if !sample() { return }
+    let e = Env::new("file_keys");
+    let ok = json!({"enabled": true, "coins": ["BTC"], "exchange": "binance", "market": "spot", "interval": "1d", "leverage": 1, "max_position_pct": 0.5, "catastrophic_sl_pct": 0.1});
+    let only = |c: &Value| -> String { let bad = e.run(c).1; assert!(bad.len() == 1 && bad[0].contains(SAMPLE), "{bad:?}"); bad[0].clone() };
+    for (k, v, said) in [("length", json!(50), "are edited in the file"), ("runtime", json!("rust"), "are edited in the file"), ("market", json!("perp"), "the header"), ("interval", json!("4h"), "the header"), ("exchange", json!("okx"), "only binance"), ("leverage", json!(2), "leverage"),
+                         ("max_position_pct", json!(1.5), "at most 1"), ("max_position_pct", json!(0), "must be above 0"), ("catastrophic_sl_pct", json!(0), "emergency_stop: false"), ("emergency_stop", json!("off"), "true or false"), ("emergency_stop", json!(0), "true or false"), ("catastrophic_sl_pct", json!("20%"), "must be a number")] {
+        let mut s = ok.clone();
+        s[k] = v;
+        let got = only(&with(SAMPLE, s, &["BTC"]));
+        assert!(got.contains(k) && got.contains(said), "{k}: {got}");
+        assert!(!e.out().join("sma_trend_binance_btc_1d.spec.json").exists() && e.out().join(format!("{BTC}.spec.json")).exists());
+    }
+    let mut c = with(SAMPLE, ok.clone(), &["BTC"]);
+    c["isolation"]["sleeves"].as_object_mut().unwrap().remove(SAMPLE);
+    assert!(only(&c).contains("isolation.sleeves.sma_trend is missing"));
+    // no coins, no weight: like every strategy, before anything is written
+    for c in [with(SAMPLE, json!({"enabled": true}), &["BTC"]), with(SAMPLE, ok.clone(), &[])] { assert!(live(&c, "paper", &e.data, &e.out(), false, saved, NOW).unwrap_err().contains(SAMPLE)) }
+    assert_eq!(e.run(&with(SAMPLE, ok, &["BTC"])).1, Vec::<String>::new());
+    let v = e.spec("sma_trend_binance_btc_1d");
+    assert_eq!((&v["max_position_pct"], &v["catastrophic_sl_pct"], &v["emergency_stop"]), (&json!(0.5), &json!(0.1), &json!(true)));      // on unless the section says otherwise
+    let off = json!({"enabled": true, "coins": ["BTC"], "emergency_stop": false});
+    assert_eq!(e.run(&with(SAMPLE, off, &["BTC"])).1, Vec::<String>::new());
+    assert_eq!(e.spec("sma_trend_binance_btc_1d")["emergency_stop"], json!(false));
+}
+/// What no code reads from the strategy table: the program's list of engines (docker-compose.yml) and the collected bars (config/instruments.yaml).
+#[test]
+fn every_switched_on_engine_is_in_the_compose_list_and_its_bars_are_collected() {
+    let f = root().join("docker-compose.yml");
+    let compose = f.exists().then(|| std::fs::read_to_string(&f).unwrap());      // the public copy has none; an engine missing from ours is told below
+    let list = yaml::config(&root().join("config/instruments.yaml")).unwrap();
+    let missing = |c: &Value| -> Vec<String> {
+        let mut out = vec![];
+        for p in plans(c).unwrap() {
+            if compose.as_ref().is_some_and(|c| !c.contains(&format!("/app/data/rust/{}.spec.json", p.name))) { out.push(format!("docker-compose.yml --specs: {}", p.name)) }
+            let Some(x) = at_engines::plugins::find(p.decl.id) else { continue };
+            let id = format!("BINANCE:{}USDT.{}", p.coin, x.market.to_uppercase());
+            if !list["instruments"].as_array().unwrap().iter().any(|i| i["inst_id"] == json!(id) && i["tfs"].as_array().is_some_and(|t| t.contains(&json!(x.interval)))) { out.push(format!("config/instruments.yaml: {id} {}", x.interval)) }
+        }
+        out
+    };
+    assert_eq!(missing(&cfg()), Vec::<String>::new());
+    if compose.is_some() && sample() { assert_eq!(missing(&with(SAMPLE, json!({"enabled": true, "coins": ["BTC", "NOCOIN"]}), &["BTC", "NOCOIN"])), ["docker-compose.yml --specs: sma_trend_binance_btc_1d", "docker-compose.yml --specs: sma_trend_binance_nocoin_1d", "config/instruments.yaml: BINANCE:NOCOINUSDT.SPOT 1d"]) }
+}
+
 // ── live loop on bar close (virtual clock over a golden trade) ──
 fn golden_trade() -> (Value, Value) {
     let v = read(root().join("tests/golden/m89/directional_spec.json"));

@@ -39,9 +39,9 @@ fn close(a: Option<f64>, b: Option<f64>) -> bool {
 #[test]
 fn guard_matches_python_golden() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/m89/fn/guard.json");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("골든 파일")).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("golden file")).unwrap();
     let cases = doc["cases"].as_array().unwrap();
-    assert!(cases.len() >= 5000, "사례 수 {}", cases.len());
+    assert!(cases.len() >= 5000, "number of cases {}", cases.len());
     let mut bad = Vec::new();
     for (i, c) in cases.iter().enumerate() {
         let mut p = pos(&c["pos"]);
@@ -61,8 +61,8 @@ fn guard_matches_python_golden() {
             _ => false,
         } && (c["out"].is_object() || c["out"] == "error" || close(p.trail_peak, opt(&c["peak_after"])));
         if !ok {
-            bad.push(format!("사례 {i}: 기대 {want} · 결과 {got:?} · 기준점 {:?} vs {}", p.trail_peak, c["peak_after"]));
+            bad.push(format!("case {i}: expected {want} · got {got:?} · anchor {:?} vs {}", p.trail_peak, c["peak_after"]));
         }
     }
-    assert!(bad.is_empty(), "불일치 {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(bad.is_empty(), "does not match {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(5).cloned().collect::<Vec<_>>().join("\n"));
 }

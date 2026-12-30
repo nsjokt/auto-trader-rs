@@ -29,7 +29,7 @@ pub fn build(root: &Path, name: &str) -> Res<PathBuf> {
     Ok(dst)
 }
 
-/// 재생하는 코드(at-bot 과 그것이 쓰는 크레이트)와 설정의 해시 — 바뀌면 이어 돌리기 대신 처음부터(지난 구간 거래도 달라졌을 수 있다).
+/// 재생하는 코드(at-bot 과 그것이 쓰는 크레이트)와 전략 파일(strategies/, 없을 수 있다)과 설정의 해시 — 바뀌면 이어 돌리기 대신 처음부터(지난 구간 거래도 달라졌을 수 있다).
 pub fn code_hash(root: &Path) -> Res<String> {
     let rust = root.join("rust");
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -41,6 +41,7 @@ pub fn code_hash(root: &Path) -> Res<String> {
     }
     let mut files = BTreeSet::from([root.join("config.yaml"), rust.join("Cargo.toml"), rust.join("Cargo.lock")]);
     let mut dirs: Vec<PathBuf> = crates.iter().flat_map(|c| [rust.join(c).join("src"), rust.join(c)]).chain([root.join("config")]).collect();
+    if root.join("strategies").is_dir() { dirs.push(root.join("strategies")) }
     while let Some(d) = dirs.pop() {
         let top = d.parent() == Some(&rust);                       // 크레이트 바로 밑은 Cargo.toml 만(시험은 결과를 안 바꾼다)
         for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {

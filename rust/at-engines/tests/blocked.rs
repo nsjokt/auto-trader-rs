@@ -24,7 +24,7 @@ fn resting() -> String {
     std::thread::spawn(move || for s in l.incoming() {
         let (mut s, mut b) = (s.unwrap(), [0u8; 4096]);
         s.read(&mut b).unwrap();
-        let body = r#"{"error":"UPSTREAM","reason":"binance 쉬는 중(41초 남음): HTTP 429 {}"}"#;
+        let body = r#"{"error":"UPSTREAM","reason":"binance resting (41 s left): HTTP 429 {}"}"#;
         s.write_all(format!("HTTP/1.1 502 Bad Gateway\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
     });
     at
@@ -35,7 +35,7 @@ fn exch(url: &str) -> Res<Value> {
         _ if url.contains("depth?symbol=XRPUSDT") => json!({"bids": [["0.49995", "1000"]], "asks": [["0.50005", "1000"]]}),
         _ if url.contains("fundingRate?symbol=XRPUSDT") => json!([]),
         _ if url.contains("FX_USDKRW") => json!({"exchangeInfo": {"reutersCode": "FX_USDKRW", "closePrice": "1,400.00"}}),
-        _ => return Err(format!("모르는 주소 {url}")),
+        _ => return Err(format!("unknown address {url}")),
     })
 }
 /// 불릴 때마다 가격·호가·구간이 다른 펀딩 둘·환율을 묻고 무엇이 비었나 적는다.
@@ -44,17 +44,17 @@ struct Asker { seen: Vec<(&'static str, f64, Vec<&'static str>)> }
 impl Asker {
     fn look(&mut self, cx: &Ctx, at: &'static str) {
         let (now, ms) = (cx.clock.time(), (cx.clock.time() * 1000.0) as i64);
-        let got = [("가격", cx.price(PERP, "XRPUSDT").is_ok()), ("호가", matches!(cx.try_book(PERP, "XRPUSDT"), Ok(Some(_)))), ("펀딩", cx.funding_try(PERP, "XRPUSDT", ms - 3_600_000, ms).is_ok()),
-                   ("다른 구간의 펀딩", cx.funding_try(PERP, "XRPUSDT", ms - 7_200_000, ms).is_ok()), ("환율", cx.fx().is_ok())];
+        let got = [("price", cx.price(PERP, "XRPUSDT").is_ok()), ("order book", matches!(cx.try_book(PERP, "XRPUSDT"), Ok(Some(_)))), ("funding", cx.funding_try(PERP, "XRPUSDT", ms - 3_600_000, ms).is_ok()),
+                   ("funding of another span", cx.funding_try(PERP, "XRPUSDT", ms - 7_200_000, ms).is_ok()), ("exchange rate", cx.fx().is_ok())];
         self.seen.push((at, now, got.into_iter().filter(|g| !g.1).map(|g| g.0).collect()));
     }
 }
 impl Engine for Asker {
     fn name(&self) -> &str { "asker" }
     fn bar_seconds(&self) -> i64 { 3600 }
-    fn on_bar_close(&mut self, cx: &mut Ctx) -> Res<()> { self.look(cx, "봉"); Ok(()) }
-    fn on_tick(&mut self, cx: &mut Ctx) -> Res<()> { self.look(cx, "틱"); Ok(()) }
-    fn margin(&mut self, cx: &mut Ctx) -> Res<Option<Value>> { self.look(cx, "증거금"); Ok(None) }
+    fn on_bar_close(&mut self, cx: &mut Ctx) -> Res<()> { self.look(cx, "bars"); Ok(()) }
+    fn on_tick(&mut self, cx: &mut Ctx) -> Res<()> { self.look(cx, "tick"); Ok(()) }
+    fn margin(&mut self, cx: &mut Ctx) -> Res<Option<Value>> { self.look(cx, "margin"); Ok(None) }
     fn series(&self) -> Vec<Series> { vec![] }
     fn probe(&self, _: &[String]) -> Vec<Series> { vec![Series { id: PERP.into(), venue: "binance".into(), market: "perp".into(), base: "XRP".into(), tf: "1h".into() }] }
     fn guard_targets(&self) -> Vec<GuardTarget> { vec![] }
@@ -92,10 +92,10 @@ fn go(tag: &str, gap: Duration) -> Vec<(&'static str, f64, Vec<&'static str>)> {
 fn whenever_the_engine_is_called_it_gets_everything_it_asks_for() {
     for (tag, gap) in [("every", Duration::ZERO), ("rest", Duration::from_secs(3600))] {
         let l = go(tag, gap);
-        assert!(l.iter().all(|x| x.2.is_empty()), "{tag}: 불렸는데 못 받은 값 {:?}", l.iter().filter(|x| !x.2.is_empty()).collect::<Vec<_>>());
-        assert_eq!(l.iter().filter(|x| x.0 == "봉").count(), 1, "{tag}: 봉 판단은 쉬는 동안에도 한 번 — {l:?}");
-        let ticks = l.iter().filter(|x| x.0 != "봉").count();
-        if tag == "rest" { assert_eq!(ticks, 0, "쉬는 동안 감시가 돎: {l:?}") } else { assert!(ticks >= 8, "감시가 안 돎: {l:?}") }
+        assert!(l.iter().all(|x| x.2.is_empty()), "{tag}: asked for but not received {:?}", l.iter().filter(|x| !x.2.is_empty()).collect::<Vec<_>>());
+        assert_eq!(l.iter().filter(|x| x.0 == "bars").count(), 1, "{tag}: the bar decision runs once even while resting — {l:?}");
+        let ticks = l.iter().filter(|x| x.0 != "bars").count();
+        if tag == "rest" { assert_eq!(ticks, 0, "the watch ran while resting: {l:?}") } else { assert!(ticks >= 8, "the watch does not run: {l:?}") }
     }
 }
 /// 둘째 프로그램이 자리를 쥔 채 매매 프로그램이 막힌 동안 뜬다: '시작 중'(= 돌려 달라)이라 말했으면, 돌려받은 자리를 쉬는 바퀴에도 잡는다(검수 16 — 못 잡으면 둘째가 10분을 다시 쥔다).
@@ -119,7 +119,7 @@ fn a_seat_asked_for_while_blocked_is_taken_even_in_a_resting_round() {
         run(&mut Asker::default(), &mut cx, Time::Wall, &cfg, &stop, |_, _| Ok(())).unwrap();
         h.join().unwrap()
     });
-    assert!(asked, "돌려 달라는 말을 안 함");
-    assert!(took, "돌려받은 자리를 못 잡음");
+    assert!(asked, "did not ask for the seat back");
+    assert!(took, "could not take the returned seat");
     std::fs::remove_dir_all(&dir).ok();
 }

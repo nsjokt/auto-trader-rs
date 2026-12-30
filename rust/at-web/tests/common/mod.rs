@@ -34,7 +34,7 @@ pub fn ctx(root: &Path) -> Ctx {
     let mut c = Ctx::new(root.into(), "http://md".into());
     c.now = Box::new(|| NOW);
     c.up = || None;
-    c.web = Box::new(|_, _| Err("응답 없음".into()));
+    c.web = Box::new(|_, _| Err("no answer".into()));
     c.token = "t0ken".into();
     c.fred_key = String::new();
     c.read_only = false;

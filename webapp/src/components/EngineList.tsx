@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Engine, Extra } from '../api';
 import { pnlClass, usd, usdPct } from '../lib/format';
 import { t } from '../i18n';
-import { about } from '../lib/strategy';
+import { about, named } from '../lib/strategy';
 
 const BAD = (b: string) => b !== 'ok' && b !== 'none';
 
@@ -26,12 +26,12 @@ export default function EngineList({ engines, selected, onSelect, extras }:
     <div className="panel elist" ref={box}>
       {groups.map(g => (
         <div key={g.label}>
-          <h4>{g.label}</h4>
+          <h4>{named(g.label, g.items[0])}</h4>
           {g.items.map(e => (
             <a key={e.engine} className={'erow' + (e.engine === selected ? ' sel' : '')} title={e.engine}
                onClick={() => onSelect(e.engine)} href="#" onClickCapture={ev => ev.preventDefault()}>
               <span>
-                {e.label}
+                {named(e.label, e)}
                 {e.status !== 'active' && <span className="badge"> {e.status === 'paused' ? t('paused') : t('off')}</span>}
                 {e.error && <span className="badge bad" title={e.error}> {t('unreadable')}</span>}
                 {BAD(e.parity_badge) && <span className="badge bad"> {t('Parity')}</span>}
@@ -49,7 +49,7 @@ export default function EngineList({ engines, selected, onSelect, extras }:
         <summary className="muted" style={{ margin: '10px 0 4px', cursor: 'pointer' }}>{t('Outside the list — included in account P&L')}</summary>
         {extras.map(x => (
           <div key={x.key}>
-            <div className="erow"><span>{x.label} <span className="muted">{t('{n} trades', { n: x.n })}</span></span><span className={pnlClass(x.pnl_usd)}>{usd(x.pnl_usd)}</span></div>
+            <div className="erow"><span>{named(x.label)} <span className="muted">{t('{n} trades', { n: x.n })}</span></span><span className={pnlClass(x.pnl_usd)}>{usd(x.pnl_usd)}</span></div>
             {x.engines.map(e => <div key={e.engine} className="erow muted" style={{ paddingLeft: 16, fontSize: 12 }}>
               <span>{e.engine} · {t('{n} trades', { n: e.n })}</span><span>{usd(e.pnl_usd)}</span></div>)}
           </div>
@@ -66,10 +66,10 @@ export function EngineSelect({ engines, selected, onSelect }:
   return (
     <select className="emobile" value={selected ?? ''} onChange={ev => onSelect(ev.target.value)}>
       {groups.map(g => (
-        <optgroup key={g} label={g}>
+        <optgroup key={g} label={named(g, engines.find(e => e.group_label === g))}>
           {engines.filter(e => e.group_label === g).map(e => (
             <option key={e.engine} value={e.engine}>
-              {e.label}{e.open > 0 ? ` · ${t('Open')} ${e.open}` : ''} · {usdPct(e.stats.pnl_usd, e.stats.pnl_pct)}
+              {named(e.label, e)}{e.open > 0 ? ` · ${t('Open')} ${e.open}` : ''} · {usdPct(e.stats.pnl_usd, e.stats.pnl_pct)}
               {e.status === 'paused' ? ` · ${t('paused')}` : ''}{e.error ? ` · ${t('unreadable')}` : ''}{BAD(e.parity_badge) ? ` · ${t('parity check')}` : ''}
             </option>
           ))}

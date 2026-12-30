@@ -14,6 +14,8 @@ pub mod boot;
 pub mod directional;
 pub mod inputs;
 pub mod manual;
+pub mod plugin;
+pub mod plugins;
 pub mod registry;
 pub mod spec;
 /// Private strategies (M107.2) — present in the operating repository only; build.rs sets `cfg(private)` when the folder is there.
@@ -21,16 +23,13 @@ pub mod spec;
 pub mod private;
 #[cfg(private)]
 pub use private::*;      // their engine modules keep their old paths (at_engines::<module>)
-/// Only the private engines read the Pine-generated code; Cargo.toml is the same in both shapes.
-#[cfg(not(private))]
-use at_pine as _;
 
 /// 리플레이 조립. 명세 여럿 = 한 계좌를 나누는 엔진들(목록 순서 = 봉 마감 처리 순서) — 등록표의 같은 묶음(group)이어야 하고, 여럿을 받는 전략(many)만.
 pub fn build_replay(specs: &[Value], data: &Path) -> Res<(Vec<Box<dyn Engine>>, Ctx)> {
     let replay = |s: &Value| s["strategy"].as_str().and_then(registry::find).and_then(|x| x.replay.as_ref());
     match specs.first().and_then(replay) {
         Some(r) if (r.many || specs.len() == 1) && specs.iter().all(|s| replay(s).is_some_and(|x| x.group == r.group)) => (r.build)(specs, data),
-        _ => Err("명세 strategy 를 모르거나 섞임".into()),
+        _ => Err("the spec's strategy is unknown or mixed".into()),
     }
 }
 
@@ -38,7 +37,11 @@ pub fn build_replay(specs: &[Value], data: &Path) -> Res<(Vec<Box<dyn Engine>>, 
 pub fn build_live(spec: &Value, store: &Path, md: &str, db: &Path) -> Res<(Box<dyn Engine>, Ctx)> {
     match spec["strategy"].as_str() {
         Some("manual") => manual::build_live(spec, md, db),
-        x => match x.and_then(registry::find).and_then(|s| s.live) { Some(f) => f(spec, store, md, db), None => Err(format!("모르는 전략 {x:?}")) },
+        x => match x.and_then(registry::find).and_then(|s| s.live) {
+            Some(f) => f(spec, store, md, db),
+            None if !spec["plugin"].is_null() => plugin::build_live(spec, store, md, db),      // a strategy file taken out while its engine held something: watch and close
+            None => Err(format!("unknown strategy {x:?}")),
+        },
     }
 }
 
@@ -58,19 +61,19 @@ pub fn drained(v: &Value) -> bool { v["window"][1] == 0.0 }
 /// 명세의 이름 목록. 글자가 아닌 것이 섞이면 오류 — 빼거나 빈 이름으로 두면 그 종목이 말없이 사라진다.
 #[cfg(private)]      // only the private strategies use it (M107.2)
 pub(crate) fn names<T: FromIterator<String>>(v: &Value, k: &str) -> Res<T> {
-    v[k].as_array().ok_or_else(|| format!("명세 {k} 없음"))?.iter().map(|x| x.as_str().map(String::from).ok_or_else(|| format!("명세 {k}: 이름이 아닌 것이 섞임({x})"))).collect()
+    v[k].as_array().ok_or_else(|| format!("spec has no {k}"))?.iter().map(|x| x.as_str().map(String::from).ok_or_else(|| format!("spec {k}: holds something that is not a name ({x})"))).collect()
 }
-/// 현재가 — 호가 한쪽이 비었을 때의 체결가. 못 받으면 까닭을 남기고 0(지갑은 0 으로 체결하지 않고 거절한다).
-pub(crate) fn last_px(cx: &Ctx, i: &Inst) -> f64 { cx.price(&i.id, &i.symbol).unwrap_or_else(|e| { eprintln!("현재가 못 받음 — 호가로만: {e}"); 0.0 }) }
-/// 들어갈 때인데 못 들어갔다 → 사람에게 알린다(기록만 남기면 '신호 없음'과 구별되지 않는다). 결과를 묻는 중인 주문이 있으면 아직 놓친 것이 아니다.
-pub(crate) fn missed(cx: &mut Ctx, name: &str, coin: &str, why: &str) { if !cx.waiting(name) { cx.tell(format!("{name}: {coin} 진입 신호가 났지만 못 들어감 — {why}")) } }
-pub(crate) const NO_BOOK: &str = "호가를 못 받았거나 한쪽이 비었음";
+/// The last price — what a fill uses when one side of the book is empty. When it does not come the reason is told and it is 0 (a wallet does not fill at 0, it rejects).
+pub(crate) fn last_px(cx: &Ctx, i: &Inst) -> f64 { cx.price(&i.id, &i.symbol).unwrap_or_else(|e| { eprintln!("last price not received — order book only: {e}"); 0.0 }) }
+/// It was time to enter and it did not happen → a person is told (a mere record would look like 'no signal'). While an order's result is still being asked for, nothing is missed yet.
+pub(crate) fn missed(cx: &mut Ctx, name: &str, coin: &str, why: &str) { if !cx.waiting(name) { cx.tell(format!("{name}: {coin} entry signal, but not entered — {why}")) } }
+pub(crate) const NO_BOOK: &str = "no order book came, or one side is empty";
 /// 라이브: 판단에 쓸 봉이 다 있나(종목, 주기, 개수). 모자라거나 가운데가 비면 알린다 — 엔진은 이때 '신호 없음'으로 넘어가 화면에서 구별되지 않는다. 판단은 바꾸지 않는다.
 pub(crate) fn lack(cx: &mut Ctx, name: &str, want: &[(&Inst, &str, i64)]) -> Res<()> {
     if cx.live.is_none() { return Ok(()) }                              // 재생은 자료 앞쪽이 늘 짧다
     let mut bad = vec![];
     for (i, tf, n) in want { let have = cx.candles(&i.id, tf, *n)?.len() as i64; if have < *n { bad.push(format!("{} {tf} {have}/{n}", i.base)) } }
-    if !bad.is_empty() { cx.tell(format!("{name}: 판단에 쓸 봉이 모자람({}) — 이번 봉의 판단이 빠졌거나 덜 정확하다", bad.join(" · "))) }
+    if !bad.is_empty() { cx.tell(format!("{name}: too few bars to decide ({}) — this bar's decision is missing or less exact", bad.join(" · "))) }
     Ok(())
 }
 
@@ -97,12 +100,12 @@ impl<O: Clone, R: Clone> Redo<O, R> {
 #[derive(Clone, Debug)]
 pub struct Inst { pub id: String, pub symbol: String, pub venue: String, pub market: String, pub asset_class: String, pub currency: String, pub base: String }
 
-pub(crate) fn f(v: &Value, k: &str) -> Res<f64> { v[k].as_f64().ok_or_else(|| format!("명세 {k} 없음")) }
-pub(crate) fn s(v: &Value, k: &str) -> Res<String> { v[k].as_str().map(String::from).ok_or_else(|| format!("명세 {k} 없음")) }
+pub(crate) fn f(v: &Value, k: &str) -> Res<f64> { v[k].as_f64().ok_or_else(|| format!("spec has no {k}")) }
+pub(crate) fn s(v: &Value, k: &str) -> Res<String> { v[k].as_str().map(String::from).ok_or_else(|| format!("spec has no {k}")) }
 
 /// 명세 insts(이름 → 종목).
 pub(crate) fn insts(spec: &Value) -> Res<HashMap<String, Inst>> {
-    spec["insts"].as_object().ok_or("명세 insts 없음")?.iter().map(|(c, v)| Ok((c.clone(), Inst {
+    spec["insts"].as_object().ok_or("spec has no insts")?.iter().map(|(c, v)| Ok((c.clone(), Inst {
         id: s(v, "id")?, symbol: s(v, "symbol")?, venue: s(v, "venue")?, market: s(v, "market")?,
         asset_class: s(v, "asset_class")?, currency: s(v, "currency")?, base: s(v, "base")?,
     }))).collect()
@@ -113,7 +116,7 @@ pub(crate) fn inst_json(i: &Inst) -> Value { json!({"id": i.id, "symbol": i.symb
 /// 설정에서 뺐는데 보유가 남은 종목 → 적어 둔 정보로 되살린다. true = 되살림(새로 들어가지 않고 닫기만, 12-27 사용자 결정 8). 정보가 없으면 그대로 두고 부른 쪽이 오류를 낸다.
 pub(crate) fn revive(have: &mut HashMap<String, Inst>, coin: &str, state: &Value) -> bool {
     if have.contains_key(coin) { return false }
-    match insts(&json!({"insts": {coin: state["inst"]}})) { Ok(m) => { have.extend(m); true } Err(e) => { eprintln!("{coin}: 원장에 종목 정보가 없음 — {e}"); false } }
+    match insts(&json!({"insts": {coin: state["inst"]}})) { Ok(m) => { have.extend(m); true } Err(e) => { eprintln!("{coin}: the ledger has no symbol information — {e}"); false } }
 }
 
 /// ctx 를 상시 실행용으로(가상 시계 시험 = quotes·store 없이 과거 시세 그대로). 한도 원장 = db.
@@ -147,7 +150,7 @@ pub fn wallet(v: &Value) -> Res<(PerpWallet, String)> {
 }
 
 fn rules(r: &Value) -> Res<PerpRules> {
-    let tiers = r["tiers"].as_array().ok_or("명세 perp.tiers 없음")?.iter().map(|t| Ok([0, 1, 2, 3].map(|i| t[i].as_f64()).into_iter().collect::<Option<Vec<_>>>().ok_or("perp.tiers 모양")?.try_into().unwrap())).collect::<Res<Vec<[f64; 4]>>>()?;
+    let tiers = r["tiers"].as_array().ok_or("spec has no perp.tiers")?.iter().map(|t| Ok([0, 1, 2, 3].map(|i| t[i].as_f64()).into_iter().collect::<Option<Vec<_>>>().ok_or("perp.tiers shape")?.try_into().unwrap())).collect::<Res<Vec<[f64; 4]>>>()?;
     Ok(PerpRules { qty_step: f(r, "qty_step")?, qty_digits: r["qty_digits"].as_i64().map(|d| d as i32), min_cost: f(r, "min_cost")?, min_base: f(r, "min_base")?, fee: f(r, "fee")?, tiers, tier_by_qty: r["tier_by_qty"].as_bool().ok_or("perp.tier_by_qty")?, liq_fee: r["liq_fee"].as_f64() })
 }
 
@@ -169,8 +172,8 @@ pub(crate) fn margin_status(cx: &mut Ctx, name: &str, held: &[(String, Inst)]) -
         "positions": s.positions.iter().filter_map(|(k, d)| w.pos(k).map(|p| json!({"position_id": k, "symbol": p.symbol, "side": dir_str(p.side), "liq_distance_pct": (d * 10.0).round() / 10.0, "notional": p.qty * marks[&p.symbol]}))).collect::<Vec<_>>()}));
     if !gone.is_empty() {
         let syms: Vec<&str> = held.iter().filter(|(k, _)| gone.contains(k)).map(|(_, i)| i.symbol.as_str()).collect();
-        eprintln!("{name}: 교차 청산 {gone:?} — 바로 정산");
-        cx.tell(format!("강제 청산 {}건({}) — 바로 정산{LIQ_NOTE}", gone.len(), syms.join(", ")))
+        eprintln!("{name}: cross liquidation {gone:?} — settled at once");
+        cx.tell(format!("{} liquidated ({}) — settled at once{LIQ_NOTE}", gone.len(), syms.join(", ")))
     }
     Ok(v)
 }

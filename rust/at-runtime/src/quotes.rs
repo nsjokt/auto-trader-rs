@@ -53,10 +53,10 @@ impl Quotes {
                 let venue = id.split(':').next().unwrap_or("").to_string();
                 if limited(&e) || self.limited.borrow().get(&venue).is_some_and(|t| t.elapsed().as_secs() < LIMITED_S) {
                     if !self.held.borrow().iter().any(|h| h == id || id.is_empty()) {      // id 없음 = 환율: 보유가 있으면 닫는 데 필요하다
-                        return Err(format!("{e} · 거래소가 막은 동안 보유하지 않은 종목은 직접 묻지 않음")) }
+                        return Err(format!("{e} · while the exchange blocks us, symbols that are not held are not asked for directly")) }
                     let key = format!("{what} {id}");
                     if let Some(r) = self.seen.borrow().get(&key).and_then(|x| x.downcast_ref::<Res<T>>()) { return r.clone() }
-                    if !self.open.get() { return Err(format!("{e} · 거래소가 막은 동안 직접 묻기는 {}초에 한 번", self.gap.as_secs())) }
+                    if !self.open.get() { return Err(format!("{e} · while the exchange blocks us, direct questions only once every {} s", self.gap.as_secs())) }
                     if self.seen.borrow().is_empty() { self.opened.set(Some(Instant::now())) }
                     let r = self.straight(&venue, &e, direct(f));
                     self.seen.borrow_mut().insert(key, Box::new(r.clone()));
@@ -70,15 +70,15 @@ impl Quotes {
 
     /// 직접 물은 답: 막혔으면 그 거래소를 쉬게 한다.
     fn straight<T>(&self, venue: &str, e: &str, r: Res<T>) -> Res<T> {
-        r.map_err(|d| { if limited(&d) { self.limited.borrow_mut().insert(venue.into(), Instant::now()); } format!("{e} · 직접도 실패: {d}") })
+        r.map_err(|d| { if limited(&d) { self.limited.borrow_mut().insert(venue.into(), Instant::now()); } format!("{e} · direct failed too: {d}") })
     }
 
     fn get(&self, path: &str) -> Res<Value> {
-        if self.direct.is_some() && self.tried.get().is_some_and(|t| t.elapsed() < RETRY) { return Err(format!("시세 서비스 끊김 {:.0}초째", self.down_s())) }
+        if self.direct.is_some() && self.tried.get().is_some_and(|t| t.elapsed() < RETRY) { return Err(format!("market data service down for {:.0} s", self.down_s())) }
         let r = self.ask(path);
         let cut = r.as_ref().is_err_and(|e| !e.1);
-        if cut && self.down.get().is_none() { eprintln!("시세 서비스 끊김: {}", r.as_ref().unwrap_err().0); self.down.set(Some(Instant::now())) }
-        if !cut && self.down.get().is_some() { eprintln!("시세 서비스 돌아옴({:.0}초 만)", self.down_s()); self.down.set(None) }
+        if cut && self.down.get().is_none() { eprintln!("market data service down: {}", r.as_ref().unwrap_err().0); self.down.set(Some(Instant::now())) }
+        if !cut && self.down.get().is_some() { eprintln!("market data service is back (after {:.0} s)", self.down_s()); self.down.set(None) }
         self.tried.set(cut.then(Instant::now));
         r.map_err(|e| e.0)
     }
@@ -86,14 +86,14 @@ impl Quotes {
     /// 오류의 둘째 칸 = 서비스가 대답은 했다(거절·거래소 조회 실패). false = 끊김·시간 초과.
     fn ask(&self, path: &str) -> Result<Value, (String, bool)> {
         let (code, body) = self.raw(path).map_err(|e| (e, false))?;
-        if code != 200 { return Err((format!("시세 서비스 {path}: {code} {}", String::from_utf8_lossy(&body[..body.len().min(200)])), true)) }
-        serde_json::from_slice(&body).map_err(|x| (format!("시세 서비스 {path}: {x}"), true))
+        if code != 200 { return Err((format!("market data service {path}: {code} {}", String::from_utf8_lossy(&body[..body.len().min(200)])), true)) }
+        serde_json::from_slice(&body).map_err(|x| (format!("market data service {path}: {x}"), true))
     }
 
     fn raw(&self, path: &str) -> Res<(u16, Vec<u8>)> {
         let end = Instant::now() + TIMEOUT;
-        let e = |x: std::io::Error| format!("시세 서비스 {}{path}: {x}", self.host);
-        let addr = self.host.to_socket_addrs().map_err(e)?.next().ok_or_else(|| format!("시세 서비스 주소 없음 {}", self.host))?;
+        let e = |x: std::io::Error| format!("market data service {}{path}: {x}", self.host);
+        let addr = self.host.to_socket_addrs().map_err(e)?.next().ok_or_else(|| format!("no address for the market data service {}", self.host))?;
         let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(e)?;
         s.set_write_timeout(Some(Duration::from_secs(3))).map_err(e)?;
         s.write_all(format!("GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", self.host).as_bytes()).map_err(e)?;
@@ -101,12 +101,12 @@ impl Quotes {
         loop {
             if let Some(r) = parse(&buf)? { return Ok(r) }
             let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() { return Err(format!("시세 서비스 {path}: 시간 초과")) }
+            if left.is_zero() { return Err(format!("market data service {path}: no answer in time")) }
             s.set_read_timeout(Some(left)).map_err(e)?;
             let n = s.read(&mut b).map_err(e)?;
-            if n == 0 { return Err(format!("시세 서비스 {path}: 응답이 끊김({}바이트)", buf.len())) }
+            if n == 0 { return Err(format!("market data service {path}: the answer broke off ({} bytes)", buf.len())) }
             buf.extend_from_slice(&b[..n]);
-            if buf.len() > MAX_BODY { return Err(format!("시세 서비스 {path}: 응답이 너무 큼")) }
+            if buf.len() > MAX_BODY { return Err(format!("market data service {path}: answer too large")) }
         }
     }
 
@@ -114,13 +114,13 @@ impl Quotes {
     pub fn book(&self, inst_id: &str) -> Res<(Vec<Level>, Vec<Level>)> { self.or("book", inst_id, || self.svc_book(inst_id), |f| direct::book(f, inst_id)) }
     fn svc_book(&self, inst_id: &str) -> Res<(Vec<Level>, Vec<Level>)> {
         let v = self.get(&format!("/book?inst_id={inst_id}&depth=20"))?;
-        direct::sides(&v, 1.0).ok_or_else(|| format!("{inst_id} 호가 모양 이상"))
+        direct::sides(&v, 1.0).ok_or_else(|| format!("{inst_id} odd order book shape"))
     }
 
     pub fn price(&self, inst_id: &str) -> Res<f64> { self.or("price", inst_id, || self.svc_price(inst_id), |f| direct::price(f, inst_id)) }
     fn svc_price(&self, inst_id: &str) -> Res<f64> {
         let v = self.get(&format!("/price?inst_id={inst_id}"))?;
-        v["px"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| format!("{inst_id} 현재가 이상: {v}"))
+        v["px"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| format!("{inst_id} odd price: {v}"))
     }
 }
 
@@ -137,28 +137,28 @@ impl Quotes {
     }
     fn svc_fx(&self) -> Res<f64> {
         let v = self.get("/fx")?;
-        if v["source"] == "constant" { return Err("환율 출처가 모두 실패(고정값) — 판단하지 않음".into()) }
-        v["rate"].as_f64().filter(|r| direct::won(*r)).ok_or_else(|| format!("환율 이상 {}", v["rate"]))
+        if v["source"] == "constant" { return Err("every exchange-rate source failed (fixed value) — no decision".into()) }
+        v["rate"].as_f64().filter(|r| direct::won(*r)).ok_or_else(|| format!("odd exchange rate {}", v["rate"]))
     }
     /// 무기한 펀딩 정산 이력(start ≤ 시각 ≤ end, 오래된 것부터).
     pub fn funding(&self, inst_id: &str, start: i64, end: i64) -> Res<Vec<(i64, f64)>> { self.or(&format!("funding {start} {end}"), inst_id, || self.svc_funding(inst_id, start, end), |f| direct::funding(f, inst_id, start, end)) }
     fn svc_funding(&self, inst_id: &str, start: i64, end: i64) -> Res<Vec<(i64, f64)>> {
         let v = self.get(&format!("/funding?inst_id={inst_id}&start={start}&end={end}"))?;
-        let bad = || format!("{inst_id} 펀딩 이력 모양 이상");
+        let bad = || format!("{inst_id} odd funding history shape");
         let e = v["events"].as_array().ok_or_else(bad)?.iter().map(|x| Ok((x[0].as_i64().ok_or_else(bad)?, x[1].as_f64().ok_or_else(bad)?))).collect::<Res<Vec<_>>>()?;
         direct::settled(inst_id, e, start, end)
     }
 }
 
-/// 거래소가 요청이 많다고 막았다는 오류인가: 시세 서비스의 문이 쉬는 중이거나(door.rs) 거래소의 429·418·OKX 50011.
-fn limited(e: &str) -> bool { ["쉬는 중(", "HTTP 429", "HTTP 418", "error: 429", "error: 418", "\"50011"].iter().any(|k| e.contains(k)) }
+/// Is this error an exchange saying we ask too much: the door of the market data service is resting (door.rs), or the exchange's 429, 418 or OKX 50011.
+fn limited(e: &str) -> bool { ["쉬는 중(", "resting (", "HTTP 429", "HTTP 418", "error: 429", "error: 418", "\"50011"].iter().any(|k| e.contains(k)) }
 
 /// 다 왔으면 (상태, 본문). uvicorn JSON 응답은 항상 Content-Length 를 준다 — 없으면 오류(조각 전송은 다루지 않는다).
 fn parse(buf: &[u8]) -> Res<Option<(u16, Vec<u8>)>> {
     let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { return Ok(None) };
     let head = String::from_utf8_lossy(&buf[..h]).to_ascii_lowercase();
-    let code = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("HTTP 상태 줄 이상")?;
-    let n: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|x| x.trim().parse().ok()).ok_or("Content-Length 없음")?;
-    if n > MAX_BODY { return Err("응답이 너무 큼".into()) }
+    let code = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("odd HTTP status line")?;
+    let n: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|x| x.trim().parse().ok()).ok_or("no Content-Length")?;
+    if n > MAX_BODY { return Err("answer too large".into()) }
     Ok(buf.get(h + 4..h + 4 + n).map(|b| (code, b.to_vec())))
 }

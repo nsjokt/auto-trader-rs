@@ -13,9 +13,11 @@ CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
 CREATE INDEX IF NOT EXISTS idx_events_engine ON events(engine);
 CREATE TABLE IF NOT EXISTS equity_snapshots (at TEXT NOT NULL, engine TEXT NOT NULL, capital REAL, unrealized REAL, equity REAL, reason TEXT, PRIMARY KEY (at, engine));";
-/// 설정에서 빠졌지만 보유가 남아 청산만 하는 엔진 — 화면의 고아 점검이 이 앞부분으로 '관리 중'을 안다(core/engine_control.DRAIN_REASON).
-const DRAIN: &str = "drain: 비활성 전략 잔여 포지션 청산 관리 (no new entries)";
-const STALE: &str = "reconcile: config에 없는 stale 행 (#427)";
+/// An engine that is out of the config but still holds something and only closes — the screens know it by this beginning.
+const DRAIN: &str = "drain: only closes what a switched-off strategy still holds (no new entries)";
+/// The words rows written before 2026-12-30 carry: still a drained engine, not a person's stop.
+const DRAIN_KO: &str = "drain: 비활성 전략 잔여 포지션 청산 관리 (no new entries)";
+const STALE: &str = "reconcile: stale row, not in the config (#427)";
 
 /// 정지 표 한 줄: (이름, 전략, 거래소, 코인, 봉).
 pub type Row = [String; 5];
@@ -28,6 +30,7 @@ impl Ledger {
         let now = iso_naive((now_s() * 1e6) as i64);
         self.write(Db::Trades, Box::new(move |t| {
             t.execute_batch(SCHEMA)?;
+            t.execute("UPDATE engine_control SET paused_reason = ?1 || substr(paused_reason, length(?2) + 1) WHERE substr(paused_reason, 1, length(?2)) = ?2", params![DRAIN, DRAIN_KO])?;
             for r in &on {
                 t.execute("INSERT INTO engine_control (engine_name, strategy_type, exchange, coin, interval, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)
                            ON CONFLICT(engine_name) DO UPDATE SET strategy_type = excluded.strategy_type, exchange = excluded.exchange, coin = excluded.coin, interval = excluded.interval, updated_at = excluded.updated_at",
@@ -63,7 +66,7 @@ impl Ledger {
 
     /// 표에 이 이름의 줄이 있나(쓰던 지갑이 사라졌을 때 새로 만들지 않으려고). 표가 아직 없으면 없는 것이다.
     pub fn has(&self, table: &str, col: &str, name: &str) -> Res<bool> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let has: i64 = self.read.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get(0)).map_err(e)?;
         if has == 0 { return Ok(false) }
         self.read.query_row(&format!("SELECT COUNT(*) FROM (SELECT 1 FROM {table} WHERE {col} = ? LIMIT 1)"), [name], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(e)

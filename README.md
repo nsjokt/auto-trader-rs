@@ -2,6 +2,12 @@
 
 An automated trading program for crypto and US stocks, built by one individual in Korea for personal use. Everything is written in Rust (the web UI is TypeScript) and runs in Docker.
 
+![Home — is everything OK, how much was made, what it is doing now](docs/img/home.png)
+
+![Chart of the example strategy](docs/img/chart.png)
+
+Both pictures are the demo below, a minute after its first start: nothing bought, because the price is under its average.
+
 - **Paper trading only.** There is no code path that sends an order to a real exchange.
 - **One example strategy.** This repository carries the frame and one basic strategy — the trend satellite (`directional`: hold spot while the close is above a moving average) — plus manual paper orders from the screen.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
@@ -24,9 +30,17 @@ An automated trading program for crypto and US stocks, built by one individual i
 | `rust/at-web` · `webapp` | Web server · web UI |
 | `rust/at-jobs` | Scheduled jobs · messenger · LLM judgement ledgers |
 | `rust/at-lab` · `at-pine` | Strategy-candidate testing · Pine-to-Rust conversion |
+| `strategies/` | Strategies as files, one Pine file each |
 | `rust/at-ops` | Tests · settlement · deploy · checks |
 
-## Running it
+## Try it
+Needed: Docker. No keys, no account.
+```bash
+docker compose -f compose.demo.yml up --build
+```
+Then open `http://127.0.0.1:8000/app/`. The first build takes a few minutes. It fetches the daily bars of BTC and ETH from Binance's public addresses (they do not answer from every country), judges them with the example strategy at once and at every daily close (00:00 UTC), and trades on paper only. An empty list of holdings means the price is below its average. Other port: `DASH_PORT=8017` in front. Remove everything it stored: `docker compose -f compose.demo.yml down -v`.
+
+## Working on it
 Needed: Docker, Rust (rustup), Node 22.
 ```bash
 cp .env.example .env                                   # fill in values; never commit it
@@ -35,10 +49,12 @@ cp .env.example .env                                   # fill in values; never c
 (cd rust && cargo test --release --locked)             # every test (the replay goldens need market snapshots in data/snapshots)
 rust/target/release/at-ops status                      # the last line is the verdict
 ```
-The UI is at `http://127.0.0.1:8000/app/` once the services run (`Dockerfile` builds every image; the stack file of the operating copy is not published). Run a tool with no arguments to see its usage (`at-ops`, `at-lab`).
+The stack file of the operating copy (nine services) is not published; `compose.demo.yml` runs the five that trading and the screens need. Run a tool with no arguments to see its usage (`at-ops`, `at-lab`).
 
 ## Adding a strategy
-Write its engine file next to `rust/at-engines/src/directional.rs`, add one record to the table in `rust/at-engines/src/registry.rs` (id, label, legs, config translation, live and replay builders, data feed, judgement rule, chart plan), and give it a section in `config.yaml`. Nothing else names a strategy — `rust/at-engines/tests/house_rules.rs` checks that strategy files hold no symbol names and never write the ledger.
+**As a file, to test an idea:** put one Pine file in `strategies/` (sample: `strategies/sma_trend.pine`), build, and `at-lab plugins` lists it; `at-lab <name>` measures it and `at-lab judge <name>` gives a verdict. Header and commands: `docs/DEVELOPMENT.md` section 3. A general engine can then trade it on paper: switched on in the config, never by itself.
+
+**As an engine that trades on paper:** write its engine file next to `rust/at-engines/src/directional.rs`, add one record to the table in `rust/at-engines/src/registry.rs` (id, label, legs, config translation, live and replay builders, data feed, judgement rule, chart plan), and give it a section in `config.yaml`. Nothing else names a strategy — `rust/at-engines/tests/house_rules.rs` checks that strategy files hold no symbol names and never write the ledger.
 
 ## Documentation
 | Document | Read it for |

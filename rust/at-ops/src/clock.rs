@@ -1,9 +1,11 @@
 //! 봉 마감 에뮬레이터(at-ops clock): 시계를 다음 봉 마감 직전으로 옮긴 임시 컨테이너에서 운영 배선(시세·데스크·매매·둘째 프로그램)을 돌려 마감 판단을 잰다.
-//! 운영 볼륨은 읽기만, 원장·지갑은 방금 뜬 백업의 사본, 알림 키는 주지 않는다. 거래소에는 진짜로 묻고, 아직 없는 봉만 하루 전 값으로 채운다(컨테이너 안의 curl 자리에 이 파일의 `curl` 이 선다).
-//! 진짜와 다른 점: 거래소가 막 닫힌 봉을 내놓는 시간은 daily_late·daily_missing 으로만 흉내 낸다 · 봉 값이 가짜라 매매 결과는 뜻이 없다(시간·빠짐·오류·청산이 한 번인지만) · 미국 주식은 보지 않는다.
+//! 운영 볼륨은 읽기만, 원장·지갑은 방금 뜬 백업의 사본, 알림 키는 주지 않는다. 거래소에는 진짜로 묻고, 아직 없는 봉만 하루 전(주식은 앞 거래일) 값으로 채운다(컨테이너 안의 curl 자리에 이 파일의 `curl` 이 선다).
+//! 진짜와 다른 점: 거래소가 막 닫힌 봉을 내놓는 시간은 daily_late·daily_missing 으로만 흉내 낸다 · 봉 값이 가짜라 매매 결과는 뜻이 없다(시간·빠짐·오류·청산이 한 번인지만).
+//! Stocks (case `stocks`): one rehearsal per market that has a registered symbol or an engine, read from config/instruments.yaml, the specs and the list in at-data — a new country needs no edit here. The daily file and the store bar of every registered symbol are judged, then the engines, if there are any. The clock goes to that market's next final daily bar. Not seen: how late the source really brings a closed day, and splits or dividends of a day that has not happened.
 use crate::{ls, now_s, run, stack, stopped, Res};
+use at_data::{calendar::{iso, Calendar}, collect::{files_day, registered_stocks}, day::needs, source::yahoo::COLUMNS, store::{Series, Store}, venue::Place};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -21,7 +23,7 @@ fn step_of(tf: &str) -> Option<i64> {
     let i = tf.find(|c: char| !c.is_ascii_digit())?;
     Some(tf[..i].parse::<i64>().ok()? * match &tf[i..] { "m" => 60_000, "h" | "H" | "Hutc" => 3_600_000, "d" | "Dutc" => DAY_MS, _ => return None })
 }
-/// 이미 있는 구간은 그대로 묻고, 앞당긴 시계에서만 지난 구간은 하루 전 것을 묻는다.
+/// 이미 있는 구간은 그대로 묻고, 앞당긴 시계에서만 지난 구간은 하루 전 것을 묻는다(하루 넘게 앞당겼으면 진짜로 있는 봉이 나올 만큼 여러 날 전).
 pub fn ask(url: &str, now: i64, ahead: i64) -> Ask {
     let (path, real) = (url.split('?').next().unwrap_or(""), now - ahead);
     let word = |k: &str| url.split(['?', '&']).find_map(|p| p.strip_prefix(k)?.strip_prefix('='));
@@ -32,12 +34,12 @@ pub fn ask(url: &str, now: i64, ahead: i64) -> Ask {
         None
     };
     let Some((step, from, to, keys)) = span().filter(|_| ahead > 0) else { return Ask { urls: vec![(url.into(), 0)], step: None } };
-    let last = (to - 1).min(now);
+    let (last, back) = ((to - 1).min(now), DAY_MS * ((ahead + DAY_MS - 1) / DAY_MS));
     let (head, query) = url.split_once('?').unwrap_or((url, ""));
-    let old = || format!("{head}?{}", query.split('&').map(|p| match p.split_once('=') { Some((k, v)) if keys.contains(&k) => format!("{k}={}", v.parse::<i64>().map_or(v.into(), |t| (t - DAY_MS).to_string())), _ => p.into() }).collect::<Vec<_>>().join("&"));
+    let old = || format!("{head}?{}", query.split('&').map(|p| match p.split_once('=') { Some((k, v)) if keys.contains(&k) => format!("{k}={}", v.parse::<i64>().map_or(v.into(), |t| (t - back).to_string())), _ => p.into() }).collect::<Vec<_>>().join("&"));
     let mut urls = vec![];
     if from + step <= real || last < from { urls.push((url.into(), 0)) }
-    if last >= from && last + step > real { urls.push((old(), DAY_MS)) }
+    if last >= from && last + step > real { urls.push((old(), back)) }
     Ask { urls, step: Some(step) }
 }
 
@@ -50,9 +52,44 @@ fn clocked(v: &mut Value, ahead: i64) {
     one(v);
     for l in [v.as_array().is_some(), v["data"].as_array().is_some()].into_iter().enumerate().filter(|x| x.1).map(|x| x.0) { for x in (if l == 0 { v.as_array_mut() } else { v["data"].as_array_mut() }).into_iter().flatten() { one(x) } }
 }
+/// Is this the address at-data makes for a stock symbol's daily bars?
+fn is_daily(url: &str) -> bool {
+    let sym = url.split('?').next().and_then(|p| p.rsplit('/').next());
+    sym.zip(param(url, "period2")).is_some_and(|(s, t)| Place::ALL.iter().filter_map(|p| p.stocks()).any(|m| m.source().url(s, t * 1000).is_ok_and(|u| u == url)))
+}
+/// Is this a question to the second source of a stock market? It never leaves the emulator: nobody has the close of a day that has not happened. The empty answer is what the source gives for a day it does not have, so at-data notes "not compared" and goes on.
+pub fn is_check(url: &str) -> bool {
+    Place::ALL.iter().filter_map(|p| p.stocks()?.second_source()).any(|x| x.by.url("*", 0).split('*').next().is_some_and(|head| url.starts_with(head)))
+}
+/// The stock source's answer once the clock is ahead: every session that is final by the moved clock but not in reality becomes a copy of the last whole day before it, in place of the half-done bar the source gives during a session. The last session that is really final becomes that copy too while the source leaves it empty (Yahoo does for some hours of the night).
+/// None = nothing to add, or not a whole answer of a stock market we know — then it stays as it came and at-data judges it.
+fn finish(v: &mut Value, now: i64, real: i64) -> Option<()> {
+    if !v["chart"]["error"].is_null() { return None }
+    let r = v.pointer_mut("/chart/result/0")?;
+    let c = Place::ALL.iter().filter_map(|p| p.stocks()).find(|s| r["meta"]["exchangeTimezoneName"] == s.zone())?.calendar();
+    let done = c.last_done(real);
+    let new: Vec<Value> = (done + 1..=c.last_done(now)).filter_map(|d| c.session(d)).map(|(open, _)| json!(open / 1000)).collect();
+    if new.is_empty() { return None }
+    let mut time = r["timestamp"].as_array()?.clone();
+    let mut cols = COLUMNS.iter().map(|p| r.pointer(p)?.as_array().filter(|a| a.len() == time.len()).cloned()).collect::<Option<Vec<_>>>()?;
+    let days = time.iter().map(|t| Some(c.day_of(t.as_i64()? * 1000))).collect::<Option<Vec<_>>>()?;
+    let keep = days.iter().position(|d| *d > done).unwrap_or(days.len());
+    let like = (0..keep).rev().find(|i| cols.iter().all(|x| !x[*i].is_null()))?;
+    for (x, p) in cols.iter_mut().zip(COLUMNS) {
+        let last = x[like].clone();
+        x.truncate(keep);
+        if days[keep - 1] == done { x[keep - 1] = last.clone() }
+        x.resize(keep + new.len(), last);
+        *r.pointer_mut(p)? = json!(x);
+    }
+    time.truncate(keep);
+    time.extend(new);
+    r["timestamp"] = json!(time);
+    Some(())
+}
 /// 받은 답들 → 앞당긴 시계에서 거래소가 줄 답. 오류 답이 섞이면 그 답 그대로(봉으로 꾸미지 않는다).
 pub fn answer(a: &Ask, mut bodies: Vec<Value>, now: i64, ahead: i64, hold: i64) -> Value {
-    let Some(step) = a.step else { let mut v = bodies.swap_remove(0); clocked(&mut v, ahead); return v };
+    let Some(step) = a.step else { let mut v = bodies.swap_remove(0); if is_daily(&a.urls[0].0) { finish(&mut v, now, now - ahead); } else { clocked(&mut v, ahead) } return v };
     let okx = bodies[0].is_object();
     if let Some(i) = bodies.iter().position(|b| !(if b.is_object() { &b["data"] } else { b }).is_array()) { return bodies.swap_remove(i) }
     let mut rows = BTreeMap::new();
@@ -101,6 +138,13 @@ pub fn curl(args: &[String]) -> Res<i32> {
     let vals = |k: &str| -> Vec<String> { conf.lines().filter_map(|l| Some(l.strip_prefix(k)?.strip_prefix(" = \"")?.strip_suffix('"')?.to_string())).collect() };
     let (urls, outs) = (vals("url"), vals("output"));
     if urls.is_empty() || urls.len() != outs.len() { return Err("curl(에뮬레이터): 주소와 파일의 수가 다름".into()) }
+    // the service asks the second source one address at a time, in a call of its own
+    if urls.iter().any(|u| is_check(u)) {
+        if urls.len() > 1 { return Err("curl(에뮬레이터): 둘째 출처를 다른 주소와 함께 물음".into()) }
+        std::fs::write(&outs[0], "[]").map_err(e)?;
+        eprintln!("0\t200\t\t\t");
+        return Ok(0);
+    }
     let asks: Vec<Ask> = urls.iter().map(|u| ask(u, now(), ahead)).collect();
     // 번호가 그대로이게 첫 물음을 앞에 두고, 둘로 나뉜 것의 나머지는 뒤에 붙인다
     let mut parts: Vec<(usize, usize, String)> = asks.iter().enumerate().map(|(i, _)| (i, 0, outs[i].clone())).collect();
@@ -137,6 +181,8 @@ pub fn curl(args: &[String]) -> Res<i32> {
 // ── 맥: 띄우고 재고 판정한다 ──
 
 const P: &str = "at-emu";
+/// The operating data volume: only ever mounted read-only here.
+const DATA: &str = "autotrader_data-prod";
 const SVCS: [&str; 4] = ["marketdata", "rustdesk", "rustbot", "rustguard"];
 /// rustbot log lines counted by name (at-runtime live.rs) — new English, old Korean.
 const GAP: [&str; 2] = ["bar did not arrive by the deadline", "봉이 기한까지 안 옴"];
@@ -151,15 +197,19 @@ const SEED_POSITION: &str = "";
 /// 마감 전 여유(시세 서비스가 빈 봉을 채우고 매매가 뜨는 시간)
 const LEAD_S: f64 = 240.0;
 
-/// day = 자정(일봉과 2시간봉이 함께) · hold = 바이낸스 일봉이 이만큼 늦게 나옴 · lag·store = 넘으면 실패(초. 봉은 마감 8초 뒤에 묻는다) · gaps = 기한까지 안 온 봉이 있어야 하나(있으면 온 뒤에 다시 판단해야 한다) · seed = plants a holding that reaches its 20-day time stop at midnight · off = 매매 프로그램을 끄고 켜는 때(마감 기준 초)
-pub struct Case { pub name: &'static str, pub day: bool, pub hold: f64, pub lag: f64, pub store: Option<f64>, pub gaps: bool, pub seed: bool, pub off: Option<(f64, f64)>, pub after: f64 }
-pub const CASES: [Case; 5] = [
-    Case { name: "daily", day: true, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: None, after: 100.0 },
-    Case { name: "bar2h", day: false, hold: 0.0, lag: 12.0, store: None, gaps: false, seed: false, off: None, after: 60.0 },
-    Case { name: "daily_late", day: true, hold: 12.0, lag: 20.0, store: Some(16.0), gaps: false, seed: true, off: None, after: 100.0 },
-    Case { name: "daily_missing", day: true, hold: 90.0, lag: 26.0, store: None, gaps: true, seed: true, off: None, after: 140.0 },
-    Case { name: "daily_guard", day: true, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: Some((-20.0, 100.0)), after: 200.0 },
+/// day = 자정(일봉과 2시간봉이 함께) · hold = 바이낸스 일봉이 이만큼 늦게 나옴 · lag·store = 넘으면 실패(초. 봉은 마감 8초 뒤에 묻는다) · gaps = 기한까지 안 온 봉이 있어야 하나(있으면 온 뒤에 다시 판단해야 한다) · seed = plants a holding that reaches its 20-day time stop at midnight · off = 매매 프로그램을 끄고 켜는 때(마감 기준 초) · stocks = the close is the moment a stock market's daily bar is final, one rehearsal per market with a registered symbol or an engine
+pub struct Case { pub name: &'static str, pub day: bool, pub stocks: bool, pub hold: f64, pub lag: f64, pub store: Option<f64>, pub gaps: bool, pub seed: bool, pub off: Option<(f64, f64)>, pub after: f64 }
+pub const CASES: [Case; 6] = [
+    Case { name: "daily", day: true, stocks: false, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: None, after: 100.0 },
+    Case { name: "bar2h", day: false, stocks: false, hold: 0.0, lag: 12.0, store: None, gaps: false, seed: false, off: None, after: 60.0 },
+    Case { name: "daily_late", day: true, stocks: false, hold: 12.0, lag: 20.0, store: Some(16.0), gaps: false, seed: true, off: None, after: 100.0 },
+    Case { name: "daily_missing", day: true, stocks: false, hold: 90.0, lag: 26.0, store: None, gaps: true, seed: true, off: None, after: 140.0 },
+    Case { name: "daily_guard", day: true, stocks: false, hold: 0.0, lag: 12.0, store: Some(12.0), gaps: false, seed: true, off: Some((-20.0, 100.0)), after: 200.0 },
+    Case { name: "stocks", day: false, stocks: true, hold: 0.0, lag: 12.0, store: None, gaps: false, seed: false, off: None, after: WALLET_S + 30.0 },
 ];
+/// How long after a stock bar is final the wallet may be written. Measured 2026-12-29: 10.9 s, as in operation the day before (11 s) = 12 symbols asked one after another (0.5-1.4 s each) while day.rs looks every 10 s and at-bot every 0.5 s.
+/// The rest is one full minute of the door: our share of the source is 12 requests a minute (door.rs 60 × share 0.4 × half), so anything else asked in the minute before pushes the last symbol into the next one. 10 + 60 + 10 + 1, rounded up.
+const WALLET_S: f64 = 90.0;
 
 /// 앞으로 올 마감. 2시간봉 = 자정이 아닌 것.
 pub fn boundary(day: bool, now: f64) -> f64 {
@@ -169,10 +219,69 @@ pub fn boundary(day: bool, now: f64) -> f64 {
     if b % 86400.0 == 0.0 { b + 7200.0 } else { b }
 }
 
-/// 잰 것. seats = 엔진 상태 파일(주식은 뺀다), store = 일봉이 저장된 때(마감 기준 초), slow = 마감 때 거래소의 가장 늦은 답이 1초를 넘긴 만큼(초), samples = 김프 엔진 → 코인마다 마감 뒤 표본 수, trades = (엔진, 종목, 까닭, 닫힌 때 — 마감 기준 초)
-#[derive(Default)]
-pub struct Facts { pub at: f64, pub seats: Vec<(String, i64, Value)>, pub store: Vec<f64>, pub samples: BTreeMap<String, BTreeMap<String, usize>>, pub trades: Vec<(String, String, String, f64)>, pub lag: BTreeMap<String, f64>, pub slow: f64, pub gaps: usize, pub caught: usize, pub errors: Vec<String> }
+/// The next time a daily bar of this calendar is final: (its day, that instant in ms).
+pub fn next_final(c: &dyn Calendar, ms: i64) -> Res<(i64, i64)> {
+    let d = c.last_done(ms);
+    (d + 1..d + 32).find_map(|d| Some((d, c.session(d)?.1 + c.final_after()))).ok_or_else(|| format!("{} 뒤 한 달 동안 여는 날이 없음 — 달력을 볼 것", iso(d)))
+}
 
+/// Stock engines that are on, by market; a market with registered symbols and no engine is there with none. Second = what cannot be rehearsed: a failure, never a skip.
+pub fn markets(specs: &[Value], listed: &[(Place, String)]) -> (BTreeMap<Place, Vec<Value>>, Vec<String>) {
+    let (mut by, mut bad) = (listed.iter().map(|x| (x.0, vec![])).collect::<BTreeMap<Place, Vec<Value>>>(), vec![]);
+    let stock = |v: &Value| !v["market"].is_null() || v["strategy"].as_str().and_then(at_engines::registry::find).is_some_and(|s| s.daily.is_some());
+    for v in specs.iter().filter(|v| stock(v) && v["runtime"].as_str().is_none_or(|r| r == "rust")) {
+        match Place::ALL.iter().find(|p| p.stocks().is_some() && v["market"] == p.id().venue) {
+            Some(p) => by.entry(*p).or_default().push(v.clone()),
+            None => bad.push(format!("{}: 시장 {} 의 주식 달력이 시세 목록(at-data venue.rs)에 없어 리허설할 수 없음", v["name"], v["market"])),
+        }
+    }
+    if by.is_empty() && bad.is_empty() { bad.push("등록된 주식도 켜진 주식 엔진도 하나도 없음 — 본 것이 없다".into()) }
+    (by, bad)
+}
+
+/// One stock engine around one session. before = the days on its curve when the copy was taken, want = the days it must gain (the last one = this session), needs = the symbols it reads, fills = the ledger's copy of the trades (day, symbol, side, dollars), wrote = when the wallet was written (seconds after the bar was final).
+#[derive(Clone, Default)]
+pub struct Stock { pub name: String, pub before: Vec<String>, pub want: Vec<String>, pub wallet: Value, pub ready: Value, pub status: Value, pub needs: Vec<String>, pub fills: Vec<(String, String, String, f64)>, pub wrote: f64 }
+
+/// In a container: print a file as it is, or null when it is not there.
+const ONE: &str = "one() { if [ -e \"$1\" ]; then cat \"$1\"; else echo null; fi; };";
+fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(|| format!("{}: 명세에 {k} 없음", v["name"])) }
+
+fn curve(wallet: &Value) -> Vec<String> { wallet["equity_curve"].as_array().into_iter().flatten().map(|x| x[0].as_str().unwrap_or("날짜 아님").into()).collect() }
+/// The sessions after the last day on the curve, up to `day`. An empty curve starts with the session before: that one is over when the copy comes up.
+pub fn gains(c: &dyn Calendar, before: &[String], day: i64) -> Vec<String> {
+    let all: Vec<String> = (day - 400..=day).filter(|d| c.session(*d).is_some()).map(iso).collect();
+    let from = before.last().map_or(all.len().saturating_sub(2), |l| all.partition_point(|d| d <= l));
+    all[from..].to_vec()
+}
+fn judge_stock(s: &Stock, files: &Files) -> Vec<String> {
+    let (n, day, mut bad) = (&s.name, s.want.last().cloned().unwrap_or_default(), vec![]);
+    bad.extend(seat(n, &s.status));
+    let days = curve(&s.wallet);
+    let got = days.strip_prefix(&s.before[..]);
+    if got != Some(&s.want[..]) || s.want.is_empty() { bad.push(format!("{n}: 지갑이 거래일 {:?} 만큼 나아가야 함 — {}", s.want, got.map_or("앞의 기록이 바뀜".into(), |g| format!("실제 {g:?}")))) }
+    if !(0.0..=WALLET_S).contains(&s.wrote) { bad.push(format!("{n}: 지갑 저장이 확정 {:.1}초 뒤 — 0~{WALLET_S:.0}초여야 함", s.wrote)) }
+    if s.needs.is_empty() { bad.push(format!("{n}: 명세에 종목이 없음")) }
+    bad.extend(s.needs.iter().filter(|x| !files.contains_key(*x)).map(|x| format!("{n}: {x} 를 받는 곳이 없음 — 시세 등록부에 없다")));
+    if s.ready["until"] != day.as_str() { bad.push(format!("{n}: 준비 신호가 {day} 이 아니라 {}", s.ready["until"])) }
+    let orders: Vec<_> = s.wallet["trades"].as_array().into_iter().flatten().map(|t| (t["date"].as_str().unwrap_or("").to_string(), t["ticker"].as_str().unwrap_or("").to_string(), t["side"].as_str().unwrap_or("").to_string(), t["delta_usd"].as_f64().unwrap_or(f64::NAN).abs())).collect();
+    if !s.wallet["trades"].is_array() || orders != s.fills { bad.push(format!("{n}: 원장의 체결 {}줄이 지갑의 {}줄과 다름", s.fills.len(), orders.len())) }
+    let once: BTreeSet<_> = s.fills.iter().map(|f| (&f.0, &f.1, &f.2)).collect();
+    if once.len() != s.fills.len() { bad.push(format!("{n}: 같은 주문이 두 번 적힘({}줄 가운데 {}개)", s.fills.len(), once.len())) }
+    bad
+}
+
+/// Registered stock symbol, as its source writes it → (last day of its daily file, how often the store has the session's bar).
+type Files = BTreeMap<String, (String, usize)>;
+/// 잰 것. day·files = the rehearsed stock session and what it left behind, seats = 엔진 상태 파일(주식은 뺀다), store = 일봉이 저장된 때(마감 기준 초), slow = 마감 때 거래소의 가장 늦은 답이 1초를 넘긴 만큼(초), samples = 김프 엔진 → 코인마다 마감 뒤 표본 수, trades = (엔진, 종목, 까닭, 닫힌 때 — 마감 기준 초)
+#[derive(Default)]
+pub struct Facts { pub at: f64, pub seats: Vec<(String, i64, Value)>, pub store: Vec<f64>, pub samples: BTreeMap<String, BTreeMap<String, usize>>, pub trades: Vec<(String, String, String, f64)>, pub lag: BTreeMap<String, f64>, pub slow: f64, pub gaps: usize, pub caught: usize, pub errors: Vec<String>, pub day: String, pub files: Files, pub stocks: Vec<Stock> }
+
+/// The line an engine logs after each bar decision → (engine, seconds after the close, as written). The Korean one is how it was logged before M106 — the last day of logs still has it.
+pub fn lag(line: &str) -> Option<(&str, &str)> {
+    let cut = |start, mid, end| line.split_once(start).and_then(|x: (&str, &'_ str)| x.1.split_once(mid)).map(|(n, t)| (n, t.trim_end_matches(end)));
+    cut("bar decision done ", ": ", " s after the close").or_else(|| cut("봉 판단 끝 ", ": 마감부터 ", "초"))
+}
 /// 물은 기록(asked.tsv)에서 마감 뒤 20초 안에 물은 봉의 가장 늦은 답이 1초를 넘긴 만큼. 봉을 물은 기록이 없으면 오류.
 pub fn slow(asked: &str, at: f64) -> Res<f64> {
     let mut all = vec![];
@@ -186,15 +295,20 @@ pub fn slow(asked: &str, at: f64) -> Res<f64> {
 /// 엔진이 봉을 기다리는 기한(초)
 const DEADLINE: f64 = at_runtime::store::LATE_WAIT_MS as f64 / 1e3;
 
+/// What is wrong with an engine that should be running under the trading program.
+fn seat(name: &str, v: &Value) -> Option<String> {
+    if v.is_null() { return Some(format!("{name}: 상태 파일 없음")) }
+    (v["owner"] != "rust" || v["state"] != "running" || !v["fault"].is_null()).then(|| format!("{name}: {} · {} · {}", v["owner"], v["state"], v["fault"]))
+}
+
 pub fn judge(c: &Case, f: &Facts) -> Vec<String> {
     let mut bad = vec![];
     // 우리가 쓰는 시간만 잰다: 거래소 답이 늦은 만큼은 봐주되 엔진의 기한까지만
     let give = |lim: f64| lim.max((lim + f.slow).min(DEADLINE));
     if f.seats.is_empty() { bad.push("엔진 상태가 하나도 없음".into()) }
     for (name, bar, v) in &f.seats {
-        if v.is_null() { bad.push(format!("{name}: 상태 파일 없음")); continue }
-        if v["owner"] != "rust" || v["state"] != "running" || !v["fault"].is_null() { bad.push(format!("{name}: {} · {} · {}", v["owner"], v["state"], v["fault"])) }
-        if f.at % *bar as f64 != 0.0 { continue }                                     // 이 마감에 닫히는 봉이 아니다
+        bad.extend(seat(name, v));
+        if v.is_null() || f.at % *bar as f64 != 0.0 { continue }                                     // 이 마감에 닫히는 봉이 아니다
         if v["last_bar"].as_f64().map(|b| b * *bar as f64) != Some(f.at) { bad.push(format!("{name}: 이 마감을 판단하지 않음(마지막 봉 {})", v["last_bar"])); continue }
         if c.off.is_some() { continue }                                               // 마감 뒤에 다시 떠서 본 봉에는 걸린 시간이 없다
         match f.lag.get(name) { None => bad.push(format!("{name}: 판단에 걸린 시간이 없음")), Some(s) if *s > give(c.lag) => bad.push(format!("{name}: 판단 끝 {s:.1}초 > {:.1}초", give(c.lag))), _ => {} }
@@ -213,6 +327,12 @@ pub fn judge(c: &Case, f: &Facts) -> Vec<String> {
         (false, l) if !l.is_empty() => bad.push(format!("없던 청산 {l:?}")),
         _ => {}
     }
+    if c.stocks && f.files.is_empty() { bad.push("등록된 주식이 하나도 없음".into()) }
+    for (sym, (to, bars)) in &f.files {
+        if *to != f.day { bad.push(format!("{sym} 일봉 파일이 {} 이 아니라 {to} 까지", f.day)) }
+        if *bars != 1 { bad.push(format!("{sym} {} 봉이 저장소에 {bars}개", f.day)) }
+    }
+    bad.extend(f.stocks.iter().flat_map(|s| judge_stock(s, &f.files)));
     if let Some(e) = f.errors.first() { bad.push(format!("오류 {}줄: {}", f.errors.len(), e.chars().take(200).collect::<String>())) }
     bad
 }
@@ -267,7 +387,34 @@ pub fn copies(specs: &[Value], n: usize) -> Res<Vec<(String, String)>> {
     Ok((0..n).map(|i| { let (name, text) = &from[i % from.len()]; let new = format!("{name}_x{i}"); (new.clone(), text.replace(name, &new)) }).collect())
 }
 
-struct Emu<'a> { root: &'a Path, ops: stack::Ops<'static>, vars: Vec<(&'static str, String)>, load: usize, over: Option<String> }
+/// A program's command with more spec files at the end of its `--specs`.
+pub fn longer(cmd: &Value, paths: &str) -> Res<Value> {
+    let mut cmd = cmd.clone();
+    let at = cmd.as_array().and_then(|c| c.iter().position(|x| x == "--specs")).ok_or("--specs 를 못 찾음")? + 1;
+    cmd[at] = json!(format!("{}{paths}", cmd.get(at).and_then(Value::as_str).ok_or("--specs 값이 없음")?));
+    Ok(cmd)
+}
+/// Engines that are on and not in the command. None at all = the file laid over the config switched nothing on.
+pub fn unlisted(specs: &[Value], cmd: &Value) -> Res<Vec<String>> {
+    let text = cmd.to_string();
+    let l: Vec<String> = specs.iter().filter(|v| v["runtime"] == "rust").filter_map(|v| v["name"].as_str()).filter(|n| !text.contains(&format!("/{n}.spec.json"))).map(String::from).collect();
+    if l.is_empty() { Err("with= 의 파일이 새로 켠 엔진이 없음".into()) } else { Ok(l) }
+}
+/// config.yaml with the file laid in, for the copy only (tables merge; a key both set is an error, as everywhere). Read back to be sure.
+pub fn laid(config: &Path, with: &Path) -> Res<String> {
+    let mut v = at_runtime::yaml::read(config)?;
+    at_runtime::yaml::merge(&mut v, at_runtime::yaml::read(with)?, "").map_err(|e| format!("{}: {e}", with.display()))?;
+    fn lines(v: &Value, pad: usize) -> String {      // our reader knows tables by lines and JSON for the rest
+        v.as_object().into_iter().flatten().map(|(k, x)| if x.as_object().is_some_and(|o| !o.is_empty()) { format!("{:pad$}{k}:\n{}", "", lines(x, pad + 2)) } else { format!("{:pad$}{k}: {x}\n", "") }).collect()
+    }
+    let text = lines(&v, 0);
+    if at_runtime::yaml::parse(&text)? != v { return Err(format!("{}: 겹친 설정을 다시 읽으니 다름", with.display())) }
+    Ok(text)
+}
+
+struct Emu<'a> { root: &'a Path, ops: stack::Ops<'static>, vars: Vec<(&'static str, String)>, load: usize, with: bool, over: Vec<String>, listed: Vec<(Place, String)> }
+/// A stock market and the specs of its engines that are on.
+type Seats<'a> = Option<(Place, &'a [Value])>;
 impl Emu<'_> {
     fn dc(&self, a: &[&str]) -> Res<String> {
         let over = self.over.iter().flat_map(|f| ["-f", f.as_str()]);
@@ -277,20 +424,25 @@ impl Emu<'_> {
     fn inside(&self, svc: &str, cmd: &str) -> Res<String> { self.ops.dk(&["exec", &format!("{P}-{svc}-1"), "sh", "-c", cmd]) }
     fn clean(&self) -> Res<()> { self.dc(&["down", "-v", "--remove-orphans", "-t", "5"]).map(|_| ()) }
 
-    fn one(&mut self, c: &Case, out: &Path) -> Res<Facts> {
+    /// The specs this build makes from its config, before anything is copied. The operating volume is only read.
+    fn specs(&self) -> Res<Vec<Value>> {
+        stack::stream(&self.ops.dk(&["run", "--rm", "-v", &format!("{DATA}:/app/data:ro"), P, "sh", "-c", "at-bot spec --config /app/config.yaml --data /app/data --out /tmp/rust --specs-only true >&2 && cat /tmp/rust/*.spec.json"])?)
+    }
+
+    fn one(&mut self, c: &Case, stocks: Seats, out: &Path) -> Res<Facts> {
         self.ops.wait(LEAD_S / 60.0 + c.after / 60.0 + 3.0);
         if stopped() { return Err("멈춤 신호".into()) }
         safe(&serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}"))?)?;
         self.clean()?;
         let tmp = std::env::temp_dir().join(format!("at_emu_{}", std::process::id()));
-        let r = self.body(c, out, &tmp);
+        let r = self.body(c, stocks, out, &tmp);
         std::fs::remove_dir_all(&tmp).ok();      // 원장 사본 — 남아도 판정은 같다
         let down = self.clean();
-        self.over = None;
+        self.over.clear();
         let f = r?;
         down.map(|_| f)
     }
-    fn body(&mut self, c: &Case, out: &Path, tmp: &Path) -> Res<Facts> {
+    fn body(&mut self, c: &Case, stocks: Seats, out: &Path, tmp: &Path) -> Res<Facts> {
         let io = |e: std::io::Error| format!("{}: {e}", out.display());
         for d in [out, tmp] { std::fs::create_dir_all(d).map_err(io)? }
         // 지금의 원장·지갑: 배포와 같은 백업 명령을 돌리고 그것을 푼다
@@ -300,21 +452,30 @@ impl Emu<'_> {
         self.ops.dk(&["cp", "-q", &format!("{sched}:{}", last.trim()), &tmp.join("b.tar.gz").to_string_lossy()])?;
         run(Command::new("tar").args(["-xzf", "b.tar.gz", "trades.db", "paper_state.db"]).current_dir(tmp))?;
         std::fs::remove_file(tmp.join("b.tar.gz")).map_err(io)?;
-        let at = boundary(c.day, now_s() + LEAD_S + 60.0);
+        let soon = now_s() + LEAD_S + 60.0;
+        let (at, day) = match stocks.and_then(|s| s.0.stocks()) { Some(s) => next_final(s.calendar(), (soon * 1e3) as i64).map(|(d, t)| (t as f64 / 1e3, d))?, None => (boundary(c.day, soon), 0) };
         if c.seed { seed(tmp, at)? }
         let before: i64 = last_trade(tmp)?;
         for v in ["data", "logs"] { self.ops.dk(&["volume", "create", "--label", &format!("com.docker.compose.project={P}"), "--label", &format!("com.docker.compose.volume={v}"), &format!("at_emu_{v}")])?; }
         // 큰 기록과 원장은 빼고 복사(원장은 백업 사본으로). 명세는 지금 이미지의 설정으로 새로 쓴다
-        self.ops.dk(&["run", "--rm", "-u", "0", "-v", &format!("{}:/src:ro", "autotrader_data-prod"), "-v", "at_emu_data:/app/data", "-v", &format!("{}:/in:ro", tmp.display()), P, "sh", "-c",
+        self.ops.dk(&["run", "--rm", "-u", "0", "-v", &format!("{DATA}:/src:ro"), "-v", "at_emu_data:/app/data", "-v", &format!("{}:/in:ro", tmp.display()), P, "sh", "-c",
             "cd /src && tar -cf - --exclude='*.db' --exclude='*.db-*' --exclude='*.db.*' --exclude='*.status*.json' --exclude='*.told' --exclude=./reports --exclude=./lev1m --exclude=./spot1m --exclude=./orderbook --exclude=./liquidations --exclude=./cache --exclude=./alert_outbox --exclude=./kimp_samples . | tar -xf - -C /app/data \
              && cp /in/*.db /app/data/ && at-bot spec --config /app/config.yaml --data /app/data --out /app/data/rust --specs-only true"])?;
+        if self.with { self.join(out)? }
         if self.load > 0 { self.crowd(out, tmp)? }
+        let mut seats = vec![];
+        for (p, v) in stocks.iter().flat_map(|(p, l)| l.iter().map(move |v| (p, v))) {
+            let (name, cal) = (text(v, "name")?, p.stocks().ok_or("주식 시장이 아님")?.calendar());
+            let wallet = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", &format!("cd /app; {ONE} one {}", text(v, "state_path")?)])?)?.pop().ok_or_else(|| format!("{name}: 지갑이 빔"))?;
+            let before = curve(&wallet);
+            seats.push(Stock { name: name.into(), want: gains(cal, &before, day), before, needs: needs(v).into_iter().map(String::from).collect(), ..Default::default() });
+        }
         let ahead = (at - LEAD_S - now_s()).floor();
         self.vars = vec![("EMU_AHEAD_S", format!("{ahead}")), ("EMU_HOLD_S", c.hold.to_string())];
         let left = |t: f64| t - (now_s() + ahead);                                    // 앞당긴 시계로 t 까지 남은 초
         self.dc(&["up", "-d", "--no-build", "marketdata"])?;
         let late = loop {      // 빈 봉이 다 찬 뒤에 매매를 띄운다(운영에선 늘 채워져 있다)
-            let late = self.inside("marketdata", "curl -fsS http://127.0.0.1:8090/status").and_then(|s| behind(&s));
+            let late = self.inside("marketdata", "curl -fsS http://127.0.0.1:8090/status").and_then(|s| behind(&s, stocks.map(|s| (s.0, ((now_s() + ahead) * 1e3) as i64))));
             if late.as_ref().is_ok_and(Vec::is_empty) || left(at) < 60.0 || stopped() { break late? }
             crate::nap(2.0);
         };
@@ -330,7 +491,35 @@ impl Emu<'_> {
         }
         crate::nap(left(at + c.after).max(0.0));
         if stopped() { return Err("멈춤 신호".into()) }
-        self.facts(at, ahead, before, out, tmp)
+        let mut f = self.facts(c, at, ahead, before, out, tmp)?;
+        if let Some((p, l)) = stocks {
+            (f.day, f.files) = (iso(day), self.files(p, day, tmp)?);
+            for (s, v) in seats.iter_mut().zip(l) { self.stock(s, v, at - ahead, tmp)? }
+        }
+        f.stocks = seats;
+        Ok(f)
+    }
+    /// What the session left behind of every registered symbol of the market. The services are stopped and the store is already in tmp.
+    fn files(&self, p: Place, day: i64, tmp: &Path) -> Res<Files> {
+        let open = p.stocks().ok_or("주식 시장이 아님")?.calendar().session(day).ok_or("쉬는 날")?.0;
+        self.listed.iter().filter(|x| x.0 == p).map(|(_, base)| {
+            let (sym, key) = (p.symbol(base), p.folder());
+            let file = format!("{sym}_1d.parquet");
+            let to = match self.ops.dk(&["cp", "-q", &format!("{P}-rustbot-1:/app/data/ohlcv/{file}"), &tmp.join(&file).to_string_lossy()]) { Ok(_) => files_day(&tmp.join(&file)), Err(e) => { println!("{e}"); i64::MIN } };
+            let bars = Store { root: tmp.join("market") }.read(&Series::new(key.0, key.1, base, "1d")?)?.iter().filter(|r| r.open_time == open).count();
+            Ok((sym, (if to == i64::MIN { "못 읽음".into() } else { iso(to) }, bars)))
+        }).collect()
+    }
+    /// What one stock engine left behind. at = when its bar was final on the real clock, which the file system keeps. The services are stopped and the ledger is already in tmp.
+    fn stock(&self, s: &mut Stock, v: &Value, at: f64, tmp: &Path) -> Res<()> {
+        let (n, wallet) = (&s.name, text(v, "state_path")?);
+        let mut got = stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", &format!("cd /app; {ONE} one {wallet}; one data/rust/{n}.ready.json; one data/rust/{n}.status.json; if [ -e {wallet} ]; then stat -c %.3Y {wallet}; else echo null; fi")])?)?.into_iter();
+        let mut next = || got.next().ok_or_else(|| format!("{n}: 남긴 파일을 못 읽음"));
+        (s.wallet, s.ready, s.status, s.wrote) = (next()?, next()?, next()?, next()?.as_f64().map_or(f64::NAN, |t| t - at));
+        let c = rusqlite::Connection::open(tmp.join("trades.db")).map_err(|e| format!("원장: {e}"))?;
+        let (who, e) = (text(v, "account")?, |e: rusqlite::Error| format!("{n}: 원장 체결: {e}"));
+        s.fills = c.prepare("SELECT filled_on, symbol, side, notional FROM fills WHERE account = ? ORDER BY seq").and_then(|mut q| q.query_map([who], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).map_err(e)?;
+        Ok(())
     }
     /// 베낀 명세를 사본 볼륨의 load/ 에 두고 매매 프로그램이 그것까지 돌게 한다. 운영과 한 기계라 코어 넷·3GB 로 묶는다.
     fn crowd(&mut self, out: &Path, tmp: &Path) -> Res<()> {
@@ -340,16 +529,27 @@ impl Emu<'_> {
         std::fs::create_dir_all(&dir).map_err(e)?;
         for (n, text) in copies(&all, self.load)? { std::fs::write(dir.join(format!("{n}.spec.json")), text).map_err(e)?; paths += &format!(",/app/data/load/{n}.spec.json"); }
         self.ops.dk(&["run", "--rm", "-u", "0", "-v", "at_emu_data:/app/data", "-v", &format!("{}:/in:ro", dir.display()), P, "cp", "-r", "/in", "/app/data/load"])?;
-        let cfg: Value = serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}"))?;
-        let mut cmd = cfg["services"]["rustbot"]["command"].clone();
-        let at = cmd.as_array().and_then(|c| c.iter().position(|x| x == "--specs")).ok_or("매매 프로그램의 --specs 를 못 찾음")? + 1;
-        cmd[at] = json!(format!("{}{paths}", cmd[at].as_str().ok_or("--specs 값이 없음")?));
-        let f = out.join("load.json");
-        std::fs::write(&f, json!({"services": {"rustbot": {"command": cmd, "cpus": 4, "mem_limit": "3g"}}}).to_string()).map_err(e)?;
-        self.over = Some(f.to_string_lossy().into_owned());
+        let cfg = self.wired()?;
+        self.lay(out, "load", json!({"rustbot": {"command": longer(&cfg["services"]["rustbot"]["command"], &paths)?, "cpus": 4, "mem_limit": "3g"}}))
+    }
+    fn wired(&self) -> Res<Value> { serde_json::from_str(&self.dc(&["config", "--format", "json"])?).map_err(|e| format!("배선: {e}")) }
+    /// One more compose file on top, for this case only.
+    fn lay(&mut self, out: &Path, name: &str, services: Value) -> Res<()> {
+        let f = out.join(format!("{name}.json"));
+        std::fs::write(&f, json!({"services": services}).to_string()).map_err(|e| format!("{}: {e}", f.display()))?;
+        self.over.push(f.to_string_lossy().into_owned());
         Ok(())
     }
-    fn facts(&self, at: f64, ahead: f64, before: i64, out: &Path, tmp: &Path) -> Res<Facts> {
+    /// with= : the engines the copy's config has on and docker-compose.yml does not list yet join the three programs that read `--specs`.
+    fn join(&mut self, out: &Path) -> Res<()> {
+        let cfg = self.wired()?;
+        let new = unlisted(&stack::stream(&self.ops.dk(&["run", "--rm", "-v", "at_emu_data:/app/data", P, "sh", "-c", "cat /app/data/rust/*.spec.json"])?)?, &cfg["services"]["rustbot"]["command"])?;
+        println!("with= 로 더 도는 엔진: {}", new.join(" · "));
+        let paths: String = new.iter().map(|n| format!(",/app/data/rust/{n}.spec.json")).collect();
+        let l = ["rustbot", "rustguard", "rustdesk"].iter().map(|s| Ok((s.to_string(), json!({"command": longer(&cfg["services"][*s]["command"], &paths)?})))).collect::<Res<serde_json::Map<String, Value>>>()?;
+        self.lay(out, "with", l.into())
+    }
+    fn facts(&self, c: &Case, at: f64, ahead: f64, before: i64, out: &Path, tmp: &Path) -> Res<Facts> {
         let mut f = Facts { at, ..Default::default() };
         let since = at_runtime::replay::iso_naive(((at - ahead) * 1e6) as i64);
         for s in SVCS {
@@ -359,7 +559,7 @@ impl Emu<'_> {
             std::fs::write(out.join(format!("{s}.log")), &text).map_err(|e| format!("{s}.log: {e}"))?;
             let after = text.lines().filter(|l| l.get(..19).is_some_and(|t| *t >= since[..19])).collect::<Vec<_>>().join("\n");
             // 엔진마다 남기는 줄(5초마다 보는 엔진은 상태 파일에 걸린 시간을 안 적는다)
-            for l in after.lines().filter(|_| s == "rustbot") { if let Some((n, t)) = l.split_once("봉 판단 끝 ").and_then(|x| x.1.split_once(": 마감부터 ")) { f.lag.insert(n.into(), t.trim_end_matches('초').parse().map_err(|_| format!("걸린 시간을 못 읽음: {l}"))?); } }
+            for l in after.lines().filter(|_| s == "rustbot") { if let Some((n, t)) = lag(l) { f.lag.insert(n.into(), t.parse().map_err(|_| format!("걸린 시간을 못 읽음: {l}"))?); } }
             let has = |l: &&str, w: [&str; 2]| w.iter().any(|w| l.contains(w));      // old Korean lines stay in the last day of logs
             f.gaps += after.lines().filter(|l| has(l, GAP)).count();
             f.caught += after.lines().filter(|l| has(l, CAUGHT)).count();
@@ -367,7 +567,7 @@ impl Emu<'_> {
         }
         let asked = self.inside("marketdata", "cat /app/logs/emu_curl.tsv")?;
         std::fs::write(out.join("asked.tsv"), &asked).map_err(|e| format!("asked.tsv: {e}"))?;
-        f.slow = slow(&asked, at)?;
+        if !c.stocks { f.slow = slow(&asked, at)? }      // a stock session ends between two coin bars: nobody asks for one then
         for v in stack::stream(&self.inside("rustdesk", "cd /app/data && cat $(find rust manual load -name '*.spec.json' 2>/dev/null) && cat $(find rust manual load -name '*.status.json' 2>/dev/null)")?)? {
             if let (Some(n), Some(b)) = (v["name"].as_str(), v["bar_seconds"].as_i64()) { if v["runtime"].as_str().is_none_or(|r| r == "rust") { f.seats.push((n.into(), b, Value::Null)) } continue }
             if let Some(x) = v["engine"].as_str().and_then(|n| f.seats.iter_mut().find(|x| x.0 == n)) { x.2 = v }
@@ -409,11 +609,15 @@ impl Emu<'_> {
     }
 }
 fn last_trade(dir: &Path) -> Res<i64> { rusqlite::Connection::open(dir.join("trades.db")).and_then(|c| c.query_row("SELECT COALESCE(MAX(id), 0) FROM trades", [], |r| r.get(0))).map_err(|e| format!("원장 사본: {e}")) }
-/// 앞당긴 시계로 아직 안 채워진 코인 시리즈. 엔진이 안 쓰는 자동 등록(auto)은 봉이 하나도 없어도 그만이다.
-pub fn behind(status: &str) -> Res<Vec<String>> {
+/// 앞당긴 시계로 아직 안 채워진 코인 시리즈와, stocks = (주식 시장, 지금 ms) 이면 그 시장의 시리즈. 엔진이 안 쓰는 자동 등록(auto)은 봉이 하나도 없어도 그만이다.
+pub fn behind(status: &str, stocks: Option<(Place, i64)>) -> Res<Vec<String>> {
     let v: Value = serde_json::from_str(status).map_err(|e| format!("시세 상태: {e}"))?;
     let l = v.as_array().filter(|l| !l.is_empty()).ok_or("시세 상태: 시리즈가 없음")?;
-    l.iter().filter(|x| x["venue"] != "us").filter_map(|x| {
+    l.iter().filter_map(|x| {
+        if let Some(p) = Place::ALL.iter().find(|p| p.stocks().is_some() && x["venue"] == p.folder().0) {
+            let need = stocks.filter(|s| s.0 == *p && x["auto"] != true).and_then(|s| { let c = p.stocks()?.calendar(); c.session(c.last_done(s.1)) });
+            return need.filter(|n| x["last_closed"].as_i64() < Some(n.0)).map(|_| Ok(format!("{} {}", x["inst_id"].as_str().unwrap_or("?"), x["tf"].as_str().unwrap_or("?"))))
+        }
         let step = x["tf"].as_str().and_then(step_of).unwrap_or(DAY_MS) as f64 / 1e3;
         let ok = match x["lag_s"].as_f64() { Some(s) => s <= step + 30.0, None => x["auto"] == true };
         (!ok).then(|| Ok(format!("{} {}", x["inst_id"].as_str().unwrap_or("?"), x["tf"].as_str().unwrap_or("?"))))
@@ -422,24 +626,40 @@ pub fn behind(status: &str) -> Res<Vec<String>> {
 
 /// 반환 = 실패 목록.
 pub fn go(root: &Path, names: &[String]) -> Res<Vec<String>> {
+    let (with, names): (Vec<String>, Vec<String>) = names.iter().cloned().partition(|n| n.starts_with("with="));
+    if with.len() > 1 { return Err("with=<파일> 은 하나만".into()) }
+    let conf = with.first().map(|w| laid(&root.join("config.yaml"), Path::new(&w[5..]))).transpose()?;
+    let names = &names[..];
     let load = match names { [a] if a.starts_with("load=") => a[5..].parse::<usize>().ok().filter(|n| *n > 0).ok_or("load=<엔진 수>")?, _ => 0 };
     let names = if load > 0 { &[] } else { names };
     let pick: Vec<&Case> = match names { [] => vec![&CASES[0]], [a] if a == "all" => CASES.iter().collect(), l => l.iter().map(|n| CASES.iter().find(|c| c.name == n).ok_or_else(|| format!("상황 = {} · all", CASES.iter().map(|c| c.name).collect::<Vec<_>>().join(" · ")))).collect::<Res<_>>()? };
     let ops = stack::Ops::new(root.into());
     ops.dk(&["build", "-q", "--target", "emu", "-t", P, "."])?;
-    let (mut emu, mut bad) = (Emu { root, ops, vars: vec![], load, over: None }, vec![]);
-    for c in pick {
-        let out = root.join("results/clock_emu").join(if load > 0 { format!("load{load}") } else { c.name.into() });
-        let l = match emu.one(c, &out) {
+    if let Some(text) = &conf {      // the same image with that config in it
+        let d = std::env::temp_dir().join(format!("at_emu_with_{}", std::process::id()));
+        std::fs::create_dir_all(&d).and_then(|_| std::fs::write(d.join("config.yaml"), text)).and_then(|_| std::fs::write(d.join("Dockerfile"), format!("FROM {P}\nCOPY config.yaml /app/config.yaml\n"))).map_err(|e| format!("{}: {e}", d.display()))?;
+        let r = ops.dk(&["build", "-q", "-t", P, &d.to_string_lossy()]);
+        std::fs::remove_dir_all(&d).ok();      // our own temporary copy
+        r?;
+    }
+    let (mut emu, mut bad) = (Emu { root, ops, vars: vec![], load, with: conf.is_some(), over: vec![], listed: vec![] }, vec![]);
+    let mut runs: Vec<(&Case, Seats, String)> = vec![];
+    if pick.iter().any(|c| c.stocks) { emu.listed = registered_stocks(&root.join("config/instruments.yaml"))? }
+    let by = if pick.iter().any(|c| c.stocks) { let (by, no) = markets(&emu.specs()?, &emu.listed); bad.extend(no.into_iter().map(|b| format!("stocks: {b}"))); by } else { BTreeMap::new() };
+    for c in pick { if c.stocks { runs.extend(by.iter().map(|(p, l)| (c, Some((*p, &l[..])), format!("{}_{}", c.name, p.folder().0)))) } else { runs.push((c, None, c.name.into())) } }
+    for (c, stocks, name) in runs {
+        let out = root.join("results/clock_emu").join(format!("{}{}", if load > 0 { format!("load{load}") } else { name.clone() }, if conf.is_some() { "_with" } else { "" }));
+        let l = match emu.one(c, stocks, &out) {
             Ok(f) => {
+                if let Some((p, _)) = stocks { println!("[{name}] {} 까지: {}", f.day, [format!("등록 종목 {}", f.files.len()), format!("{} 엔진 {}", p.id().venue, f.stocks.len())].into_iter().chain(f.stocks.iter().map(|s| format!("{} 확정 뒤 {:.1}초에 지갑 저장(종목 {} · 체결 {}줄)", s.name, s.wrote, s.needs.len(), s.fills.len()))).collect::<Vec<_>>().join(" · ")) }
                 let lag = f.lag.values().copied().fold(f64::NAN, f64::max);
-                println!("[{}] 엔진 {} · 판단 끝 최대 {lag:.1}초 · 일봉 저장 최대 {:.1}초({}개) · 거래소가 늦은 만큼 {:.1}초 · 안 온 봉 {} · 청산 {:?} · 오류 {}", c.name, f.seats.len(), f.store.iter().copied().fold(f64::NAN, f64::max), f.store.len(), f.slow, f.gaps, f.trades, f.errors.len());
+                println!("[{name}] 엔진 {} · 판단 끝 최대 {lag:.1}초 · 일봉 저장 최대 {:.1}초({}개) · 거래소가 늦은 만큼 {:.1}초 · 안 온 봉 {} · 청산 {:?} · 오류 {}", f.seats.len(), f.store.iter().copied().fold(f64::NAN, f64::max), f.store.len(), f.slow, f.gaps, f.trades, f.errors.len());
                 judge(c, &f)
             }
             Err(e) => vec![format!("못 잼 — {e}")],
         };
-        println!("[{}] {}", c.name, if l.is_empty() { "통과".into() } else { l.join(" / ") });
-        bad.extend(l.into_iter().map(|b| format!("{}: {b}", c.name)));
+        println!("[{name}] {}", if l.is_empty() { "통과".into() } else { l.join(" / ") });
+        bad.extend(l.into_iter().map(|b| format!("{name}: {b}")));
         if stopped() { break }
     }
     Ok(bad)

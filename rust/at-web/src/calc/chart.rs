@@ -24,7 +24,7 @@ pub fn compute(req: &Value) -> Value {
     let rows = req["candles"].as_array().map_or(&[][..], |a| a);
     if rows.is_empty() { return json!({"error": "no candles", "results": {}}) }
     let col = |k: &str| rows.iter().map(|r| r[k].as_f64()).collect::<Option<Vec<_>>>();
-    let (Some(h), Some(l), Some(c)) = (col("h"), col("l"), col("c")) else { return json!({"error": "봉의 h·l·c 에 숫자가 아닌 값이 있음", "results": {}}) };
+    let (Some(h), Some(l), Some(c)) = (col("h"), col("l"), col("c")) else { return json!({"error": "h, l or c of a bar is not a number", "results": {}}) };
     let b = Bars { t: col("t"), h, l, c, v: col("v") };
     let results: Map<String, Value> = req["indicators"].as_array().into_iter().flatten().map(|i| {
         let id = i["id"].as_str().map_or_else(|| i["id"].to_string(), String::from);
@@ -43,7 +43,7 @@ pub fn last_values(bars: &[[f64; 5]]) -> Result<Value, String> {
     let b = Bars { t: None, h: col(2, 1.0), l: col(3, 1.0), c: col(4, 1.0), v: None };
     let at = |b: &Bars, need: usize, kind: &str, p: Value, k: &str| -> Result<Option<f64>, String> {
         if n < need { return Ok(None) }
-        series(kind, &p, b)?[k][n - 1].as_f64().map(Some).ok_or_else(|| format!("{kind} 계산이 안 됨"))
+        series(kind, &p, b)?[k][n - 1].as_f64().map(Some).ok_or_else(|| format!("{kind} calculation did not work"))
     };
     let of_close = |x: Option<f64>, f: fn(f64, f64) -> f64| x.map(|x| super::round(100.0 * f(b.c[n - 1], x), 2));
     let ema = |k: usize| at(&b, k, "ma", json!({"period": k, "ma_type": "EMA"}), "value").map(|e| of_close(e, |c, e| c / e - 1.0));
@@ -56,14 +56,14 @@ pub fn last_values(bars: &[[f64; 5]]) -> Result<Value, String> {
 }
 
 fn series(kind: &str, p: &Value, b: &Bars) -> Result<Value, String> {
-    // 저장해 둔 옛 화면 설정에는 숫자가 글자로 들어 있을 수 있다
-    let num = |k: &str| p[k].as_f64().or_else(|| p[k].as_str()?.trim().parse().ok()).filter(|x| x.is_finite()).ok_or_else(|| format!("{k} 가 숫자가 아님: {}", p[k]));
-    let len = |k: &str| num(k).map(f64::trunc).and_then(|x| if (1.0..=MAX_BACK as f64).contains(&x) { Ok(x) } else { Err(format!("{k} 는 1~{MAX_BACK}: {x}")) });
-    let vol = || b.v.as_ref().ok_or("봉의 거래량에 숫자가 아닌 값이 있음");
+    // screen settings saved long ago may hold numbers as text
+    let num = |k: &str| p[k].as_f64().or_else(|| p[k].as_str()?.trim().parse().ok()).filter(|x| x.is_finite()).ok_or_else(|| format!("{k} is not a number: {}", p[k]));
+    let len = |k: &str| num(k).map(f64::trunc).and_then(|x| if (1.0..=MAX_BACK as f64).contains(&x) { Ok(x) } else { Err(format!("{k} is 1~{MAX_BACK}: {x}")) });
+    let vol = || b.v.as_ref().ok_or("the volume of a bar is not a number");
     Ok(match kind {
         "ma" => {
             let n = len("period")?;
-            json!({"value": match p["ma_type"].as_str() { Some("HMA") => hma(&b.c, n), Some("EMA") => ema(&b.c, n), Some("SMA") => sma(&b.c, n), _ => return Err(format!("모르는 평균 종류: {}", p["ma_type"])) }})
+            json!({"value": match p["ma_type"].as_str() { Some("HMA") => hma(&b.c, n), Some("EMA") => ema(&b.c, n), Some("SMA") => sma(&b.c, n), _ => return Err(format!("unknown kind of average: {}", p["ma_type"])) }})
         }
         "macd" => {
             let line = zip(&ema(&b.c, len("fast")?), &ema(&b.c, len("slow")?), |f, s| f - s);
@@ -129,7 +129,7 @@ fn series(kind: &str, p: &Value, b: &Bars) -> Result<Value, String> {
         "psar" => json!({"value": sar(b, num("start")?, num("inc")?, num("max")?)}),
         "adx" => { let [adx, pdi, ndi] = adx(b, len("period")?); json!({"adx": adx, "pdi": pdi, "ndi": ndi}) }
         "supertrend" => json!({"value": supertrend(b, len("period")?, num("multiplier")?)}),
-        _ => return Err(format!("모르는 지표: {kind}")),
+        _ => return Err(format!("unknown indicator: {kind}")),
     })
 }
 

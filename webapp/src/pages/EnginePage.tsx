@@ -23,7 +23,7 @@ import type { WhyE } from '../board/panels';
 import { usePanel } from '../board/ui';
 import Term from '../components/Term';
 import { store } from '../lib/storage';
-import { about, words } from '../lib/strategy';
+import { about, named, words } from '../lib/strategy';
 
 const MORE_KEY = 'at.engine.more';
 
@@ -111,14 +111,14 @@ export default function EnginePage() {
           : <EngineList engines={engines} selected={engine} onSelect={goEngine} extras={sm?.extras} />}
         <div className="right">
           <EngineSelect engines={engines} selected={engine} onSelect={goEngine} />
-          {sm && sm.extras.length > 0 && <div className="emobile-x muted">{sm.extras.map(x => `${x.label} ${usd(x.pnl_usd)}`).join(' · ')}</div>}
+          {sm && sm.extras.length > 0 && <div className="emobile-x muted">{sm.extras.map(x => `${named(x.label)} ${usd(x.pnl_usd)}`).join(' · ')}</div>}
           {view === 'notfound' ? <div className="panel">{t('Engine not found')}: {engine}</div>
             : view === 'error' ? <div className="panel down">{t('Could not load — retrying in 10 seconds')} ({(detail.error as Error | null)?.message})</div>
             : view === 'loading' || !d ? <div className="panel muted">{t('Loading…')}</div>
             : <>
               {detail.isError && <div className="panel down">{t('Refresh failed — showing the last values received')}</div>}
               <div className="panel head">
-                <b style={{ fontSize: 15 }}>{d.label}</b>
+                <b style={{ fontSize: 15 }}>{named(d.label, row)}</b>
                 <span className="muted">{d.engine} · {d.judge ? t('Virtual ledger (no real orders)') : `${ko(d.exchange)} ${d.tf}`}</span>
                 <span className="muted asof" title={`${d.as_of} (UTC)`}>{t('As of')} {kst(d.as_of)} KST</span>
                 {row && row.controllable && row.status !== 'off' &&

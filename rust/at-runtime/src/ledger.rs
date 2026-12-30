@@ -41,7 +41,7 @@ fn save_both(t: &Transaction, ws: &[[String; 3]]) -> rusqlite::Result<usize> {
     Ok(ws.len())
 }
 fn wallet_rows(ws: Vec<(&str, Value)>) -> Res<Vec<[String; 3]>> {
-    if let Some((k, v)) = ws.iter().find(|w| blank(&w.1)) { return Err(format!("지갑 {k}: 수가 아닌 값이 있어 저장하지 않음 {v}")) }      // 저장하면 다음 기동이 못 읽어 보유를 못 닫는다
+    if let Some((k, v)) = ws.iter().find(|w| blank(&w.1)) { return Err(format!("wallet {k}: holds a value that is not a number, not saved {v}")) }      // if it were saved, the next start could not read it and could not close what is held
     Ok(slot_rows(&ws))
 }
 /// 빈 값(null)이 안에 있나 — 수가 아닌 값(NaN·무한대)은 JSON 에서 null 이 된다.
@@ -60,7 +60,7 @@ fn connect(p: &Path) -> Res<Connection> {
     let c = Connection::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     c.busy_timeout(BUSY).map_err(|e| e.to_string())?;
     let mode: String = c.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0)).map_err(|e| format!("{} WAL: {e}", p.display()))?;
-    if mode != "wal" { return Err(format!("{}: WAL 로 바뀌지 않음({mode})", p.display())) }      // sqlite 는 못 바꿔도 오류 없이 지금 방식만 답한다
+    if mode != "wal" { return Err(format!("{}: did not change to WAL ({mode})", p.display())) }      // sqlite reports no error when it cannot change, it only answers the present mode
     Ok(c)
 }
 
@@ -70,9 +70,9 @@ fn commit(c: &mut Connection, job: &Job) -> Res<usize> {
     let mut last = String::new();
     for _ in 0..TRIES {
         let r = c.transaction_with_behavior(TransactionBehavior::Immediate).and_then(|t| { let n = job(&t)?; t.commit()?; Ok(n) });   // 실패 = 되돌림(drop)
-        match r { Ok(n) => return Ok(n), Err(e) if locked(&e) => last = e.to_string(), Err(e) => return Err(format!("원장 쓰기: {e}")) }
+        match r { Ok(n) => return Ok(n), Err(e) if locked(&e) => last = e.to_string(), Err(e) => return Err(format!("ledger write: {e}")) }
     }
-    Err(format!("원장 쓰기: 잠금이 안 풀림 — {last}"))
+    Err(format!("ledger write: the lock is not released — {last}"))
 }
 
 /// 원장 손잡이. drop 되면 쓰기 스레드가 남은 작업을 마치고 끝난다.
@@ -101,8 +101,8 @@ impl Ledger {
 
     pub(crate) fn write(&self, db: Db, job: Job) -> Res<usize> {
         let (a, b) = channel();
-        self.tx.as_ref().unwrap().send((db, job, a)).map_err(|_| "원장 쓰기 스레드가 죽음")?;
-        b.recv().map_err(|_| "원장 쓰기 스레드가 죽음".to_string())?
+        self.tx.as_ref().unwrap().send((db, job, a)).map_err(|_| "the ledger writer thread is dead")?;
+        b.recv().map_err(|_| "the ledger writer thread is dead".to_string())?
     }
 
     /// 이 원장으로 지갑·포지션을 저장하는 프로그램의 자리 — 잃었으면 저장이 실패한다(얼었다 깨어난 쪽이 옛 지갑을 덮어쓰지 않게).
@@ -141,7 +141,7 @@ impl Ledger {
     /// 재시작: 끝나지 않은 주문을 닫는다(지갑이 원장에서 되살아나므로 그 주문은 없던 일). 반환 = 닫은 수.
     pub fn orders_reset(&self, engine: &str) -> Res<usize> {
         let e = engine.to_string();
-        self.write(Db::Trades, Box::new(move |t| t.execute("UPDATE orders SET state = 'not_sent', reason = '재시작 — 지갑에 반영되지 않음' WHERE engine = ? AND state IN ('sending', 'accepted', 'partial', 'unknown')", [&e])))
+        self.write(Db::Trades, Box::new(move |t| t.execute("UPDATE orders SET state = 'not_sent', reason = 'restarted — not applied to the wallet' WHERE engine = ? AND state IN ('sending', 'accepted', 'partial', 'unknown')", [&e])))
     }
 
     /// 진입 = 포지션 행 + 지갑(엔진이 쥔 것 모두) + 같이 바뀌는 전략 상태 칸(slots) 한 트랜잭션.
@@ -206,15 +206,15 @@ impl Ledger {
     /// 지갑 상태: 지갑 파일과 원장 안 사본 중 새것(ISO 시각 비교).
     pub fn state(&self, key: &str) -> Res<Option<Value>> {
         let get = |c: &Connection, t: &str| c.query_row(&format!("SELECT updated_at, state_json FROM {t} WHERE state_key = ?"), [key], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .optional().map_err(|x| format!("원장 읽기: {x}"));
+            .optional().map_err(|x| format!("ledger read: {x}"));
         let (file, copy) = (get(&self.paper, "paper_state")?, get(&self.read, "wallet_copy")?);
-        file.max(copy).map(|(_, s)| serde_json::from_str(&s).map_err(|x| format!("지갑 {key}: {x}"))).transpose()
+        file.max(copy).map(|(_, s)| serde_json::from_str(&s).map_err(|x| format!("wallet {key}: {x}"))).transpose()
     }
 
     /// 재시작 복원: 실현 손익 합(계좌·엔진 — since 뒤 청산분) · 열린 포지션(전 엔진).
     /// also = name of the adjustment rows counted in the engine's book (rebalancing). None = the engine name.
     pub fn restore(&self, engine: &str, also: &str, since: &str) -> Res<Restored> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let total_pnl = self.read.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades", [], |r| r.get(0)).map_err(e)?;
         let engine_pnl = self.read.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades WHERE engine IN (?, ?) AND closed_at >= ?", [engine, also, since], |r| r.get(0)).map_err(e)?;
         let mut q = self.read.prepare("SELECT position_id, engine, symbol, size_usd, opened_at, engine_state FROM open_positions ORDER BY rowid").map_err(e)?;
@@ -225,12 +225,12 @@ impl Ledger {
 
     /// 이 엔진이 지갑을 쓴 적이 있나: 열린 보유 · since(지갑이 생긴 때) 뒤의 거래.
     pub fn used(&self, engine: &str, since: &str) -> Res<bool> {
-        self.read.query_row("SELECT EXISTS(SELECT 1 FROM open_positions WHERE engine = ?1) OR EXISTS(SELECT 1 FROM trades WHERE engine = ?1 AND closed_at >= ?2)", [engine, since], |r| r.get(0)).map_err(|x| format!("원장 읽기: {x}"))
+        self.read.query_row("SELECT EXISTS(SELECT 1 FROM open_positions WHERE engine = ?1) OR EXISTS(SELECT 1 FROM trades WHERE engine = ?1 AND closed_at >= ?2)", [engine, since], |r| r.get(0)).map_err(|x| format!("ledger read: {x}"))
     }
 
     /// 원장에 열려 있는 이 엔진의 코인.
     pub fn open_symbols(&self, engine: &str) -> Res<Vec<String>> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let mut q = self.read.prepare("SELECT symbol FROM open_positions WHERE engine = ? ORDER BY rowid").map_err(e)?;
         let v = q.query_map([engine], |r| r.get(0)).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e);
         v
@@ -242,14 +242,14 @@ impl Ledger {
         self.write(Db::Trades, Box::new(move |t| t.execute("INSERT OR REPLACE INTO strategy_state (slot, data, updated) VALUES (?, ?, ?)", params![a[0], a[1], a[2]]))).map(|_| ())
     }
     pub fn strategy_state(&self, slot: &str) -> Res<Option<Value>> {
-        let js: Option<String> = self.read.query_row("SELECT data FROM strategy_state WHERE slot = ?", [slot], |r| r.get(0)).optional().map_err(|x| format!("원장 읽기: {x}"))?;
-        js.map(|s| serde_json::from_str(&s).map_err(|x| format!("전략 상태 {slot}: {x}"))).transpose()
+        let js: Option<String> = self.read.query_row("SELECT data FROM strategy_state WHERE slot = ?", [slot], |r| r.get(0)).optional().map_err(|x| format!("ledger read: {x}"))?;
+        js.map(|s| serde_json::from_str(&s).map_err(|x| format!("strategy state {slot}: {x}"))).transpose()
     }
 
     pub fn manual_init(&self) -> Res<()> { self.write(Db::Trades, Box::new(|t| t.execute_batch(MANUAL_SCHEMA).map(|_| 0))).map(|_| ()) }
     /// 아직 처리 안 한 수동 요청(넣은 순서).
     pub fn manual_new(&self) -> Res<Vec<Value>> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let mut q = self.read.prepare("SELECT id, kind, coin, side, usd, stop_pct, position_id, created_at FROM manual_orders WHERE state = 'new' ORDER BY rowid").map_err(e)?;
         let v = q.query_map([], |r| Ok(serde_json::json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "coin": r.get::<_, Option<String>>(2)?, "side": r.get::<_, Option<String>>(3)?,
             "usd": r.get::<_, Option<f64>>(4)?, "stop_pct": r.get::<_, Option<f64>>(5)?, "position_id": r.get::<_, Option<String>>(6)?, "created_at": r.get::<_, f64>(7)?}))).map_err(e)?.collect::<rusqlite::Result<_>>().map_err(e);
@@ -262,12 +262,12 @@ impl Ledger {
     }
     /// 이 포지션 id 로 보낸 주문의 마지막 상태(없으면 None).
     pub fn order_state(&self, pid: &str, purpose: &str) -> Res<Option<String>> {
-        self.read.query_row("SELECT state FROM orders WHERE position_id = ? AND purpose = ? ORDER BY rowid DESC LIMIT 1", [pid, purpose], |r| r.get(0)).optional().map_err(|x| format!("원장 읽기: {x}"))
+        self.read.query_row("SELECT state FROM orders WHERE position_id = ? AND purpose = ? ORDER BY rowid DESC LIMIT 1", [pid, purpose], |r| r.get(0)).optional().map_err(|x| format!("ledger read: {x}"))
     }
 
     /// 최근에 닫힌 거래 100개(최신부터): (종목, 진입 시각, 청산 시각, 사유).
     pub fn closes(&self, engine: &str) -> Res<Vec<(String, String, String, String)>> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let mut q = self.read.prepare("SELECT symbol, opened_at, closed_at, COALESCE(metadata, '') FROM trades WHERE engine = ? ORDER BY id DESC LIMIT 100").map_err(e)?;
         let rows = q.query_map([engine], |r| {
             let m: String = r.get(3)?;
@@ -277,14 +277,14 @@ impl Ledger {
     }
     /// 원장 끝에서부터 연승 수 — 펀딩을 뺀 손익 기준(Python core/risk_manager.engine_streak 과 같은 규칙).
     pub fn wins(&self, engine: &str) -> Res<f64> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let mut q = self.read.prepare("SELECT pnl_usd, COALESCE(metadata, '') FROM trades WHERE engine = ? ORDER BY id DESC").map_err(e)?;
         let mut n = 0.0;
         for r in q.query_map([engine], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))).map_err(e)? {
             let (pnl, meta) = r.map_err(e)?;
             let fund = match meta.split_once("'funding_usd': ").and_then(|(_, t)| t.split([',', '}']).next()) {
                 None => 0.0,                                                            // 펀딩이 없는 거래
-                Some(x) => x.trim().parse::<f64>().unwrap_or_else(|e| { eprintln!("{engine}: 거래 기록의 펀딩을 못 읽음({e}) — 0 으로 보고 연승을 셈: {meta}"); 0.0 }),
+                Some(x) => x.trim().parse::<f64>().unwrap_or_else(|e| { eprintln!("{engine}: could not read the funding of a trade record ({e}) — counted as 0 for the losing streak: {meta}"); 0.0 }),
             };
             if pnl - fund > 0.0 { n += 1.0 } else { break }
         }
@@ -292,11 +292,11 @@ impl Ledger {
     }
 
     pub fn total_pnl(&self) -> Res<f64> {
-        self.read.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades", [], |r| r.get(0)).map_err(|x| format!("원장 읽기: {x}"))
+        self.read.query_row("SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades", [], |r| r.get(0)).map_err(|x| format!("ledger read: {x}"))
     }
     /// 화면·메신저 정지 스위치(core/engine_control). 표나 행이 없으면 정지 아님(Python 이 기동 때 만든다).
     pub fn engine_paused(&self, engine: &str) -> Res<bool> {
-        let e = |x: rusqlite::Error| format!("원장 읽기: {x}");
+        let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let has: i64 = self.read.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'engine_control'", [], |r| r.get(0)).map_err(e)?;
         if has == 0 { return Ok(false) }
         Ok(self.read.query_row("SELECT active FROM engine_control WHERE engine_name = ?", [engine], |r| r.get::<_, i64>(0)).optional().map_err(e)? == Some(0))
@@ -312,7 +312,7 @@ impl Ledger {
     }
     /// 이 엔진 자리의 (주인, runtime, 마지막 하트비트). 없음 = 빈 자리.
     pub fn lease_row(&self, engine: &str) -> Res<Option<(String, String, f64)>> {
-        self.read.query_row("SELECT owner, runtime, heartbeat FROM engine_leases WHERE engine = ?", [engine], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|x| format!("원장 읽기: {x}"))
+        self.read.query_row("SELECT owner, runtime, heartbeat FROM engine_leases WHERE engine = ?", [engine], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|x| format!("ledger read: {x}"))
     }
     /// 하트비트. false = 리스를 잃음(만료 뒤 다른 프로세스가 가져감) → 즉시 판단을 멈춘다.
     pub fn lease_renew(&self, engine: &str, owner: &str, now: f64) -> Res<bool> {

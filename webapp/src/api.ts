@@ -15,7 +15,7 @@ export interface Stats {
 }
 export interface Engine {
   engine: string; label: string; group: string; group_label: string;
-  about?: Record<string, [string, string]> | null;   // the strategy registration's description per language (null = not a registered strategy)
+  about?: Record<string, [string, string, string?]> | null;   // the strategy registration's description per language (null = not a registered strategy)
   terms?: string[];        // glossary words the description uses
   status: 'active' | 'paused' | 'off'; parity_badge: string; open: number; stats: Stats;
   controllable: boolean;   // stock engines = false (they do not read the pause switch)

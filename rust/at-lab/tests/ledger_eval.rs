@@ -1,6 +1,6 @@
 //! 장부 판정(M104.5) — 옛 파이썬 평가기가 같은 합성 장부에 낸 수(tests/data/ledger_eval_gold.json, 12-27 에 보관 가지 archive/python-20261226 로 만듦)와 견준다.
 //! 진짜 장부를 견줄 때 쓰는 것은 맨 아래 ignored 시험(값은 부른 쪽만 읽는다).
-use at_data::calendar as cal;
+use at_data::venue::us as cal;
 use at_jobs::ledger::book::{bar_j, lines, tail_hash, Txn};
 use at_jobs::ledger::collect::COINS;
 use at_jobs::ledger::js::{self, J};

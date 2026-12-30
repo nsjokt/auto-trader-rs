@@ -49,15 +49,15 @@ impl App {
         if let Err(r) = guard::check(q) { return r }
         let method = if q.method == "HEAD" { "GET" } else { q.method.as_str() };
         let mut here = self.routes.iter().copied().flatten().filter_map(|r| Some((r, fit(r.path, &q.path)?))).peekable();
-        if here.peek().is_none() { return Resp::error(404, "없는 주소") }
-        let Some((r, args)) = here.find(|x| x.0.method == method) else { return Resp::error(405, "없는 메서드") };
-        if r.grade != Grade::Read && self.cx.read_only { return Resp::error(503, "전환 중 — 이 서버는 읽기만 합니다") }
+        if here.peek().is_none() { return Resp::error(404, "no such address") }
+        let Some((r, args)) = here.find(|x| x.0.method == method) else { return Resp::error(405, "no such method") };
+        if r.grade != Grade::Read && self.cx.read_only { return Resp::error(503, "switching over — this server only reads") }
         if r.grade == Grade::Control { if let Err(x) = guard::token(q, &self.cx.token) { return x } }
         match r.weight {
             Weight::Light => (r.call)(&self.cx, q, &args),
             Weight::Heavy => {
                 let _busy = Busy(&self.heavy);
-                if self.heavy.fetch_add(1, SeqCst) >= HEAVY_MAX { return Resp::error(503, "무거운 조회가 밀려 있음 — 잠시 뒤 다시") }
+                if self.heavy.fetch_add(1, SeqCst) >= HEAVY_MAX { return Resp::error(503, "too many heavy queries waiting — again in a moment") }
                 (r.call)(&self.cx, q, &args)
             }
             Weight::Solo(busy) => {
@@ -66,8 +66,8 @@ impl App {
                     let mut all = self.solo.lock().unwrap_or_else(|e| e.into_inner());
                     let s = all.entry(r.path).or_default();
                     s.1.retain(|t| now - t < 60.0);
-                    if s.0 { return Resp::error(busy, "앞의 것이 아직 도는 중") }
-                    if s.1.len() >= SOLO_PER_MIN { return Resp::error(429, "1분에 여섯 번까지 — 잠시 뒤 다시") }
+                    if s.0 { return Resp::error(busy, "the one before is still running") }
+                    if s.1.len() >= SOLO_PER_MIN { return Resp::error(429, "at most six times a minute — again in a moment") }
                     *s = (true, [&s.1[..], &[now]].concat());
                 }
                 let _free = Free(self, r.path);

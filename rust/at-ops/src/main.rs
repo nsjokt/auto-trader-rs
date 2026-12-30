@@ -6,7 +6,7 @@
 //!   at-ops status                     컨테이너 · 엔진마다 상태 · 화면의 점검 항목(빨강 = 실패)
 //!   at-ops logs [15m]                 컨테이너마다 오류 줄(같은 줄은 묶음)
 //!   at-ops drill                      rustbot 을 90초 멈춰 rustguard 가 이어받고 돌려주는지
-//!   at-ops clock [상황…|all]         봉 마감 에뮬레이터: 시계를 다음 마감 직전으로 옮긴 임시 컨테이너에서 지금 폴더의 코드를 돌린다(상황 하나 약 7분, 운영은 읽기만). daily(기본) · bar2h · daily_late · daily_missing · daily_guard. load=<수> = 자정에 운영 엔진을 그만큼 베껴 함께 돌린다(부하 시험). 예: at-ops lock at-ops clock all
+//!   at-ops clock [상황…|all]         봉 마감 에뮬레이터: 시계를 다음 마감 직전으로 옮긴 임시 컨테이너에서 지금 폴더의 코드를 돌린다(상황 하나 약 7분, 운영은 읽기만). daily(기본) · bar2h · daily_late · daily_missing · daily_guard · stocks(주식 일봉 — 켜진 엔진이 있는 시장마다 한 번, 리허설할 수 없는 시장은 실패). load=<수> = 자정에 운영 엔진을 그만큼 베껴 함께 돌린다(부하 시험). with=<yaml> = 사본의 설정에만 그 파일을 겹친다(아직 안 켠 전략을 켜 보기 — 절·비중·지갑 몫). 예: at-ops lock at-ops clock all
 //!   at-ops screen [주소…] [--base http://127.0.0.1:8000] [--secs 15] [--out results/render]   화면 점검: 화면 여섯을 넓은 폭·휴대폰 폭으로 열어 오류·넘침·코드 값을 찾고 그림을 남긴 뒤, 관제판의 값이 따라 바뀌는지·종목과 주기를 바꾸면 칸들이 같이 바뀌는지 본다. 주소를 주면 그 화면만(관제판의 시간차 점검은 건너뜀). 읽기만 한다
 //!   at-ops hook guard|save|open   Claude Code 훅(.claude/hooks/run.sh 가 부른다): live 전환·사이징을 바꾸려 하면 사용자에게 묻기 · 세션 기록 남기기 · 새 세션에 넣기
 //!   at-ops backup-check               마지막 원장 백업이 새것이고 풀리고 온전한지

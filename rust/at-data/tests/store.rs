@@ -334,7 +334,7 @@ fn files_look_like_the_ones_the_bot_already_reads() {
 
 #[test]
 fn series_names_cannot_leave_the_store() {
-    for (v, m, b, t) in [("..", "spot", "BTC", "1h"), ("binance", "spot", "../x", "1h"), ("binance", "spot", "", "1h"), ("binance", "spot", "BTC", "0h"), ("binance", "spot", "BTC", "1w"), ("us", "equity", "XLK", "1h"), ("kr", "equity", "005930.KS", "1d")] {
+    for (v, m, b, t) in [("..", "spot", "BTC", "1h"), ("binance", "spot", "../x", "1h"), ("binance", "spot", "", "1h"), ("binance", "spot", "BTC", "0h"), ("binance", "spot", "BTC", "1w"), ("us", "equity", "XLK", "1h"), ("kr", "equity", "005930", "1h"), ("jp", "equity", "7203", "1d")] {
         assert!(Series::new(v, m, b, t).is_err(), "{v} {m} {b} {t}");
     }
     assert!(Series::new("us", "equity", "BRK-B", "1d").is_ok());

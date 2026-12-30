@@ -73,7 +73,7 @@ impl Account {
                       &json!({"pnl_usd": pnl, "capital_after": cap, "size_usd": size, "metadata": m}))
             }))?;
             if fresh == 0 { continue }
-            let t = parse_iso(&at).map_or_else(|e| { eprintln!("{eng}: 청산 시각을 못 읽음 — 방금으로 셈: {e}"); cx.now }, |us| us as f64 / 1e6);
+            let t = parse_iso(&at).map_or_else(|e| { eprintln!("{eng}: could not read the closing time — counted as just now: {e}"); cx.now }, |us| us as f64 / 1e6);
             if let Some(why) = self.breaker.on_close(&eng, t, pnl, meta.as_deref().unwrap_or("")) { trip(cx, &eng, &why, meta)? }
         }
         Ok(())
@@ -104,14 +104,14 @@ impl Account {
             let key = s.text("wallet_key")?;
             if !key.starts_with("paper_futures") { continue }
             let m = s.status(cx.now, 30.0).map(|v| v["margin"].clone()).filter(Value::is_object)
-                .unwrap_or_else(|| json!({"ok": false, "reason": "Rust 증거금 상태 없음", "positions": [], "liquidated": []}));
+                .unwrap_or_else(|| json!({"ok": false, "reason": "no margin state from Rust", "positions": [], "liquidated": []}));
             let near: Vec<&Value> = m["positions"].as_array().into_iter().flatten().filter(|p| p["liq_distance_pct"].as_f64().is_some_and(|d| d < MARGIN_WARN)).collect();
             let keys: HashSet<_> = near.iter().map(|p| (key.to_string(), p["position_id"].as_str().unwrap_or("").to_string())).collect();
             let fresh = keys.iter().any(|k| !self.warned.contains(k));
             if m["ok"] == true { self.warned.retain(|k| k.0 != key) }      // 상태를 못 읽은 사이에 '벗어났다'로 세면 돌아올 때 또 알린다
             self.warned.extend(keys);
             if fresh {
-                say(cx.state, cx.now, "warning", &format!("⚠️ {key} 청산까지 {}% ({}) — 실효레버리지 {}", near[0]["liq_distance_pct"], near[0]["symbol"].as_str().unwrap_or("?"), m["effective_leverage"].as_f64().map_or("모름".into(), |x| format!("{x:.2}x"))));
+                say(cx.state, cx.now, "warning", &format!("⚠️ {key} {}% to liquidation ({}) — effective leverage {}", near[0]["liq_distance_pct"], near[0]["symbol"].as_str().unwrap_or("?"), m["effective_leverage"].as_f64().map_or("unknown".into(), |x| format!("{x:.2}x"))));
             }
             venues.insert(key.into(), m);
         }
@@ -125,7 +125,7 @@ impl Account {
 pub fn capital(cx: &Cx) -> Res<f64> { Ok(initial(cx)? + cx.l.total_pnl()?) }
 fn initial(cx: &Cx) -> Res<f64> {
     let v = cx.specs.iter().filter(|s| s.coin()).map(|s| s.num("initial_capital")).collect::<Res<Vec<_>>>()?;
-    match v.first() { Some(x) if v.iter().all(|y| y == x) => Ok(*x), _ => Err(format!("명세의 initial_capital 이 없거나 서로 다름: {v:?}")) }
+    match v.first() { Some(x) if v.iter().all(|y| y == x) => Ok(*x), _ => Err(format!("initial_capital is missing in the specs or differs: {v:?}")) }
 }
 /// Engine capital = seed + its own P&L since (a two-market engine includes its rebalancing P&L, risk_manager.set_engine_ledger).
 fn engine_capital(l: &Ledger, s: &Spec) -> Res<f64> {
@@ -164,9 +164,9 @@ pub fn judge(s: &mut Dd, state: &str, equity: f64, known: bool) -> Act {
     let dd = (equity - peak) / peak;
     let why = |lim: f64, what: &str| format!("__portfolio__ DD {:.1}% ≤ -{:.0}% → {what}", dd * 100.0, lim * 100.0);
     if s.stage.as_deref() == Some("HALTED") { return Act::Hold }      // 전량 정지는 사람만 푼다
-    if known && dd <= -FLAT { s.stage = Some("HALTED".into()); return Act::Halt(why(FLAT, "전량 플랫 + m14")) }
+    if known && dd <= -FLAT { s.stage = Some("HALTED".into()); return Act::Halt(why(FLAT, "all flat + m14")) }
     if dd <= -REDUCE {
-        if s.stage.is_none() && state == "ACTIVE" { s.stage = Some("REDUCING".into()); return Act::Reduce(why(REDUCE, "비중 축소")) }      // 사람이 먼저 건 정지는 넘겨받지 않는다 — 넘겨받으면 회복 때 저절로 풀린다
+        if s.stage.is_none() && state == "ACTIVE" { s.stage = Some("REDUCING".into()); return Act::Reduce(why(REDUCE, "reduce the size")) }      // a stop a person set first is not taken over — it would be lifted by itself on recovery
         return Act::Hold;
     }
     if known && s.stage.is_some() && state == "REDUCING" { s.stage = None; return Act::Recover }
@@ -189,7 +189,7 @@ fn drawdown(cx: &Cx, dark: &mut Option<f64>) -> Res<()> {
     let equity = capital(cx)? + un.unwrap_or(0.0);
     let act = judge(&mut s, &state, equity, un.is_some());
     let (to, why) = match &act { Act::Hold => (state.clone(), None), Act::Reduce(w) => ("REDUCING".into(), Some(format!("DD guard: {w}"))), Act::Halt(w) => ("HALTED".into(), Some(format!("DD guard: {w}"))),
-                                 Act::Recover => ("ACTIVE".into(), Some("DD guard: 회복".to_string())) };
+                                 Act::Recover => ("ACTIVE".into(), Some("DD guard: recovered".to_string())) };
     let new = json!({"peak": s.peak, "stage": s.stage, "state": to});
     if old.as_ref() == Some(&new) { return Ok(()) }
     let halt = match &act { Act::Halt(w) => Some((w.clone(), json!({"dd": s.peak.map(|p| (equity - p) / p), "peak": s.peak, "equity": equity}))), _ => None };
@@ -207,8 +207,8 @@ fn drawdown(cx: &Cx, dark: &mut Option<f64>) -> Res<()> {
     }));
     if let Err(e) = done { return if cx.l.trading_state()?.0 != state { Ok(()) } else { Err(e) } }
     match act {
-        Act::Halt(w) => say(cx.state, cx.now, "emergency", &format!("🚨 Drawdown 서킷브레이커 — 포트폴리오 전량 정지(HALTED).\n{w}\nDashboard/Discord에서 점검 후 !unhalt 필요.")),
-        Act::Reduce(w) => say(cx.state, cx.now, "warning", &format!("⚠️ Drawdown 경고 — 신규 진입 차단(REDUCING).\n{w}")),
+        Act::Halt(w) => say(cx.state, cx.now, "emergency", &format!("🚨 Drawdown circuit breaker — the whole portfolio is stopped (HALTED).\n{w}\nCheck on the dashboard or in Discord, then !unhalt.")),
+        Act::Reduce(w) => say(cx.state, cx.now, "warning", &format!("⚠️ Drawdown warning — new entries blocked (REDUCING).\n{w}")),
         _ => {}
     }
     Ok(())
@@ -257,7 +257,7 @@ fn trip(cx: &Cx, engine: &str, why: &str, meta: Option<String>) -> Res<()> {
             ON CONFLICT(engine_name) DO UPDATE SET active = 0, paused_at = ?2, paused_reason = ?3, circuit_breaker_count = circuit_breaker_count + 1, last_event_at = ?2, updated_at = ?2", params![e, iso(now), w])?;
         event(t, now, "circuit_breaker_trip", Some(&e), None, "critical", &format!("🚨 Circuit breaker tripped: {e}"), &json!({"reason": w, "metadata": meta}))
     }))?;
-    say(cx.state, cx.now, "emergency", &format!("🚨 Circuit Breaker — Engine `{engine}` 자동 정지.\nReason: {why}\nDashboard에서 fix 후 Resume 필요."));
+    say(cx.state, cx.now, "emergency", &format!("🚨 Circuit Breaker — Engine `{engine}` stopped automatically.\nReason: {why}\nFix it, then Resume on the dashboard."));
     Ok(())
 }
 
@@ -305,19 +305,19 @@ fn snapshot(cx: &Cx) -> Res<()> {
 // ── 지갑이 배정 자본을 감당하나(core/wallet_plan) ──
 
 fn wallets(cx: &Cx, fx: &dyn Fn() -> Res<f64>) -> Res<()> {
-    let fx = fx().map_err(|e| eprintln!("원/달러를 못 받음 — 원화 지갑은 이번에 건너뜀: {e}")).ok();      // 모름은 상태 파일에 null 로 보인다
+    let fx = fx().map_err(|e| eprintln!("USD/KRW not received — won wallets skipped this time: {e}")).ok();      // unknown shows as null in the status file
     let mut out = vec![];
     for s in cx.specs.iter().filter(|s| s.coin()) {
         let (alloc, held) = (engine_capital(cx.l, s)? * s.num("deploy_frac")?, cx.l.one("SELECT COALESCE(SUM(size_usd), 0) + 0.0 FROM open_positions WHERE engine = ?", [&s.name])?);
         let krw = s.v["wallets"]["krw"]["key"].as_str();
         for (key, asset, frac) in [(Some(s.text("wallet_key")?), "USDT", if krw.is_some() { HEDGE_FUTURES } else { 1.0 }), (krw, "KRW", 1.0)] {
             let (Some(key), Some(rate)) = (key, if asset == "KRW" { fx } else { Some(1.0) }) else { continue };
-            let w = cx.l.state(key).unwrap_or_else(|e| { eprintln!("오류: {e}"); None });
-            let Some(cash) = w.as_ref().and_then(|w| w["balances"].as_object()).and_then(|b| b.get(asset).map_or(Some(0.0), Value::as_f64)) else { eprintln!("지갑 상태 없음·못 읽음 {key} — 이번에 건너뜀"); continue };      // 칸이 없는 돈은 0, 수가 아닌 돈은 모른다
+            let w = cx.l.state(key).unwrap_or_else(|e| { eprintln!("error: {e}"); None });
+            let Some(cash) = w.as_ref().and_then(|w| w["balances"].as_object()).and_then(|b| b.get(asset).map_or(Some(0.0), Value::as_f64)) else { eprintln!("wallet state missing or unreadable {key} — skipped this time"); continue };      // money without an entry is 0, money that is not a number is unknown
             let tied = match w.as_ref().and_then(|w| w["short_positions"].as_object()) { Some(p) => p.values().map(|p| p["margin_used"].as_f64()).sum::<Option<f64>>(), None => Some(frac * held) };      // 선물 = 지갑의 실제 묶인 증거금
-            let Some(tied) = tied else { eprintln!("지갑의 묶인 증거금을 못 읽음 {key} — 이번에 건너뜀"); continue };
+            let Some(tied) = tied else { eprintln!("could not read the margin tied up in the wallet {key} — skipped this time"); continue };
             let (have, need) = (cash / rate + tied, alloc * frac);
-            if have < need * 0.98 { eprintln!("지갑 부족: {key} 보유 ${have:.0} < 필요 ${need:.0} ({})", s.name) }
+            if have < need * 0.98 { eprintln!("wallet short: {key} has ${have:.0} < needs ${need:.0} ({})", s.name) }
             out.push(json!({"key": key, "asset": asset, "cash": cash, "have_usd": have, "need_usd": need, "topup_usd": (need - have).max(0.0), "engines": [s.name]}));
         }
     }
@@ -347,7 +347,7 @@ fn blocks(cx: &Cx) -> Res<()> {
         let said = told[&s.name].as_f64().unwrap_or(0.0);
         if last - since < DAY || last <= said || cx.now - said < DAY || cx.now - last > (2.0 * bar).max(DAY) { continue }
         let (_, layer, reason) = &rows[rows.len() - 1];
-        r = super::alert(cx.state, cx.now, "warning", &format!("⚠️ {} 진입이 {:.0}시간째 차단 중({n}회, 그동안 진입 0건): [{layer}] {reason} — 사이징·한도 설정 확인", s.name, (last - since) / 3600.0));
+        r = super::alert(cx.state, cx.now, "warning", &format!("⚠️ {} entries blocked for {:.0} hours ({n} times, 0 entries meanwhile): [{layer}] {reason} — check the sizing and limit settings", s.name, (last - since) / 3600.0));
         if r.is_err() { break }      // 앞 엔진에 말한 것은 적고 나간다
         told[&s.name] = cx.now.into();
     }

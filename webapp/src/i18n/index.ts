@@ -16,6 +16,7 @@ for (const [path, m] of Object.entries(files)) LOCALES[path.slice(path.lastIndex
 const KEY = 'at.lang';
 const saved = store.getItem(KEY);
 let lang = saved && LOCALES[saved] ? saved : 'en';
+if (typeof document !== 'undefined') document.documentElement.lang = lang;      // the chart's time axis reads it (dashboard/chart_view.js)
 const subs = new Set<() => void>();
 
 export const getLang = () => lang;

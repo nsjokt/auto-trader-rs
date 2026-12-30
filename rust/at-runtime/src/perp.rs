@@ -222,22 +222,22 @@ impl PerpWallet {
 
     /// 저장된 상태로 바꾼다(규칙·슬리피지는 그대로). 모양이 이상하면 오류 — 반쯤 읽은 지갑으로 돌지 않는다. 없어도 되는 칸(옛 상태)은 '없음'일 때만 기본값.
     pub fn load(&mut self, v: &Value) -> Res<()> {
-        let or = |x: &Value, k: &str, d: f64| if x[k].is_null() { Ok(d) } else { x[k].as_f64().ok_or_else(|| format!("선물 지갑 {k}: 수 아님")) };
-        let num = |x: &Value, k: &str| x[k].as_f64().ok_or_else(|| format!("선물 지갑 {k}: 수 아님"));
-        let side = |x: &Value| match x["side"].as_str() { None | Some("short") => Ok(Side::Short), Some("long") => Ok(Side::Long), Some(s) => Err(format!("선물 지갑 side {s}")) };
-        let sym = |x: &Value| x["symbol"].as_str().map(String::from).ok_or("선물 지갑 symbol 없음".to_string());
-        let list = |k: &str| match &v[k] { Value::Null => Ok(Map::new()), Value::Object(o) => Ok(o.clone()), _ => Err(format!("선물 지갑 {k}: 모양 이상")) };
-        let bal = v["balances"].as_object().ok_or("선물 지갑 balances 없음")?.iter().map(|(k, x)| x.as_f64().map(|x| (k.clone(), x)).ok_or(format!("선물 지갑 {k}: 수 아님"))).collect::<Res<_>>()?;
+        let or = |x: &Value, k: &str, d: f64| if x[k].is_null() { Ok(d) } else { x[k].as_f64().ok_or_else(|| format!("futures wallet {k}: not a number")) };
+        let num = |x: &Value, k: &str| x[k].as_f64().ok_or_else(|| format!("futures wallet {k}: not a number"));
+        let side = |x: &Value| match x["side"].as_str() { None | Some("short") => Ok(Side::Short), Some("long") => Ok(Side::Long), Some(s) => Err(format!("futures wallet side {s}")) };
+        let sym = |x: &Value| x["symbol"].as_str().map(String::from).ok_or("futures wallet has no symbol".to_string());
+        let list = |k: &str| match &v[k] { Value::Null => Ok(Map::new()), Value::Object(o) => Ok(o.clone()), _ => Err(format!("futures wallet {k}: odd shape")) };
+        let bal = v["balances"].as_object().ok_or("futures wallet has no balances")?.iter().map(|(k, x)| x.as_f64().map(|x| (k.clone(), x)).ok_or(format!("futures wallet {k}: not a number"))).collect::<Res<_>>()?;
         let mut pos = list("short_positions")?.iter().map(|(k, x)| {
             let (sd, lev) = (side(x)?, or(x, "leverage", 1.0)?);
-            if lev.fract() != 0.0 || !(1.0..=9.0).contains(&lev) || !self.lev_ok(sd, lev as u8) { return Err(format!("{k}: 허용 밖 배율 {lev}")) }
+            if lev.fract() != 0.0 || !(1.0..=9.0).contains(&lev) || !self.lev_ok(sd, lev as u8) { return Err(format!("{k}: leverage outside what is allowed {lev}")) }
             Ok((k.clone(), PerpPos { symbol: sym(x)?, side: sd, lev: lev as u8, entry: num(x, "entry_price")?, qty: num(x, "quantity")?, margin: num(x, "margin_used")?,
-                                     fee: or(x, "entry_fee", 0.0)?, opened_us: parse_iso(x["opened_at"].as_str().ok_or("선물 지갑 opened_at 없음")?)? }))
+                                     fee: or(x, "entry_fee", 0.0)?, opened_us: parse_iso(x["opened_at"].as_str().ok_or("futures wallet has no opened_at")?)? }))
         }).collect::<Res<Vec<_>>>()?;
         pos.sort_by_key(|(_, p)| p.opened_us);
         // 연 때·산 값이 없는 것 = 칸이 생기기 전(12-27)의 상태 — 펀딩을 안 넣는다
         let gone = list("liquidated")?.iter().map(|(k, x)| Ok((k.clone(), Liquidated { symbol: sym(x)?, price: num(x, "price")?, fee: num(x, "fee")?, qty: num(x, "quantity")?, side: side(x)?, entry: or(x, "entry_price", 0.0)?,
-            opened_us: x["opened_at"].as_str().map_or(Ok(0), parse_iso)?, gone_us: match &x["liquidated_at"] { Value::Null => None, v => Some(parse_iso(v.as_str().ok_or("선물 지갑 liquidated_at: 글자 아님")?)?) }, waived: or(x, "waived", 0.0)? }))).collect::<Res<Vec<_>>>()?;
+            opened_us: x["opened_at"].as_str().map_or(Ok(0), parse_iso)?, gone_us: match &x["liquidated_at"] { Value::Null => None, v => Some(parse_iso(v.as_str().ok_or("futures wallet liquidated_at: not a text")?)?) }, waived: or(x, "waived", 0.0)? }))).collect::<Res<Vec<_>>>()?;
         (self.bal, self.pos, self.gone) = (bal, pos, gone);
         Ok(())
     }

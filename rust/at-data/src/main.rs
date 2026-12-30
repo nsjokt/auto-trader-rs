@@ -1,4 +1,4 @@
-//! at-data serve --root <시세 저장소> [--registry config/instruments.yaml] [--bind 0.0.0.0:8090] [--snapshot 폴더] [--state 자료 폴더 data/(알림 보관함·주식 엔진 진행·날마다 잇는 자료)] [--files 주식 엔진의 일봉 폴더] [--fx 환율 일봉 파일] [--logs 주식 생존 줄 폴더]
+//! at-data serve --root <시세 저장소> [--registry config/instruments.yaml] [--bind 0.0.0.0:8090] [--snapshot 폴더] [--state 자료 폴더 data/(알림 보관함·주식 엔진 진행·날마다 잇는 자료)] [--files 주식 엔진의 일봉 폴더] [--fx 환율 일봉 파일] [--logs 주식 생존 줄 폴더] [--corrected config/corrected_bars.txt]
 //!              [--share 0.4] [--price-ms 1000]      share = 거래소 한도 가운데 쓸 몫
 use at_data::{collect::{Cfg, Svc}, door::{curl, Door}, http, httpd};
 use std::collections::HashMap;
@@ -9,15 +9,15 @@ fn main() {
 }
 fn go() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let mut o: HashMap<&str, &str> = HashMap::from([("--registry", "config/instruments.yaml"), ("--bind", "0.0.0.0:8090"), ("--share", "0.4"), ("--price-ms", "1000")]);
-    const NAMES: [&str; 10] = ["--root", "--registry", "--bind", "--snapshot", "--state", "--files", "--fx", "--logs", "--share", "--price-ms"];
+    let mut o: HashMap<&str, &str> = HashMap::from([("--registry", "config/instruments.yaml"), ("--corrected", "config/corrected_bars.txt"), ("--bind", "0.0.0.0:8090"), ("--share", "0.4"), ("--price-ms", "1000")]);
+    const NAMES: [&str; 11] = ["--root", "--registry", "--corrected", "--bind", "--snapshot", "--state", "--files", "--fx", "--logs", "--share", "--price-ms"];
     if a.first().map(String::as_str) != Some("serve") || a.len() % 2 == 0 { return Err("쓰임: at-data serve --root <폴더> …".into()) }
     for x in a[1..].chunks(2) { if !NAMES.contains(&x[0].as_str()) { return Err(format!("모르는 선택: {}", x[0])) } o.insert(&x[0], &x[1]); }
     let path = |k: &str| o.get(k).map(|x| x.into());
     let num = |k: &str| o[k].parse::<f64>().ok().filter(|x| *x > 0.0).ok_or_else(|| format!("{k} 값 이상: {}", o[k]));
     let share = num("--share")?;
     if share > 1.0 { return Err("--share 는 1 이하".into()) }
-    let cfg = Cfg { root: path("--root").ok_or("--root 가 필요")?, registry: o["--registry"].into(), snapshot: path("--snapshot"), state: path("--state"), files: path("--files"), fx: path("--fx"), logs: path("--logs") };
+    let cfg = Cfg { root: path("--root").ok_or("--root 가 필요")?, registry: o["--registry"].into(), snapshot: path("--snapshot"), state: path("--state"), files: path("--files"), fx: path("--fx"), logs: path("--logs"), corrected: path("--corrected") };
     let l = std::net::TcpListener::bind(o["--bind"]).map_err(|e| format!("{}: {e}", o["--bind"]))?;
     let s = Svc::open(cfg, Arc::new(Door::new(share, Box::new(curl), at_data::store::wall_ms)))?;
     println!("시세 서비스 {} 시리즈 — {}", s.count(), o["--bind"]);

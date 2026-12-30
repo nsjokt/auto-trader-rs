@@ -70,7 +70,7 @@ fn answer_has_the_shape_the_screen_reads() {
 #[cfg(private)]      // warm-up = the operating strategy's own functions; the public shape (Pine ta) is in public_chart.rs
 fn periods_outside_the_range_are_refused_not_guessed() {
     let c = closes(&DOUBLING);
-    for p in [json!(0), json!(-3), json!(0.9), json!(1025), json!("열"), json!("nan"), json!([1])] {
+    for p in [json!(0), json!(-3), json!(0.9), json!(1025), json!("columns"), json!("nan"), json!([1])] {
         assert!(one(&c, "ma", json!({"period": p, "ma_type": "EMA"}))["error"].is_string(), "{p}");
     }
     assert!(one(&c, "ma", json!({"period": 3, "ma_type": "WMA"}))["error"].is_string() && one(&c, "bb", json!({"period": 3, "std": "inf"}))["error"].is_string());
@@ -184,9 +184,9 @@ fn every_request_of_the_screen_is_answered_and_every_parameter_is_read() {
         for p in params.keys() {
             let mut bad = params.clone();
             bad.insert(p.clone(), json!("x"));
-            assert!(one(&c, kind, json!(bad))["error"].is_string(), "{kind}.{p} 를 읽지 않는다");
+            assert!(one(&c, kind, json!(bad))["error"].is_string(), "{kind}.{p} is not read");
             bad.remove(p);
-            assert!(one(&c, kind, json!(bad))["error"].is_string(), "{kind}.{p} 가 없는데 지어냈다");
+            assert!(one(&c, kind, json!(bad))["error"].is_string(), "{kind}.{p} is not there, yet it made one up");
         }
     }
 }
@@ -196,11 +196,11 @@ fn every_request_of_the_screen_is_answered_and_every_parameter_is_read() {
 fn short_flat_and_silent_markets_give_finite_values() {
     let kinds = asked_by_the_screen();
     for n in [1, 2, 13, 14, 15, 40, 41] {      // 기간보다 적은 봉 · 꼭 같은 봉(RSI 14봉) · 하나 많은 봉
-        for (candles, name) in [(closes(&vec![0.1; n]), "모두 같은 값"), ((0..n).map(|i| json!({"t": i, "h": 3.0 + i as f64, "l": 1.0 + i as f64, "c": 2.0 + i as f64, "v": 0})).collect(), "거래 없음")] {
+        for (candles, name) in [(closes(&vec![0.1; n]), "all the same value"), ((0..n).map(|i| json!({"t": i, "h": 3.0 + i as f64, "l": 1.0 + i as f64, "c": 2.0 + i as f64, "v": 0})).collect(), "no trades")] {
             for (kind, params) in kinds.iter().filter(|k| k.0 != "xrange") {
                 for (line, v) in ask(&candles, kind, json!(params)).as_object().unwrap() {
                     let v = v.as_array().unwrap();
-                    assert!(v.len() == n && v.iter().all(Value::is_number), "{kind}.{line} {name} {n}봉: {v:?}");
+                    assert!(v.len() == n && v.iter().all(Value::is_number), "{kind}.{line} {name} {n} bars: {v:?}");
                 }
             }
         }
@@ -221,8 +221,8 @@ fn thirty_thousand_bars_in_time() {
     let at = std::time::Instant::now();
     let r = compute(&json!({"candles": candles, "indicators": all}));
     let s = at.elapsed().as_secs_f64();
-    println!("30,000봉 × {}가지 {s:.2}초", all.len());
-    assert!(r["results"].as_object().unwrap().values().all(|x| x["series"].is_object()) && s < 20.0, "{s}초");      // 디버그 빌드 기준. 봉 수의 제곱으로 느는 계산이면 넘는다
+    println!("30,000 bars × {} kinds {s:.2} s", all.len());
+    assert!(r["results"].as_object().unwrap().values().all(|x| x["series"].is_object()) && s < 20.0, "{s} s");      // for a debug build. A calculation that grows with the square of the bar count goes over it
 }
 
 #[test]

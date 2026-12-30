@@ -103,11 +103,11 @@ impl Ctx {
                 Some(i) => { let w = &mut self.waits[i]; (w.state, w.next, w.none) = (to, next, none) }
                 None => self.waits.push(Wait { id, engine: o.engine.into(), pid: o.pid.into(), symbol: o.symbol.into(), buy: o.buy, why: o.why, state: to, asks, none, next }),
             }
-            if asks == ASKS { self.tell(format!("{} {} 주문의 결과를 {asks}번 물어도 모름 — 새 진입을 멈추고 계속 확인 중", o.symbol, if o.buy { "매수" } else { "매도" })) }
+            if asks == ASKS { self.tell(format!("{} {} order: result still unknown after asking {asks} times — new entries stopped, still checking", o.symbol, if o.buy { "buy" } else { "sell" })) }
             return Ok(None);
         }
         if let Some(i) = at { self.waits.remove(i); }
-        if to != "filled" { self.order_set(&id, to, Some("거래소 응답".into()))?; return Ok(Some(Err(E::refused()))) }
+        if to != "filled" { self.order_set(&id, to, Some("exchange answer".into()))?; return Ok(Some(Err(E::refused()))) }
         let r = fill(self)?;
         match &r {
             Ok(x) => { let (p, t) = (x.parts(), crate::replay::iso_naive(self.wall_us())); if let Some((l, _)) = &self.ledger { l.order_filled(&id, o.pid, p, &t) } }

@@ -2,13 +2,13 @@
 //! 원문은 자료다: 변환기가 만든 글만 빌드하고, 그 안에는 파일·통신·명령을 부르는 이름이 없다(실행 바탕 at_pine::{rt,ta,broker} 만 쓴다).
 use crate::Res;
 use at_pine::convert::convert;
+use at_pine::plugins::run;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 /// from = 원문 폴더, bars = 봉 폴더(at_pine::drive), gt = TradingView 결과 목록, work = 임시 폴더, only = 이름에 이것이 든 것만.
 pub struct Ask { pub from: PathBuf, pub out: PathBuf, pub bars: PathBuf, pub gt: Option<PathBuf>, pub work: PathBuf, pub root: PathBuf, pub workers: usize, pub only: String }
@@ -19,18 +19,6 @@ pub struct Row { pub file: String, pub pine: String, pub kind: &'static str, pub
 const CHART: [&str; 7] = ["BINANCE:BTCUSDT", "30", "1735689600000", "1790924400000", "0.01", "0.00001", ""];
 const MAIN: &str = "#![forbid(unsafe_code)]\n#[path = \"it.rs\"]\nmod it;\nfn main() { at_pine::drive::main(|s, tf, f| Ok(it::Pine::new(s, tf, f, it::Inputs::default()))) }\n";
 
-/// 끝까지 기다리되 때를 넘기면 죽인다 → (성공, 화면에 쓴 글). 글은 파일로 받아 읽는다(파이프가 차서 서로 기다리는 일이 없다).
-fn run(c: &mut Command, log: &Path, secs: u64) -> Res<(bool, String)> {
-    let e = |x: std::io::Error| format!("{}: {x}", log.display());
-    let f = std::fs::File::create(log).map_err(e)?;
-    let mut p = c.stdin(Stdio::null()).stderr(f.try_clone().map_err(e)?).stdout(f).spawn().map_err(e)?;
-    let t = Instant::now();
-    loop {
-        if let Some(s) = p.try_wait().map_err(e)? { return Ok((s.success(), String::from_utf8_lossy(&std::fs::read(log).map_err(e)?).into_owned())) }
-        if t.elapsed() > Duration::from_secs(secs) { p.kill().map_err(e)?; p.wait().map_err(e)?; return Ok((false, format!("{secs}초를 넘김"))) }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
 /// 변환한 글을 실행 파일로. at_pine 은 이 도구와 함께 빌드된 것을 쓴다.
 pub fn build(root: &Path, code: &str, dir: &Path) -> Res<Result<PathBuf, String>> {
     let lib = root.join("rust/target/release/libat_pine.rlib");
@@ -39,8 +27,8 @@ pub fn build(root: &Path, code: &str, dir: &Path) -> Res<Result<PathBuf, String>
     at_ops::replace(&dir.join("it.rs"), code)?;
     at_ops::replace(&dir.join("main.rs"), MAIN)?;
     let bin = dir.join("it");
-    let (ok, log) = run(Command::new("rustc").env("PATH", at_ops::path_with_cargo()).args(["--edition", "2021", "-C", "opt-level=2", "--extern"]).arg(format!("at_pine={}", lib.display())).arg("-o").arg(&bin).arg(dir.join("main.rs")), &dir.join("build.log"), 300)?;
-    if !ok || !bin.exists() { return Ok(Err(log.lines().filter(|l| l.starts_with("error")).take(3).collect::<Vec<_>>().join(" / "))) }
+    let (code, log) = run(Command::new("rustc").env("PATH", at_ops::path_with_cargo()).args(["--edition", "2021", "-C", "opt-level=2", "--extern"]).arg(format!("at_pine={}", lib.display())).arg("-o").arg(&bin).arg(dir.join("main.rs")), &dir.join("build.log"), 300)?;
+    if code != Some(0) || !bin.exists() { return Ok(Err(log.lines().filter(|l| l.starts_with("error")).take(3).collect::<Vec<_>>().join(" / "))) }
     Ok(Ok(bin))
 }
 fn iso_ms(s: &str) -> Res<f64> { at_pine::rt::date_text(&s.replace("+00:00", "")).ok_or_else(|| format!("못 읽는 시각 {s:?}")) }
@@ -64,9 +52,9 @@ fn one(a: &Ask, f: &Path, gt: Option<&Value>, k: usize) -> Res<Row> {
     c.args([from.to_string(), to.to_string()]).args(&CHART[4..6]);
     for s in gt.and_then(|g| g["data"]["security"].as_array()).into_iter().flatten() { if s["symbol"] == CHART[0] { c.arg("--cut").arg(format!("{},{},{}", s["timeframe"].as_str().filter(|x| !x.is_empty()).ok_or("gt 의 security 에 timeframe 없음")?, iso_ms(s["from"].as_str().unwrap_or(""))?, iso_ms(s["to"].as_str().unwrap_or(""))?)); } }
     c.arg("--trades").arg(dir.join("trades.csv"));
-    let (ok, log) = run(&mut c, &dir.join("run.log"), 120)?;
+    let (code, log) = run(&mut c, &dir.join("run.log"), 120)?;
     std::fs::remove_file(dir.join("it")).map_err(|e| e.to_string())?;      // 실행 파일 수백 개가 쌓이지 않게
-    if !ok { r.state = "stopped"; r.why = log.lines().next().unwrap_or("").trim_start_matches("멈춤: ").to_string(); return Ok(r) }
+    if code != Some(0) { r.state = "stopped"; r.why = log.lines().next().unwrap_or("").trim_start_matches("멈춤: ").to_string(); return Ok(r) }
     r.got = log.split_whitespace().filter_map(|w| w.split_once('=')).map(|(k, v)| v.parse().map(|v| (k.to_string(), v)).map_err(|_| format!("{}: 못 읽는 결과 {log:?}", r.file))).collect::<Res<_>>()?;
     r.state = "돌았음";
     if let Some((n, Some(net))) = r.tv {

@@ -20,7 +20,7 @@ enum Venue { Spot(String), Perp(String), Okx(String), Upbit(String) }
 
 /// "BINANCE:BTCUSDT.SPOT" · "BINANCE:XRPUSDT.PERP" · "OKX:SOLUSDT.PERP" · "UPBIT:KRW-XRP.SPOT"
 fn venue(inst: &str) -> Res<Venue> {
-    let no = || format!("{inst}: 직접 받는 길이 없는 종목");
+    let no = || format!("{inst}: no way to ask for this symbol directly");
     let (v, rest) = inst.split_once(':').ok_or_else(no)?;
     let (sym, m) = rest.rsplit_once('.').ok_or_else(no)?;
     Ok(match (v, m) {
@@ -50,7 +50,7 @@ pub fn price(get: Fetch, inst: &str) -> Res<f64> {
         Venue::Okx(s) => (head(okx(get, &format!("market/ticker?instId={s}"))?), "instId", s, "last"),
         Venue::Upbit(s) => (head(get(&format!("https://api.upbit.com/v1/ticker?markets={s}"))?), "market", s, "trade_price"),
     };
-    num(&v[px]).filter(|p| *p > 0.0 && v[key] == sym.as_str()).ok_or_else(|| format!("{inst} 현재가 이상(직접): {}", short(&v)))
+    num(&v[px]).filter(|p| *p > 0.0 && v[key] == sym.as_str()).ok_or_else(|| format!("{inst} odd price (direct): {}", short(&v)))
 }
 
 /// {bids, asks} → (매수 내림차순, 매도 오름차순). 값·순서가 이상하거나 사는 값이 파는 값보다 비싸면 None. lot = 계약 하나의 수량.
@@ -64,7 +64,7 @@ pub(crate) fn sides(v: &Value, lot: f64) -> Option<(Vec<Level>, Vec<Level>)> {
 }
 
 pub fn book(get: Fetch, inst: &str) -> Res<(Vec<Level>, Vec<Level>)> {
-    let bad = || format!("{inst} 호가 모양 이상(직접)");
+    let bad = || format!("{inst} odd order book shape (direct)");
     let (v, lot) = match venue(inst)? {
         Venue::Spot(s) => (get(&format!("https://api.binance.com/api/v3/depth?symbol={s}&limit=20"))?, 1.0),
         Venue::Perp(s) => (get(&format!("https://fapi.binance.com/fapi/v1/depth?symbol={s}&limit=20"))?, 1.0),
@@ -87,20 +87,20 @@ pub fn book(get: Fetch, inst: &str) -> Res<(Vec<Level>, Vec<Level>)> {
 const FUNDING_GAP_MS: i64 = 9 * 3_600_000;
 /// 정산 이력이 믿을 만한가: 요율이 말이 되고, 같은 정산이 두 번 없고, 끝(또는 지금)까지 이어진다. 처음 쪽 빈칸은 보지 않는다 — 새로 상장한 종목은 원래 없다.
 pub(crate) fn settled(inst: &str, e: Vec<(i64, f64)>, start: i64, end: i64) -> Res<Vec<(i64, f64)>> {
-    if let Some(x) = e.iter().find(|x| x.1.is_nan() || x.1.abs() >= 1.0 || x.0 < start || x.0 > end) { return Err(format!("{inst} 펀딩 이력 값 이상 {x:?}")) }
-    if e.windows(2).any(|w| w[0].0 >= w[1].0) { return Err(format!("{inst} 펀딩 이력 순서 이상·같은 정산 두 번")) }
+    if let Some(x) = e.iter().find(|x| x.1.is_nan() || x.1.abs() >= 1.0 || x.0 < start || x.0 > end) { return Err(format!("{inst} odd value in the funding history {x:?}")) }
+    if e.windows(2).any(|w| w[0].0 >= w[1].0) { return Err(format!("{inst} funding history out of order, or the same settlement twice")) }
     let end = end.min((crate::ledger::now_s() * 1e3) as i64);
     let t: Vec<i64> = e.iter().map(|x| x.0).chain([end]).collect();
-    if let Some(w) = t.windows(2).find(|w| w[1] - w[0] > FUNDING_GAP_MS) { return Err(format!("{inst} 펀딩 이력이 빔: {} ~ {}", w[0], w[1])) }
-    if e.is_empty() && end - start > FUNDING_GAP_MS { return Err(format!("{inst} 펀딩 이력이 빔: {start} ~ {end}")) }
+    if let Some(w) = t.windows(2).find(|w| w[1] - w[0] > FUNDING_GAP_MS) { return Err(format!("{inst} hole in the funding history: {} ~ {}", w[0], w[1])) }
+    if e.is_empty() && end - start > FUNDING_GAP_MS { return Err(format!("{inst} hole in the funding history: {start} ~ {end}")) }
     Ok(e)
 }
 
 /// 무기한 펀딩 정산 이력(start ≤ 시각 ≤ end, 오래된 것부터). 다 못 받으면 오류 — 일부만으로 정산하지 않는다.
 pub fn funding(get: Fetch, inst: &str, start: i64, end: i64) -> Res<Vec<(i64, f64)>> {
-    let bad = || format!("{inst} 펀딩 이력 모양 이상(직접)");
+    let bad = || format!("{inst} odd funding history shape (direct)");
     let rows = |v: &Value, key: &str, sym: &str| v.as_array().and_then(|a| a.iter().map(|x| Some((num(&x["fundingTime"])? as i64, num(&x["fundingRate"]).filter(|_| x[key] == sym)?))).collect::<Option<Vec<_>>>()).ok_or_else(bad);
-    let long = || format!("{inst} 펀딩 이력이 너무 긺(직접)");
+    let long = || format!("{inst} funding history too long (direct)");
     let mut e = match venue(inst)? {
         Venue::Perp(s) => {
             let e = rows(&get(&format!("https://fapi.binance.com/fapi/v1/fundingRate?symbol={s}&startTime={start}&endTime={end}&limit=1000"))?, "symbol", &s)?;
@@ -119,7 +119,7 @@ pub fn funding(get: Fetch, inst: &str, start: i64, end: i64) -> Res<Vec<(i64, f6
             }
             e
         }
-        _ => return Err(format!("{inst}: 펀딩이 없는 종목")),
+        _ => return Err(format!("{inst}: a symbol without funding")),
     };
     e.retain(|x| start <= x.0 && x.0 <= end);
     e.sort_by_key(|x| x.0);
@@ -132,6 +132,6 @@ pub fn won(r: f64) -> bool { (500.0..=5000.0).contains(&r) }
 pub fn fx(get: Fetch) -> Res<f64> {
     let v = get("https://api.stock.naver.com/marketindex/exchange/FX_USDKRW")?;
     let d = if v["exchangeInfo"].is_object() { &v["exchangeInfo"] } else { &v };
-    if d["reutersCode"] != "FX_USDKRW" { return Err("환율 응답이 달러/원이 아님(직접)".into()) }
-    d["closePrice"].as_str().and_then(|s| s.replace(',', "").parse().ok()).or_else(|| d["closePrice"].as_f64()).filter(|r| won(*r)).ok_or_else(|| format!("환율 이상(직접) {}", d["closePrice"]))
+    if d["reutersCode"] != "FX_USDKRW" { return Err("the exchange-rate answer is not USD/KRW (direct)".into()) }
+    d["closePrice"].as_str().and_then(|s| s.replace(',', "").parse().ok()).or_else(|| d["closePrice"].as_f64()).filter(|r| won(*r)).ok_or_else(|| format!("odd exchange rate (direct) {}", d["closePrice"]))
 }

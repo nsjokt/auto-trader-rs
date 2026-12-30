@@ -115,10 +115,10 @@ fn a_short_is_stopped_above_and_closed_by_hand() {
     v.ask_close("c1", "manual_s1");
     v.ask_close("c2", "manual_nope");
     v.tick();
-    assert_eq!((v.e.open_ids(), v.why(), v.req("c1").0, v.req("c2")), (vec!["manual_s2".to_string()], vec!["manual_close".to_string()], "done".into(), ("done".into(), "이미 닫혔거나 없는 보유".into())));
+    assert_eq!((v.e.open_ids(), v.why(), v.req("c1").0, v.req("c2")), (vec!["manual_s2".to_string()], vec!["manual_close".to_string()], "done".into(), ("done".into(), "already closed, or no such holding".into())));
     v.px(101.9);
     v.tick();
-    assert_eq!(v.e.open_ids().len(), 1, "손절선(102) 전");
+    assert_eq!(v.e.open_ids().len(), 1, "before the stop line (102)");
     v.px(102.1);
     v.tick();
     assert!(v.e.open_ids().is_empty() && v.why() == ["manual_close", "stop_loss"] && v.cx.trades[1]["pnl_usd"].as_f64().unwrap() < -1.0);
@@ -127,9 +127,9 @@ fn a_short_is_stopped_above_and_closed_by_hand() {
 #[test]
 fn bad_requests_are_refused_with_a_reason_and_touch_nothing() {
     let mut v = fresh("bad");
-    for (id, coin, side, usd, stop, at, why) in [("b1", "AAVE", "long", 100.0, 0.0, T, "손절"), ("b2", "AAVE", "long", 498.0, 0.05, T, "잔고 부족"), ("b3", "NOPE", "long", 100.0, 0.05, T, "종목"),
-                                                  ("b4", "AAVE", "up", 100.0, 0.05, T, "방향"), ("b5", "AAVE", "long", 1.0, 0.05, T, "작음"), ("b6", "AAVE", "long", 100.0, 0.05, T - 100.0, "오래된"),
-                                                  ("b7", "AAVE", "long", f64::NAN, 0.05, T, "작음"), ("b8", "AAVE", "long", 100.0, 0.9, T, "손절")] {
+    for (id, coin, side, usd, stop, at, why) in [("b1", "AAVE", "long", 100.0, 0.0, T, "stop"), ("b2", "AAVE", "long", 498.0, 0.05, T, "not enough cash"), ("b3", "NOPE", "long", 100.0, 0.05, T, "symbol"),
+                                                  ("b4", "AAVE", "up", 100.0, 0.05, T, "direction"), ("b5", "AAVE", "long", 1.0, 0.05, T, "too small"), ("b6", "AAVE", "long", 100.0, 0.05, T - 100.0, "an old request"),
+                                                  ("b7", "AAVE", "long", f64::NAN, 0.05, T, "too small"), ("b8", "AAVE", "long", 100.0, 0.9, T, "stop")] {
         v.ask_at(id, coin, side, usd, stop, at);
         v.tick();
         let (st, r) = v.req(id);
@@ -138,7 +138,7 @@ fn bad_requests_are_refused_with_a_reason_and_touch_nothing() {
     assert!(v.e.open_ids().is_empty() && v.orders().is_empty() && v.cash() == 500.0);
     for k in 0..6 { v.ask(&format!("n{k}"), "AAVE", "long", 20.0, 0.05); }                       // 보유는 다섯까지
     v.tick();
-    assert!(v.e.open_ids().len() == 5 && v.req("n5").1.contains("한도"), "{:?}", v.req("n5"));
+    assert!(v.e.open_ids().len() == 5 && v.req("n5").1.contains("limit"), "{:?}", v.req("n5"));
 }
 
 #[test]
@@ -150,9 +150,9 @@ fn an_unknown_order_is_asked_not_resent_and_a_restart_cancels_it() {
     v.tick();
     assert_eq!((v.e.open_ids().len(), v.req("u1").0, v.orders(), v.cash()), (0, "new".into(), vec!["open buy unknown".to_string()], 500.0));
     v.tick();
-    assert_eq!((v.req("u1").0, v.req("u2").0, v.orders().len()), ("new".into(), "new".into(), 1), "모르는 동안 둘째 요청은 기다린다(거절도 아님)");
+    assert_eq!((v.req("u1").0, v.req("u2").0, v.orders().len()), ("new".into(), "new".into(), 1), "while the result is unknown the second request waits (it is not rejected)");
     v.tick();
-    assert_eq!((v.e.open_ids(), v.req("u1").0, &v.orders()[..1]), (vec!["manual_u1".to_string()], "done".into(), &["open buy filled".to_string()][..]), "같은 주문을 조회해 한 번만 체결");
+    assert_eq!((v.e.open_ids(), v.req("u1").0, &v.orders()[..1]), (vec!["manual_u1".to_string()], "done".into(), &["open buy filled".to_string()][..]), "it asks for the same order and fills only once");
     let mut v = fresh("lost");
     v.cx.venue = Some(Box::new(|_, _| Answer::Unknown));
     v.ask("x1", "AAVE", "long", 100.0, 0.05);
@@ -173,7 +173,7 @@ fn a_fill_the_wallet_refuses_is_explained() {
     v.ask("m1", "AAVE", "long", 20.0, 0.05);
     v.tick();
     let (st, r) = v.req("m1");
-    assert!(st == "rejected" && r.contains("최소 주문") && v.orders() == ["open buy rejected"] && v.e.open_ids().is_empty() && v.cash() == 500.0, "{st} {r} {:?}", v.orders());
+    assert!(st == "rejected" && r.contains("minimum order") && v.orders() == ["open buy rejected"] && v.e.open_ids().is_empty() && v.cash() == 500.0, "{st} {r} {:?}", v.orders());
     v.ask("m2", "AAVE", "long", 60.0, 0.05);
     v.tick();
     assert_eq!((v.req("m2").0, v.e.open_ids().len()), ("done".into(), 1));
@@ -222,5 +222,5 @@ fn manual_open_must_record_actual_rounded_notional_as_size_usd() {
     let want = 0.2 * 250.0 * 1.0005; // $50.025
     let got = e.open_rows()[0]["size_usd"].as_f64().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!((got - want).abs() < 1e-6, "원장 size_usd 과대 기록: got={got} != filled={want}");
+    assert!((got - want).abs() < 1e-6, "the ledger's size_usd is too large: got={got} != filled={want}");
 }

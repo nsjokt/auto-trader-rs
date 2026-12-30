@@ -15,8 +15,8 @@ pub type Built = Res<(Vec<Box<dyn Engine>>, Ctx)>;
 #[derive(Clone, Copy)]
 pub struct Strategy {
     pub decl: Decl,
-    /// Description per screen language: (language code, one line, a few sentences). Empty = none written yet.
-    pub about: &'static [(&'static str, &'static str, &'static str)],
+    /// Description per screen language: (language code, one line, a few sentences, name in that language — "" = `decl.label` as it is). Empty = none written yet.
+    pub about: &'static [(&'static str, &'static str, &'static str, &'static str)],
     /// Glossary words the description uses (the screen's `?` terms).
     pub terms: &'static [&'static str],
     /// Settlement display names (at-ops settle): (engine or ledger row name, name on the report). Stock engines show their label.
@@ -99,14 +99,19 @@ pub struct Screen { pub preset: &'static str, pub interval: &'static str, pub ve
 use crate::spec::{insts, put, share, SPOT, SPOT_FEE};
 use serde_json::json;
 
-/// (engine order, registration) of the public strategies. The private ones (src/private, M107.2) come with their own numbers; the list sorts by them.
+/// (engine order, registration) of the public strategies written in Rust; the strategy files (plugin.rs) come after all of these. The private ones (src/private, M107.2) come with their own numbers; the list sorts by them.
 static PUBLIC: &[(u16, Strategy)] = &[(40, directional_reg::IT)];
 #[cfg(private)]
 fn private() -> &'static [(u16, Strategy)] { crate::private::strategies() }
 #[cfg(not(private))]
 fn private() -> &'static [(u16, Strategy)] { &[] }
+/// The strategies written in Rust — without the files, whose names are checked against these.
+pub(crate) fn coded() -> impl Iterator<Item = &'static Strategy> { PUBLIC.iter().chain(private()).map(|x| &x.1) }
+/// Order numbers of the strategy files start here: always after the engines written in Rust, by file name.
+const FILES: u16 = 1000;
 static LIST: std::sync::LazyLock<Vec<Strategy>> = std::sync::LazyLock::new(|| {
-    let mut l: Vec<&(u16, Strategy)> = PUBLIC.iter().chain(private()).collect();
+    let files: Vec<(u16, Strategy)> = crate::plugins::BUILT.iter().filter(|p| crate::plugins::why(p).is_empty()).zip(FILES..).map(|(p, n)| (n, crate::plugin::record(p))).collect();
+    let mut l: Vec<&(u16, Strategy)> = PUBLIC.iter().chain(private()).chain(&files).collect();
     l.sort_by_key(|x| x.0);
     if let Some(w) = l.windows(2).find(|w| w[0].0 == w[1].0) { panic!("engine order {} given twice ({} · {})", w[0].0, w[0].1.decl.id, w[1].1.decl.id) }
     l.into_iter().map(|x| x.1).collect()
@@ -138,10 +143,10 @@ impl Strategy {
 mod directional_reg {
     use super::*;
     pub(super) const IT: Strategy = Strategy {
-        decl: Decl { id: "directional", label: "추세 위성", legs: SPOT },
-        about: &[("en", "Holds the coin while it is above its average", "Buys the coin (spot) when the closing price is above its moving average and sells when it closes below. An emergency stop sells if the price falls 20% from entry."),
-        ("ko", "평균선 위에 있는 동안 코인을 들고 있어요", "종가가 이동평균 위면 코인(현물)을 사서 들고, 아래로 마감하면 팔아요. 산 값에서 20% 떨어지면 비상 손절해요.")],
-        terms: &[], prefix: "directional_binance_", labels: &[("directional_binance_btc_1d", "추세 위성 BTC 1D"), ("directional_binance_eth_1d", "추세 위성 ETH 1D")],
+        decl: Decl { id: "directional", label: "Trend satellite", legs: SPOT },
+        about: &[("en", "Holds the coin while it is above its average", "Buys the coin (spot) when the closing price is above its moving average and sells when it closes below. An emergency stop sells if the price falls 20% from entry.", ""),
+        ("ko", "평균선 위에 있는 동안 코인을 들고 있어요", "종가가 이동평균 위면 코인(현물)을 사서 들고, 아래로 마감하면 팔아요. 산 값에서 20% 떨어지면 비상 손절해요.", "추세 위성")],
+        terms: &[], prefix: "directional_binance_", labels: &[("directional_binance_btc_1d", "Trend satellite BTC 1D"), ("directional_binance_eth_1d", "Trend satellite ETH 1D")],
         base: None, coins: "coins", per_coin: true,
         plans: Some(plans), spec, live: Some(crate::directional::build_live), replay: Some(Replay { group: "directional", many: true, build: crate::directional::build_replay }),
         place: None, first_wallet: None, feed: Some(Feed::Spot { hourly: false }), since: &[], continuous: false, judge: Judge::Closes(20), sizes: &[],

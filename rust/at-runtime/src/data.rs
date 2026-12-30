@@ -21,7 +21,7 @@ pub fn read_cols(path: &Path, names: &[&str]) -> Res<Vec<Col>> {
     let b = ParquetRecordBatchReaderBuilder::try_new(f).map_err(|e| format!("{}: {e}", path.display()))?;
     let schema = b.parquet_schema();
     let idx: Vec<usize> = names.iter().map(|n| {
-        schema.columns().iter().position(|c| c.name() == *n).ok_or_else(|| format!("{}: 열 없음 {n}", path.display()))
+        schema.columns().iter().position(|c| c.name() == *n).ok_or_else(|| format!("{}: no column {n}", path.display()))
     }).collect::<Res<_>>()?;
     let mask = ProjectionMask::leaves(schema, idx);
     let reader = b.with_projection(mask).build().map_err(|e| e.to_string())?;
@@ -30,9 +30,9 @@ pub fn read_cols(path: &Path, names: &[&str]) -> Res<Vec<Col>> {
     for batch in reader {
         let batch: RecordBatch = batch.map_err(|e| e.to_string())?;
         for (k, n) in names.iter().enumerate() {
-            let a: &ArrayRef = batch.column_by_name(n).ok_or_else(|| format!("{}: 열 없음 {n}", path.display()))?;
-            let piece = to_col(a).ok_or_else(|| format!("{}: 열 {n} 형식 {:?} 모름", path.display(), a.data_type()))?;
-            if first { out[k] = piece } else { out[k].extend(piece).map_err(|e| format!("{}: 열 {n} {e}", path.display()))? }
+            let a: &ArrayRef = batch.column_by_name(n).ok_or_else(|| format!("{}: no column {n}", path.display()))?;
+            let piece = to_col(a).ok_or_else(|| format!("{}: column {n} has an unknown type {:?}", path.display(), a.data_type()))?;
+            if first { out[k] = piece } else { out[k].extend(piece).map_err(|e| format!("{}: column {n} {e}", path.display()))? }
         }
         first = false;
     }
@@ -53,14 +53,14 @@ impl Col {
     fn extend(&mut self, o: Col) -> Res<()> {
         match (&mut *self, o) {
             (Col::I(a), Col::I(b)) => a.extend(b), (Col::S(a), Col::S(b)) => a.extend(b),
-            (Col::S(_), _) | (_, Col::S(_)) => return Err("형식 섞임".into()),
+            (Col::S(_), _) | (_, Col::S(_)) => return Err("mixed types".into()),
             (_, o) => { let mut a = std::mem::replace(self, Col::F(vec![])).f()?; a.extend(o.f()?); *self = Col::F(a) }      // 한쪽 묶음에만 빈 칸이 있음
         }
         Ok(())
     }
-    pub fn i(self) -> Res<Vec<i64>> { match self { Col::I(v) => Ok(v), _ => Err("정수 열 기대".into()) } }
-    pub fn f(self) -> Res<Vec<f64>> { match self { Col::F(v) => Ok(v), Col::I(v) => Ok(v.into_iter().map(|x| x as f64).collect()), _ => Err("수 열 기대".into()) } }
-    pub fn s(self) -> Res<Vec<String>> { match self { Col::S(v) => Ok(v), _ => Err("글자 열 기대".into()) } }
+    pub fn i(self) -> Res<Vec<i64>> { match self { Col::I(v) => Ok(v), _ => Err("expected an integer column".into()) } }
+    pub fn f(self) -> Res<Vec<f64>> { match self { Col::F(v) => Ok(v), Col::I(v) => Ok(v.into_iter().map(|x| x as f64).collect()), _ => Err("expected a number column".into()) } }
+    pub fn s(self) -> Res<Vec<String>> { match self { Col::S(v) => Ok(v), _ => Err("expected a text column".into()) } }
 }
 
 fn to_col(a: &ArrayRef) -> Option<Col> {
@@ -88,7 +88,7 @@ fn ohlcv(path: &Path) -> Res<Vec<(i64, [f64; 5])>> {
     let mut c = read_cols(path, &["open_time", "open", "high", "low", "close", "volume"])?.into_iter();
     let t = c.next().unwrap().i()?;
     let v: Vec<Vec<f64>> = c.map(|x| x.f()).collect::<Res<_>>()?;
-    if let Some(i) = (0..t.len()).find(|&i| !v[3][i].is_nan() && v[..3].iter().any(|c| c[i].is_nan())) { return Err(format!("{}: {} 봉에 빈 값", path.display(), day_iso(t[i]))) }      // 고가·저가가 비면 손절·익절에 안 닿은 것처럼 보인다
+    if let Some(i) = (0..t.len()).find(|&i| !v[3][i].is_nan() && v[..3].iter().any(|c| c[i].is_nan())) { return Err(format!("{}: empty value in the bar of {}", path.display(), day_iso(t[i]))) }      // an empty high or low would look like a stop or target that was never touched
     Ok((0..t.len()).map(|i| (t[i], [v[0][i], v[1][i], v[2][i], v[3][i], v[4][i]])).collect())
 }
 
@@ -109,10 +109,10 @@ pub fn load_1h(files: &[PathBuf]) -> Res<Vec<Candle>> {
     let mut rows = vec![];
     for f in files.iter().filter(|f| f.exists()) {                      // 앞뒤 자료 가운데 하나만 있어도 된다 — 하나도 없으면 아래에서 오류
         let r = ohlcv(f)?;
-        if r.iter().any(|x| x.1[3].is_nan()) { return Err(format!("{}: 종가가 빈 봉", f.display())) }
+        if r.iter().any(|x| x.1[3].is_nan()) { return Err(format!("{}: a bar without a close", f.display())) }
         rows.extend(r);
     }
-    if rows.is_empty() { return Err(format!("1시간봉 파일 없음: {files:?}")); }
+    if rows.is_empty() { return Err(format!("no 1-hour bar file: {files:?}")); }
     rows.sort_by_key(|r| r.0);                       // 안정 정렬 + 이웃 중복 제거 = 앞 파일 첫 행(해시 집합은 재생 시간의 70% 였다, 12-22 프로파일)
     rows.dedup_by_key(|r| r.0);
     Ok(rows.into_iter().map(to_candle).collect())
@@ -123,7 +123,7 @@ pub fn read_funding(real: &Path, base: &Path) -> Res<Vec<(i64, f64)>> {
     let rows = |p: &Path| -> Res<Vec<(i64, f64)>> {
         let mut c = read_cols(p, &["timestamp", "rate"])?.into_iter();
         let (t, r) = (c.next().unwrap().i()?, c.next().unwrap().f()?);
-        if let Some(x) = r.iter().find(|x| x.is_nan() || x.abs() >= 1.0) { return Err(format!("{}: 요율 이상 {x}", p.display())) }
+        if let Some(x) = r.iter().find(|x| x.is_nan() || x.abs() >= 1.0) { return Err(format!("{}: odd funding rate {x}", p.display())) }
         Ok(t.into_iter().zip(r).collect())
     };
     let mut out = if real.exists() { rows(real)? } else { vec![] };
@@ -141,7 +141,7 @@ pub fn read_open_close(path: &Path) -> Res<(Vec<(String, (f64, f64))>, Option<f6
         let mut c = read_cols(path, &names[..if unit { 4 } else { 3 }])?.into_iter();
         let (t, a, b) = (c.next().unwrap().i()?, c.next().unwrap().f()?, c.next().unwrap().f()?);
         let u = c.next().map(|x| x.f()).transpose()?;
-        if u.as_ref().is_some_and(|u| u.iter().any(|x| !(*x > 0.0 && *x == u[0]))) { return Err(format!("{}: 단위 칸이 비었거나 줄마다 다름 — 받은 자료가 섞임", path.display())) }
+        if u.as_ref().is_some_and(|u| u.iter().any(|x| !(*x > 0.0 && *x == u[0]))) { return Err(format!("{}: the unit column is empty or differs between rows — the received data is mixed", path.display())) }
         Ok((t.into_iter().zip(a.into_iter().zip(b)).collect(), u.and_then(|u| u.first().copied())))
     };
     let has = |n: &str| -> Res<bool> { columns(path).map(|c| c.iter().any(|x| x == n)) };
@@ -154,7 +154,7 @@ pub fn read_open_close(path: &Path) -> Res<(Vec<(String, (f64, f64))>, Option<f6
 pub fn read_dividends(path: &Path) -> Res<Vec<(String, f64)>> {
     let mut c = read_cols(path, &["ex_date", "amount"])?.into_iter();
     let (t, a) = (c.next().unwrap().i()?, c.next().unwrap().f()?);
-    if let Some(x) = a.iter().find(|x| x.is_nan() || **x < 0.0) { return Err(format!("{}: 배당 금액 이상 {x}", path.display())) }
+    if let Some(x) = a.iter().find(|x| x.is_nan() || **x < 0.0) { return Err(format!("{}: odd dividend amount {x}", path.display())) }
     Ok(t.into_iter().map(day_iso).zip(a).collect())
 }
 
@@ -191,10 +191,10 @@ pub fn read_minutes(files: &[PathBuf]) -> Res<Minutes> {
         let mut c = read_cols(f, &["open_time", "open", "high", "low", "close"])?.into_iter();
         let t = c.next().unwrap().i()?;
         let v: Vec<Vec<f64>> = c.map(|x| x.f()).collect::<Res<_>>()?;
-        if v.iter().flatten().any(|x| x.is_nan()) { return Err(format!("{}: 값이 빈 분봉", f.display())) }
+        if v.iter().flatten().any(|x| x.is_nan()) { return Err(format!("{}: a minute bar with an empty value", f.display())) }
         rows.extend((0..t.len()).map(|i| (t[i], [v[0][i], v[1][i], v[2][i], v[3][i]])));
     }
-    if rows.is_empty() { return Err(format!("1분봉 파일 없음: {files:?}")); }
+    if rows.is_empty() { return Err(format!("no 1-minute bar file: {files:?}")); }
     rows.sort_by_key(|r| r.0);
     rows.dedup_by_key(|r| r.0);
     let mut m = Minutes::default();

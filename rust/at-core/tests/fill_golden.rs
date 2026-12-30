@@ -16,7 +16,7 @@ fn same(g: &FillResult, w: &Value) -> bool {
 #[test]
 fn fill_matches_python_golden() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/m89/fn/fill.json");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("골든 파일")).unwrap();
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("golden file")).unwrap();
     let cases = doc["cases"].as_array().unwrap();
     assert!(cases.len() >= 2000);
     let mut bad = Vec::new();
@@ -28,8 +28,8 @@ fn fill_matches_python_golden() {
                              c["mean_bps"].as_f64().unwrap(), c["jitter_bps"].as_f64().unwrap());
         let plain = orderbook_fill(&b, &a, side, t, 0.0, 0.005);
         if !same(&ops, &c["ops"]) || !same(&plain, &c["plain"]) {
-            bad.push(format!("사례 {i}: 운영 기대 {} · 결과 {ops:?} / 기본 기대 {} · 결과 {plain:?}", c["ops"], c["plain"]));
+            bad.push(format!("case {i}: operation expected {} · got {ops:?} / default expected {} · got {plain:?}", c["ops"], c["plain"]));
         }
     }
-    assert!(bad.is_empty(), "불일치 {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(3).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(bad.is_empty(), "does not match {}/{}:\n{}", bad.len(), cases.len(), bad.iter().take(3).cloned().collect::<Vec<_>>().join("\n"));
 }

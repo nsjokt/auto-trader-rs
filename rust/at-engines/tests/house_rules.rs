@@ -17,8 +17,12 @@ fn strategies() -> Vec<(String, String)> {
     }
     let private = root().join("rust/at-engines/src/private").is_dir();
     let least = if private { 12 } else { 3 };      // the public copy: two engine files and the (empty) candidate list
-    assert!(l.len() >= least && (!private || l.iter().any(|x| x.1.contains("static IT: Candidate"))) && l.iter().any(|x| x.0 == "directional.rs"), "전략 파일을 못 찾음 {}", l.len());
+    assert!(l.len() >= least && (!private || l.iter().any(|x| x.1.contains("static IT: Candidate"))) && l.iter().any(|x| x.0 == "directional.rs"), "no strategy file found {}", l.len());
     l
+}
+/// Strategy files put into strategies/ (M107 step 4) — private/ too. No folder = none.
+fn plugins() -> Vec<(String, String)> {
+    at_pine::plugins::files(&root().join("strategies"), true).unwrap().into_iter().filter(|f| at_pine::plugins::is_pine(&f.0)).map(|(n, p)| (n, String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).into_owned())).collect()      // an unreadable file is refused by the build
 }
 fn symbols(v: &Value, out: &mut BTreeSet<String>) {
     match v {
@@ -41,12 +45,16 @@ fn no_symbol_in_strategy_code() {
     symbols(&config(), &mut s);
     s.extend(s.iter().map(|c| format!("{c}USDT")).collect::<Vec<_>>());
     let need: &[&str] = if cfg!(private) { &["BTC", "ETH", "SOL", "BTCUSDT", "SPY", "TLT"] } else { &["BTC", "ETH", "BTCUSDT"] };      // the public config lists the example strategy's coins only
-    for x in need { assert!(s.contains(*x), "설정에서 {x} 를 못 읽음 — 시험이 헛돈다") }
-    let bad: Vec<String> = strategies().iter().flat_map(|(n, t)| t.lines().enumerate().flat_map(|(i, l)| {
+    for x in need { assert!(s.contains(*x), "could not read {x} from the config — the test runs idle") }
+    let mut l = strategies();
+    l.extend(plugins());      // the build refuses only what looks like a symbol or stands in a symbol's place; here also a bare "BTC"
+    let named = |n: &str, t: &str| t.lines().enumerate().flat_map(|(i, l)| {
         let l = l.split("//").next().unwrap();
-        s.iter().filter(|x| l.contains(&format!("\"{x}\""))).map(|x| format!("{n}:{} {x}", i + 1)).collect::<Vec<_>>()
-    }).collect::<Vec<_>>()).collect();
-    assert!(bad.is_empty(), "종목이 전략 코드에 있음 — config 로 옮길 것: {bad:?}");
+        s.iter().filter(|x| l.contains(&format!("\"{x}\"")) || n.ends_with(".pine") && l.contains(&format!("'{x}'"))).map(|x| format!("{n}:{} {x}", i + 1)).collect::<Vec<_>>()
+    }).collect::<Vec<_>>();
+    assert_eq!(named("a.pine", "x = 'BTC'\n// 'BTC'\ny = \"ETH\""), ["a.pine:1 BTC", "a.pine:3 ETH"]);
+    let bad: Vec<String> = l.iter().flat_map(|(n, t)| named(n, t)).collect();
+    assert!(bad.is_empty(), "a symbol in strategy code — move it to the config: {bad:?}");
 }
 
 /// 후보 파일(M104.1)은 신호만 쓴다: 체결·비용·파일 읽기는 at-lab 의 공용 코드가 한다.
@@ -54,7 +62,7 @@ fn no_symbol_in_strategy_code() {
 fn candidates_only_make_signals() {
     let (mut l, mut dirs): (Vec<(String, String)>, _) = (vec![], vec![root().join("rust/at-lab/src/candidates")]);      // private/ too (M107.2)
     while let Some(d) = dirs.pop() { for p in fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) { if p.is_dir() { dirs.push(p) } else if !p.ends_with("mod.rs") { l.push((p.file_name().unwrap().to_string_lossy().into(), fs::read_to_string(&p).unwrap())) } } }
-    assert!(l.len() >= if root().join("rust/at-lab/src/candidates/private").is_dir() { 3 } else { 0 }, "후보 파일을 못 찾음 {}", l.len());      // the public copy ships no candidate; the self-check below still bites
+    assert!(l.len() >= if root().join("rust/at-lab/src/candidates/private").is_dir() { 3 } else { 0 }, "no candidate file found {}", l.len());      // the public copy ships no candidate; the self-check below still bites
     let bad = |n: &str, t: &str| -> Vec<String> { ["std::fs", "File::", "at_runtime", "at_engines", "at_ops", "load(", "simulate(", "cost", "Trade", "USDT"].iter().filter(|w| t.lines().any(|l| l.split("//").next().unwrap().contains(*w))).map(|w| format!("{n}: {w}")).collect() };
     assert_eq!(bad("x", "let a = load(p); // cost"), ["x: load("]);
     let found: Vec<String> = l.iter().flat_map(|(n, t)| bad(n, t)).collect();
@@ -96,15 +104,15 @@ pub fn hedged_sections() -> Vec<String> { at_engines::registry::strategies().ite
 fn a_dropped_failure_says_why() {
     let mut l = vec![];
     let mut dirs: Vec<PathBuf> = fs::read_dir(root().join("rust")).unwrap().map(|e| e.unwrap().path().join("src")).filter(|d| d.is_dir() && !LATER.iter().any(|c| d.ends_with(format!("{c}/src")))).collect();
-    assert!(dirs.len() + LATER.len() >= 10, "크레이트를 못 찾음 {dirs:?}");
+    assert!(dirs.len() + LATER.len() >= 10, "no crate found {dirs:?}");
     while let Some(d) = dirs.pop() {
         for p in fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
             if p.is_dir() { dirs.push(p) } else if p.extension().is_some_and(|x| x == "rs") { l.push(p) }
         }
     }
     let bad: Vec<String> = l.iter().flat_map(|p| dropped(&fs::read_to_string(p).unwrap()).into_iter().map(|n| format!("{}:{n}", p.strip_prefix(root().join("rust")).unwrap_or(p).display())).collect::<Vec<_>>()).collect();
-    assert!(bad.is_empty(), "실패를 까닭 없이 버림 {}곳:\n{}", bad.len(), bad.join("\n"));
-    assert_eq!(dropped("let _ = f();\nf().ok();\nlet x = f().ok();\nmatch f() { Ok(_) => 1, Err(_) => 0 }\nlet _ = f(); // 까닭\n// let _ = 주석\n\"https://a\"; f().ok();\n"), [1, 2, 4, 7]);
+    assert!(bad.is_empty(), "a failure thrown away without a reason in {} places:\n{}", bad.len(), bad.join("\n"));
+    assert_eq!(dropped("let _ = f();\nf().ok();\nlet x = f().ok();\nmatch f() { Ok(_) => 1, Err(_) => 0 }\nlet _ = f(); // reason\n// let _ = comment\n\"https://a\"; f().ok();\n"), [1, 2, 4, 7]);
 }
 /// 아직 합치지 않은 담당의 크레이트 — 합칠 때 하나씩 지운다(비어야 끝난 것이다).
 const LATER: [&str; 0] = [];
@@ -132,8 +140,8 @@ fn every_setting_is_read_by_the_code() {
     }
     let mut bad = vec![];      // "// modifiers.…" = 코드 상수로 둔 값, 설정과 같은지는 at-runtime tests/desk.rs 가 본다
     walk(&config(), "", &src, &mut bad);      // 비중 칸의 이름은 spec.rs 가 따로 본다(tests/spec.rs)
-    assert!(bad.is_empty(), "아무도 안 읽는 설정: {bad:?}");
+    assert!(bad.is_empty(), "config that nobody reads: {bad:?}");
     let Ok(t) = fs::read_to_string(root().join("RESTART_PROTOCOL.md")) else { assert!(!root().join("rust/at-engines/src/private").exists(), "RESTART_PROTOCOL.md unreadable"); return };      // the operating notes are not in the public copy
     let gone: Vec<&str> = t.split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c))).filter(|w| ["scripts/", "core/", "tests/unit/", "engines/"].iter().any(|d| w.starts_with(d)) && w.ends_with(".py") && !root().join(w).exists()).collect();
-    assert!(gone.is_empty(), "RESTART_PROTOCOL.md 가 없는 파일을 가리킨다: {gone:?}");
+    assert!(gone.is_empty(), "RESTART_PROTOCOL.md points at files that do not exist: {gone:?}");
 }

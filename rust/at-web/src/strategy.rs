@@ -20,7 +20,7 @@ impl Plan {
 /// 설정의 종목 목록, 대문자. 설정에 그 전략이 아예 없으면 빈 목록, 있는데 목록을 못 읽으면 오류.
 pub fn list(cfg: &Value, path: &[&str]) -> Res<Vec<String>> {
     if path[..path.len() - 1].iter().fold(cfg, |v, k| &v[k]).is_null() { return Ok(vec![]) }
-    path.iter().fold(cfg, |v, k| &v[k]).as_array().and_then(|l| l.iter().map(|c| c.as_str().map(str::to_uppercase)).collect()).ok_or_else(|| format!("config.yaml 의 {} 이 종목 목록이 아님", path.join(".")))
+    path.iter().fold(cfg, |v, k| &v[k]).as_array().and_then(|l| l.iter().map(|c| c.as_str().map(str::to_uppercase)).collect()).ok_or_else(|| format!("{} of config.yaml is not a list of symbols", path.join(".")))
 }
 
 fn is_tf(t: &str) -> bool { t.len() > 1 && t.ends_with(['m', 'h', 'd']) && t[..t.len() - 1].bytes().all(|b| b.is_ascii_digit()) }

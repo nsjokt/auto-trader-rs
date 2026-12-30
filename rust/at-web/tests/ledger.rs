@@ -13,7 +13,7 @@ fn metadata_in_either_spelling() {
     assert_eq!(py("  { 'a' : 1 , }  "), json!({"a": 1}));
     assert_eq!(py("{\"a\": null, \"b\": [true]}"), json!({"a": null, "b": [true]}));
     assert_eq!(py(""), json!({}));
-    let lost = json!({"reason": "기록을 못 읽음", "error": "기록을 못 읽음"});      // 적혔는데 못 읽은 것은 빈 것과 다르다
+    let lost = json!({"reason": "could not read the record", "error": "could not read the record"});      // written but unreadable is not the same as empty
     for bad in ["x", "[1]", "3", "{'a': datetime.datetime(2026, 1, 1)}", "{'a': nan}", "{'a': 1", "{'a' 1}", "{'a': 1 'b': 2}", "{'a': 1} x", "{'a': 'b}", "{'a': [1 2]}", "{'a': '\\q'}", "{'a': '\\xzz'}", "{'a': '\\x1", "{None: 1}", "{'a': }", "{,}", "{'a': --1}"] { assert_eq!(py(bad), lost, "{bad}"); }
     assert_eq!(py(&format!("{{'a': {}{}}}", "[".repeat(100_000), "]".repeat(100_000))), lost);      // 깊은 것에 스택이 넘치지 않는다
     assert_eq!(meta(&Value::Null), json!({}));
@@ -32,7 +32,7 @@ fn small_readers() {
     d.put("a", "{\"x\":1}\n\n{\"x\":2}\n{\"x\":");
     assert_eq!(lines(&d.0.join("a")).unwrap(), [json!({"x": 1}), json!({"x": 2})]);      // 쓰는 중인 끝 줄
     d.put("a", "{\"x\":1}\n{\"x\":\n");
-    assert_eq!(lines(&d.0.join("a")).unwrap_err(), "a 2째 줄이 깨짐");
+    assert_eq!(lines(&d.0.join("a")).unwrap_err(), "a: line 2 is broken");
     d.put("a", "{\"x\":\n{\"x\":1}");
     assert!(lines(&d.0.join("a")).is_err());
     assert_eq!(lines(&d.0.join("none")).unwrap(), Vec::<Value>::new());
@@ -50,7 +50,7 @@ fn numbers_in_a_reason() {
     assert_eq!((missing("5", &[], &[5000.0]), missing("5", &[], &[5.4]), missing("5", &[0.05], &[])), (vec!["5".into()], vec![], vec![]));
     assert_eq!(m("sma20 x_5 v1.5 4h 24h 72 7-day (12)", &[]), none);      // 낱말에 붙은 숫자와 틀에서 쓰는 수
     assert_eq!(m("range 88-99, a-55 +66 1.2.3", &[]), ["88", "99,", "55", "+66", "1.2"]);
-    // 날짜와 시각은 숫자가 아니다
+    // dates and times are not numbers
     assert_eq!(m("2026-12-25 2026-12 2026-12-25일 2026-12-25T01:02:03.5+00:00 2026-12-25T01:02Z 1999-01-31T23:59-0530", &[]), none);
     assert_eq!(m("2026-13-01 12026-12-25 2026-12-251 2026-12-25T01:02:03+15:00", &[]), ["2026", "13", "12026", "25", "-251", "+15", "00"]);
     assert_eq!(m("한글88 88한글", &[]), ["88", "88"]);

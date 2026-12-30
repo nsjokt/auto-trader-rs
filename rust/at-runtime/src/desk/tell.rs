@@ -14,7 +14,7 @@ const LINE_EVERY: u64 = 5;            // 생존 줄은 5분에 한 번 — 대�
 const LOG_MAX: u64 = 6 << 20;           
 const BLIND: [&str; 2] = ["waiting for quotes", "save failed"];
 const WATCHING: [&str; 2] = ["running", "covering"];
-const COVERED: &str = "Python 이 청산 감시만 대신하는 중";
+const COVERED: &str = "Python only covers the watch over exits";
 const SLOT: &str = "desk_tell";
 
 /// st = 전한 상태 {issues: {엔진: {reason, since}}, gone: {엔진: 때}, open: {엔진: 보유가 있나}, state: 계좌 상태, beat: 생존 신호를 보낸 때}. 재시작이 같은 말을 다시 하지 않게 원장에도 둔다.
@@ -50,7 +50,7 @@ impl Tell {
                 Some(x) if x == COVERED => {}                          // 대신 감시를 시작한 봇이 스스로 알렸다
                 Some(x) => alert(cx.state, cx.now, if s.own() { "error" } else { "warning" }, &format!("{}: {x}", s.name))?,
                 None if s.own() => {}
-                None => alert(cx.state, cx.now, "warning", &format!("{}: 정상으로 돌아옴", s.name))?,
+                None => alert(cx.state, cx.now, "warning", &format!("{}: back to normal", s.name))?,
             }
             match is { Some(x) => st["issues"][&s.name] = json!({"reason": x, "since": cx.now.round()}), None => { st["issues"].as_object_mut().map(|o| o.remove(&s.name)); } }
         }
@@ -75,7 +75,7 @@ impl Tell {
         let on: Vec<&Spec> = cx.specs.iter().filter(|s| s.coin() && s.rust()).collect();
         if !on.is_empty() && on.iter().all(|s| s.status(cx.now, ALIVE_S).is_some()) {
             self.lines += 1;
-            if self.lines % LINE_EVERY == 1 { line(logs, cx.now, "INFO", &format!("core.market_clock: ChartClock 하트비트: {}틱(누적), 이번틱 {}엔진 틱(청산/연속진입)", self.lines, on.len()))? }
+            if self.lines % LINE_EVERY == 1 { line(logs, cx.now, "INFO", &format!("core.market_clock: ChartClock heartbeat: {} ticks (total), {} engines this tick (exits/continuous entries)", self.lines, on.len()))? }
         }
         let bad = cx.l.strategy_state(SLOT)?.map(|v| v["issues"].clone()).unwrap_or_else(|| json!({}));
         put(&cx.state.join("exec_timing.json"), &json!({"updated": cx.now, "bar": {}, "tick": {}, "prewarm": {}, "passes": [], "degraded": bad, "mem": mem()}))
@@ -93,7 +93,7 @@ fn told(cx: &Cx, s: &Spec) -> Res<()> {
     };
     let notes: Vec<(f64, String)> = match s.status(cx.now, f64::INFINITY).map(|v| v["notes"].clone()) {
         None | Some(Value::Null) => vec![],
-        Some(v) => serde_json::from_value(v).map_err(|e| format!("{} 의 알림 칸 모양 이상: {e}", s.name))?,
+        Some(v) => serde_json::from_value(v).map_err(|e| format!("odd shape in the alerts of {}: {e}", s.name))?,
     };
     let mut new: Vec<_> = notes.into_iter().filter(|n| n.0 > last).collect();
     new.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -114,13 +114,13 @@ fn seat(cx: &Cx, s: &Spec, st: &mut Value) -> Res<Option<Option<String>>> {
         st["gone"].as_object_mut().map(|o| o.remove(&s.name));
         return Ok(Some(match &status {
             _ if runtime != "rust" => Some(COVERED.into()),
-            Some(v) => v["fault"].as_str().map(|f| format!("Rust 엔진 새 진입 멈춤: {f}")),
-            None => Some("Rust 엔진 상태 파일이 멈춤".into()),
+            Some(v) => v["fault"].as_str().map(|f| format!("Rust engine stopped new entries: {f}")),
+            None => Some("the Rust engine's status file stopped changing".into()),
         }));
     }
     let gone = st["gone"][&s.name].as_f64().unwrap_or(cx.now);
     st["gone"][&s.name] = gone.into();
-    Ok((cx.now - gone >= GONE_S).then(|| Some("Rust 엔진이 멈춤 — 대신 감시하는 프로그램도 없음. rustbot·rustguard 를 확인할 것".into())))
+    Ok((cx.now - gone >= GONE_S).then(|| Some("the Rust engine is stopped — and no program covers for it. Check rustbot and rustguard".into())))
 }
 
 /// 수동 모의 주문: 원장이 따로라 상태 파일만 본다(rust_seat.Follower).
@@ -129,9 +129,9 @@ fn alone(cx: &Cx, s: &Spec, st: &mut Value) -> Option<String> {
     let (state, fresh) = (v["state"].as_str().unwrap_or("running"), cx.now - v["now"].as_f64().unwrap_or(0.0) < 60.0);
     if let (true, Some(o)) = (WATCHING.contains(&state), v["open"].as_array()) { st["open"][&s.name] = (!o.is_empty()).into() }      // 기동 중·저장 실패 때의 빈 목록은 '보유 없음'이 아니다
     if st["open"][&s.name] == true && (!fresh || BLIND.contains(&state)) {
-        return Some(format!("Rust 엔진이 {} 보유가 있음(이체 중인 돈 포함). rustbot·rustguard 를 확인할 것", if fresh { format!("감시를 못 하는데({state})") } else { "멈췄는데".into() }));
+        return Some(format!("the Rust engine {} while it holds something (money in transit counts). Check rustbot and rustguard", if fresh { format!("cannot watch ({state})") } else { "is stopped".into() }));
     }
-    v["fault"].as_str().map(|f| format!("Rust 엔진 오류 — {f}"))
+    v["fault"].as_str().map(|f| format!("Rust engine error — {f}"))
 }
 
 /// logs/bot.log 한 줄(파이썬 logging 모양, UTC).

@@ -10,6 +10,7 @@ const OPS: [&str; 29] = [":=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", "
 
 /// (판, 토큰). 판 = `//@version=`.
 pub fn lex(src: &str) -> Result<(u32, Vec<Tok>), Fail> {
+    let src = src.trim_start_matches('\u{feff}');      // otherwise a `//@version` on the first line is not seen
     let version = src.lines().find_map(|l| { let l = l.trim().strip_prefix("//")?.trim_start().strip_prefix("@version")?.trim_start().strip_prefix('=')?; l.trim().parse().ok() }).unwrap_or(1);
     let (mut out, mut depth, mut nest, mut open_str): (Vec<Tok>, usize, i32, Option<(char, String, u32)>) = (vec![], 0, 0, None);
     for (n, raw) in src.lines().enumerate() {

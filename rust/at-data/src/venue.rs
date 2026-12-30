@@ -1,167 +1,183 @@
-//! 거래소마다 다른 것은 여기만: 종목 이름, 물을 주소, 답 읽기. 통신은 하지 않는다(보내는 것은 door.rs).
-use crate::{calendar as cal, store::Row};
+//! 시장마다 다른 것을 묻는 자리: 종목 이름, 물을 주소, 답 읽기, 거래일. 통신은 하지 않는다(보내는 것은 door.rs).
+//! One file per market family in venue/, and one list of them (`markets!` below). No method has a default body: a market that leaves one out does not compile, and "it does not have that" is written there as None or Err.
+//! The rest of the code never names a market — it asks the list (tests/markets.rs refuses a name anywhere else).
+use crate::{calendar::Calendar, source::{Second, Source}, store::Row};
 use at_runtime::{data::Res, store::tf_ms};
 use serde_json::Value;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Place { BnPerp, BnSpot, OkxPerp, OkxSpot, Upbit, Us }
-use Place::*;
+mod binance;
+mod kr;
+mod okx;
+mod upbit;
+pub mod us;
 
-/// 거래소는 숫자를 글자로도 준다.
-fn num(v: &Value) -> Option<f64> { v.as_f64().or_else(|| v.as_str()?.parse().ok()).filter(|x| x.is_finite()) }
-fn ms(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.parse().ok()) }
+macro_rules! markets { ($($name:ident = $market:path,)+) => {
+    /// The key of a market (map keys, jobs). Its order is the order of the list, and status, alerts and requests come out in it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    pub enum Place { $($name),+ }
+    impl Place {
+        pub const ALL: &'static [Place] = &[$(Place::$name),+];
+        fn market(self) -> &'static dyn Market { match self { $(Place::$name => &$market),+ } }
+    }
+} }
+markets! {
+    BnPerp = binance::PERP,
+    BnSpot = binance::SPOT,
+    OkxPerp = okx::PERP,
+    OkxSpot = okx::SPOT,
+    Upbit = upbit::KRW,
+    Us = us::US,
+    Kr = kr::KR,
+}
+
+impl Place {
+    pub fn kind(self) -> Kind { self.market().kind() }
+    pub fn exchange(self) -> Option<&'static dyn Exchange> { match self.kind() { Kind::Exchange(x) => Some(x), Kind::Stocks(_) => None } }
+    pub fn stocks(self) -> Option<&'static dyn Stocks> { match self.kind() { Kind::Exchange(_) => None, Kind::Stocks(s) => Some(s) } }
+}
+/// A key answers what every market answers: `place.door()`.
+impl std::ops::Deref for Place { type Target = dyn Market; fn deref(&self) -> &Self::Target { self.market() } }
+
+/// The two families are asked in different ways: an exchange a page of bars at a time, a stock market one file per symbol.
+#[derive(Clone, Copy)]
+pub enum Kind { Exchange(&'static dyn Exchange), Stocks(&'static dyn Stocks) }
+
+/// How an inst_id is spelt: `<venue>:<before><base><after>.<market>`.
+pub struct Id { pub venue: &'static str, pub market: &'static str, pub before: &'static str, pub after: &'static str }
+impl Id { pub fn name(&self, base: &str) -> String { format!("{}{base}{}", self.before, self.after) } }
+
+pub trait Market: Sync {
+    fn kind(&'static self) -> Kind;
+    fn id(&self) -> Id;
+    /// Characters a base may have besides A-Z and 0-9.
+    fn more_chars(&self) -> &'static str;
+    /// 저장소 폴더 이름(거래소, 시장)
+    fn folder(&self) -> (&'static str, &'static str);
+    /// 요청 문이 쓰는 이름(쉬는 단위).
+    fn door(&self) -> &'static str;
+    /// The symbol its source knows.
+    fn symbol(&self, base: &str) -> String;
+    /// The name written into the automatic registry ("venue_symbol").
+    fn registry_name(&self, base: &str) -> String;
+    fn calendar_id(&self) -> &'static str;
+    /// Its own word for a bar length. None = it does not serve that length.
+    fn bar_name(&self, tf: &str) -> Option<&'static str>;
+    /// false = its bars are only passed through to charts, never stored.
+    fn collects(&self) -> bool;
+}
+
+/// An address and how to read its answer. None = the exchange has no such address.
+pub type Feed<T> = Option<(String, fn(&Value) -> T)>;
+/// 거래소 종목 이름 → (가격, 거래소 시각 — 없으면 0)
+pub type Prices = HashMap<String, (f64, i64)>;
+/// (ms, 가격, 코인 수, 산 쪽이 때렸나)
+pub type Trade = (i64, f64, f64, bool);
+/// Its reader also takes the lot = 수량 1이 코인 몇 개인가.
+pub type TradeFeed = Option<(String, fn(&Value, f64) -> Option<Vec<Trade>>)>;
+/// Which bars to ask for: n bars of `step` from `since` (inclusive). `left` = how many bars there are from `since` to now.
+pub struct Span { pub since: i64, pub step: i64, pub left: i64, pub n: i64 }
+
+/// Open 24 hours a day.
+pub trait Exchange: Market {
+    /// Its name in /pass and in the chart addresses.
+    fn chart_name(&self) -> &'static str;
+    /// 한 번에 받는 봉 수
+    fn page(&self) -> i64;
+    fn bars_url(&self, base: &str, tf: &str, s: Span) -> Res<String>;
+    /// 차트용: before(제외) 앞의 봉 n개, 없으면 가장 최근. bar = bar_name(tf).
+    fn chart_url(&self, base: &str, bar: &str, before: Option<i64>, n: i64) -> String;
+    /// 봉 답 → 시각순. 모양이 다르면 하나도 쓰지 않는다. open_too = 아직 안 끝난 봉도(차트용).
+    fn read_bars(&self, v: &Value, open_too: bool, now_ms: i64) -> Res<Vec<Row>>;
+    /// true = an empty answer only means that the asked window is empty (before the listing), not that there are no more bars.
+    fn answers_window_only(&self) -> bool;
+    /// The market whose clock this one shares.
+    fn clock_of(&self) -> Place;
+    fn clock(&self) -> Feed<Option<i64>>;
+    /// 전체 현재가 한 번. None = no live price (nor book, nor trades) is given for its symbols.
+    fn prices(&self) -> Feed<Prices>;
+    /// true = prices are polled only while someone keeps asking for them.
+    fn prices_on_request(&self) -> bool;
+    /// 하루 변동(차트 옆 관심 목록): 가격과 %.
+    fn day(&self, base: &str) -> Feed<Option<(f64, f64)>>;
+    /// 방금 체결된 것 n개, 오래된 것부터.
+    fn trades(&self, base: &str, n: i64) -> TradeFeed;
+    /// 지금 거래되는 종목들과 계약 크기(코인 수).
+    fn listing(&self, base: &str) -> Feed<Res<HashMap<String, f64>>>;
+}
+
+/// Sessions of one country, one file of daily bars per symbol (equity.rs).
+pub trait Stocks: Market {
+    fn calendar(&self) -> &'static dyn Calendar;
+    /// The country as messages name it.
+    fn country(&self) -> &'static str;
+    /// What its prices are in.
+    fn currency(&self) -> &'static str;
+    /// The time zone the source must report for a symbol of this market.
+    fn zone(&self) -> &'static str;
+    /// How long after a bar is final its absence is still normal.
+    fn late_ms(&self) -> i64;
+    /// Who gives its daily bars (source.rs).
+    fn source(&self) -> &'static dyn Source;
+    /// Who else knows the close of a session, to compare it with. None = nobody is asked.
+    fn second_source(&self) -> Option<Second>;
+}
 
 /// "BINANCE:BTCUSDT.PERP" → (바이낸스 무기한, "BTC"). 모르는 모양 = None.
 pub fn parse_id(id: &str) -> Option<(Place, &str)> {
     let (v, rest) = id.split_once(':')?;
     let (sym, m) = rest.rsplit_once('.')?;
-    let (p, base) = match (v, m) {
-        ("BINANCE", "PERP") => (BnPerp, sym.strip_suffix("USDT")?),
-        ("BINANCE", "SPOT") => (BnSpot, sym.strip_suffix("USDT")?),
-        ("OKX", "PERP") => (OkxPerp, sym.strip_suffix("USDT")?),
-        ("OKX", "SPOT") => (OkxSpot, sym.strip_suffix("USDT")?),
-        ("UPBIT", "SPOT") => (Upbit, sym.strip_prefix("KRW-")?),
-        ("US", "EQ") => (Us, sym),
-        _ => return None,
-    };
-    let ok = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || p == Us && c == '-';
+    let p = *Place::ALL.iter().find(|p| { let i = p.id(); (i.venue, i.market) == (v, m) })?;
+    let i = p.id();
+    let base = sym.strip_prefix(i.before)?.strip_suffix(i.after)?;
+    let ok = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || p.more_chars().contains(c);
     ((1..=20).contains(&base.len()) && base.chars().all(ok)).then_some((p, base))
 }
+pub fn by_chart_name(name: &str) -> Option<Place> { Place::ALL.iter().copied().find(|p| p.exchange().is_some_and(|x| x.chart_name() == name)) }
+pub fn chart_names() -> String { let mut l: Vec<&str> = Place::ALL.iter().filter_map(|p| Some(p.exchange()?.chart_name())).collect(); l.sort(); l.join("·") }
 
-impl Place {
-    /// 저장소 폴더 이름(거래소, 시장)
-    pub fn folder(self) -> (&'static str, &'static str) { match self { BnPerp => ("binance", "perp"), BnSpot => ("binance", "spot"), OkxPerp => ("okx", "perp"), OkxSpot => ("okx", "spot"), Upbit => ("upbit", "spot"), Us => ("us", "equity") } }
-    /// 요청 문이 쓰는 이름(쉬는 단위). 바이낸스는 현물과 선물의 한도가 따로다.
-    pub fn door(self) -> &'static str { match self { BnPerp => "binance_perp", BnSpot => "binance_spot", OkxPerp | OkxSpot => "okx", Upbit => "upbit", Us => "yahoo" } }
-    pub fn symbol(self, base: &str) -> String { match self { BnPerp | BnSpot => format!("{base}USDT"), OkxPerp => format!("{base}-USDT-SWAP"), OkxSpot => format!("{base}-USDT"), Upbit => format!("KRW-{base}"), Us => base.into() } }
-    fn api(self) -> &'static str { match self { BnPerp => "https://fapi.binance.com/fapi/v1", BnSpot => "https://api.binance.com/api/v3", OkxPerp | OkxSpot => "https://www.okx.com/api/v5", Upbit => "https://api.upbit.com/v1", Us => "" } }
-}
-
-/// OKX 의 봉 이름. 일봉부터는 UTC 자정에 여는 것을 고른다(그냥 1D 는 홍콩 자정).
-fn okx_bar(tf: &str) -> Option<&'static str> {
-    Some(match tf { "1m" => "1m", "3m" => "3m", "5m" => "5m", "15m" => "15m", "30m" => "30m", "1h" => "1H", "2h" => "2H", "4h" => "4H", "6h" => "6Hutc", "12h" => "12Hutc", "1d" => "1Dutc", "1w" => "1Wutc", "1M" => "1Mutc", _ => return None })
-}
 /// 거래소가 그 주기를 주나.
-pub fn has_tf(p: Place, tf: &str) -> bool {
-    match p {
-        BnPerp | BnSpot => ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"].contains(&tf),
-        OkxPerp | OkxSpot => okx_bar(tf).is_some(),
-        Upbit => upbit_path(tf).is_some(),
-        Us => tf == "1d",
-    }
-}
-
-/// 한 번에 받는 봉 수
-pub fn page(p: Place) -> i64 { match p { BnPerp | BnSpot => 1000, OkxPerp | OkxSpot => 300, _ => 200 } }
+pub fn has_tf(p: Place, tf: &str) -> bool { p.bar_name(tf).is_some() }
+pub(crate) fn no_tf(door: &str, tf: &str) -> String { format!("{door} 가 {tf} 주기를 안 줌") }
+fn no_bars(base: &str) -> String { format!("{base}: 봉을 모으지 않는 거래소") }
 
 /// since(포함)부터 앞으로 n봉. 거래소가 주는 만큼만 묻는다 — 필요한 것보다 많이 물으면 한도를 몇 배로 쓴다(12-23).
 pub fn bars_url(p: Place, base: &str, tf: &str, since: i64, now_ms: i64) -> Res<String> {
-    let (step, sym) = (tf_ms(tf)?, p.symbol(base));
+    let step = tf_ms(tf)?;
+    let x = p.exchange().ok_or_else(|| no_bars(base))?;
     let left = (now_ms - since).div_euclid(step) + 2;
-    let n = left.clamp(1, page(p));
-    Ok(match p {
-        BnPerp | BnSpot => format!("{}/klines?symbol={sym}&interval={tf}&startTime={since}&limit={n}", p.api()),
-        OkxPerp | OkxSpot => {
-            let bar = okx_bar(tf).ok_or_else(|| format!("okx 가 {tf} 주기를 안 줌"))?;
-            let path = if left <= 1000 { "candles" } else { "history-candles" };      // candles 는 최근 1,440봉까지만
-            format!("{}/market/{path}?instId={sym}&bar={bar}&before={}&after={}&limit={n}", p.api(), since - 1, since + n * step)
-        }
-        _ => return Err(format!("{base}: 봉을 모으지 않는 거래소")),
-    })
+    let n = left.clamp(1, x.page());
+    x.bars_url(base, tf, Span { since, step, left, n })
 }
+pub fn chart_url(p: Place, base: &str, tf: &str, before: Option<i64>, n: i64) -> Res<String> {
+    let (x, bar) = p.exchange().zip(p.bar_name(tf)).ok_or_else(|| no_tf(p.door(), tf))?;
+    Ok(x.chart_url(base, bar, before, n.clamp(1, x.page())))
+}
+
+// ---- 여러 거래소가 같이 쓰는 읽기
+
+/// 거래소는 숫자를 글자로도 준다.
+fn num(v: &Value) -> Option<f64> { v.as_f64().or_else(|| v.as_str()?.parse().ok()).filter(|x| x.is_finite()) }
+fn ms(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.parse().ok()) }
+fn short(v: &Value) -> String { v.to_string().chars().take(160).collect() }
 
 fn row(t: i64, x: [&Value; 5], now_ms: i64) -> Option<Row> {
     let [open, high, low, close, base_vol] = x.map(num);
     Some(Row { open_time: t, open: open?, high: high?, low: low?, close: close?, base_vol: base_vol?, quote_vol: None, source: "rest".into(), ingested_at: now_ms, gate_version: 0, flag: 0 })
 }
-
-/// 봉 답 → 시각순. 모양이 다르면 하나도 쓰지 않는다. open_too = 아직 안 끝난 봉도(차트용).
-/// 거래량은 코인 수: OKX 무기한은 계약 수(vol)가 아니라 volCcy, 현물은 vol 이 코인 수다(현물의 volCcy 는 달러).
-pub fn read_bars(p: Place, v: &Value, open_too: bool, now_ms: i64) -> Res<Vec<Row>> {
-    let bad = |x: &Value| format!("봉 모양 이상 {}", x.to_string().chars().take(160).collect::<String>());
-    let list = match p { BnPerp | BnSpot | Upbit => v, _ if v["code"] == "0" => &v["data"], _ => return Err(bad(v)) };
+/// v = the whole answer, list = its bars. one: None = odd shape (the whole answer is an error), Some(None) = a bar to leave out.
+fn rows(v: &Value, list: &Value, one: impl Fn(&Value) -> Option<Option<Row>>) -> Res<Vec<Row>> {
+    let bad = |x: &Value| format!("봉 모양 이상 {}", short(x));
     let mut out = vec![];
-    for x in list.as_array().ok_or_else(|| bad(v))? {
-        let r = match p {
-            // 12칸이고 닫는 시각이 여는 시각 뒤여야 한다 — 칸이 하나 밀린 답은 값이 그럴듯해서 관문을 지나간다
-            BnPerp | BnSpot => (x.as_array().is_some_and(|a| a.len() == 12) && ms(&x[6]) > ms(&x[0])).then(|| row(ms(&x[0])?, [&x[1], &x[2], &x[3], &x[4], &x[5]], now_ms)).flatten(),
-            Upbit => iso_ms(x["candle_date_time_utc"].as_str().unwrap_or("")).and_then(|t| row(t, [&x["opening_price"], &x["high_price"], &x["low_price"], &x["trade_price"], &x["candle_acc_trade_volume"]], now_ms)),
-            _ => {
-                if !x.as_array().is_some_and(|a| a.len() == 9) || !(x[8] == "0" || x[8] == "1") { return Err(bad(x)) }
-                if x[8] == "0" && !open_too { continue }                  // 거래소가 아직 확정하지 않은 봉
-                ms(&x[0]).and_then(|t| row(t, [&x[1], &x[2], &x[3], &x[4], &x[if p == OkxPerp { 6 } else { 5 }]], now_ms))
-            }
-        };
-        out.push(r.ok_or_else(|| bad(x))?);
-    }
+    for x in list.as_array().ok_or_else(|| bad(v))? { out.extend(one(x).ok_or_else(|| bad(x))?) }
     out.sort_by_key(|r| r.open_time);
     Ok(out)
 }
-
-/// "2026-12-26T03:00:00" → ms
-fn iso_ms(s: &str) -> Option<i64> {
-    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();      // 수가 아님 = None → read_bars 가 답 전체를 오류로
-    Some(cal::day(n(0, 4)?, n(5, 7)?, n(8, 10)?) * cal::DAY_MS + (n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?) * 1000)
-}
-
-fn upbit_path(tf: &str) -> Option<&'static str> {
-    Some(match tf { "1m" => "minutes/1", "3m" => "minutes/3", "5m" => "minutes/5", "15m" => "minutes/15", "30m" => "minutes/30", "1h" => "minutes/60", "4h" => "minutes/240", "1d" => "days", "1w" => "weeks", "1M" => "months", _ => return None })
-}
-
-/// 차트용: before(제외) 앞의 봉 n개, 없으면 가장 최근.
-pub fn chart_url(p: Place, base: &str, tf: &str, before: Option<i64>, n: i64) -> Res<String> {
-    if !has_tf(p, tf) || p == Us { return Err(format!("{} 가 {tf} 주기를 안 줌", p.door())) }
-    let (sym, n) = (p.symbol(base), n.clamp(1, page(p)));
-    Ok(match p {
-        Upbit => format!("{}/candles/{}?market={sym}&count={n}{}", p.api(), upbit_path(tf).unwrap_or(""), before.map_or(String::new(), |t| format!("&to={}Z", at_core::fill::py_naive_str(t * 1000)[..19].replace(' ', "T").replace(':', "%3A")))),
-        BnPerp | BnSpot => format!("{}/klines?symbol={sym}&interval={tf}{}&limit={n}", p.api(), before.map_or(String::new(), |t| format!("&endTime={}", t - 1))),
-        _ => format!("{}/market/{}?instId={sym}&bar={}{}&limit={n}", p.api(), if before.is_some() { "history-candles" } else { "candles" }, okx_bar(tf).unwrap_or(""), before.map_or(String::new(), |t| format!("&after={t}"))),
-    })
-}
-
-pub fn clock_url(p: Place) -> Option<String> { match p { BnPerp | BnSpot => Some(format!("{}/time", p.api())), OkxPerp | OkxSpot => Some(format!("{}/public/time", p.api())), _ => None } }
 pub fn read_clock(v: &Value) -> Option<i64> { ms(&v["serverTime"]).or_else(|| ms(&v["data"][0]["ts"])).filter(|t| *t > 0) }
-
-/// 전체 현재가 한 번
-pub fn prices_url(p: Place) -> Option<String> { Some(match p { BnPerp | BnSpot => format!("{}/ticker/price", p.api()), OkxPerp => format!("{}/market/tickers?instType=SWAP", p.api()), Upbit => format!("{}/ticker/all?quote_currencies=KRW", p.api()), _ => return None }) }
-/// 거래소 종목 이름 → (가격, 거래소 시각 — 없으면 0). 가격이 0 인 종목(상장폐지)은 뺀다. 목록이 없으면 빈 것 — 부르는 쪽(poll_prices)이 오류로 센다.
-pub fn read_prices(p: Place, v: &Value) -> HashMap<String, (f64, i64)> {
-    let (sym, px, at) = match p { Upbit => ("market", "trade_price", "trade_timestamp"), OkxPerp => ("instId", "last", "ts"), _ => ("symbol", "price", "time") };
-    let list = if p == OkxPerp { &v["data"] } else { v };
+/// 가격이 0 인 종목(상장폐지)은 뺀다. 목록이 없으면 빈 것 — 부르는 쪽(poll_prices)이 오류로 센다.
+fn prices(list: &Value, [sym, px, at]: [&str; 3]) -> Prices {
     list.as_array().into_iter().flatten().filter_map(|x| Some((x[sym].as_str()?.to_string(), (num(&x[px]).filter(|p| *p > 0.0)?, ms(&x[at]).unwrap_or(0))))).collect()
 }
-
-/// 하루 변동(차트 옆 관심 목록): 가격과 %.
-pub fn day_url(p: Place, base: &str) -> Option<String> {
-    let s = p.symbol(base);
-    Some(match p { BnPerp | BnSpot => format!("{}/ticker/24hr?symbol={s}", p.api()), OkxPerp | OkxSpot => format!("{}/market/ticker?instId={s}", p.api()), Upbit => format!("{}/ticker?markets={s}", p.api()), Us => return None })
-}
-pub fn read_day(p: Place, v: &Value) -> Option<(f64, f64)> {
-    let from = |px: &Value, was: &Value| Some((num(px)?, (num(px)? / num(was).filter(|x| *x > 0.0)? - 1.0) * 100.0));
-    match p { BnPerp | BnSpot => Some((num(&v["lastPrice"])?, num(&v["priceChangePercent"])?)), Upbit => from(&v[0]["trade_price"], &v[0]["prev_closing_price"]), _ => from(&v["data"][0]["last"], &v["data"][0]["open24h"]) }
-}
-
-pub fn trades_url(p: Place, base: &str, n: i64) -> Option<String> { let s = p.symbol(base); Some(match p { BnPerp | BnSpot => format!("{}/trades?symbol={s}&limit={n}", p.api()), OkxPerp | OkxSpot => format!("{}/market/trades?instId={s}&limit={n}", p.api()), _ => return None }) }
-/// 방금 체결된 것 (ms, 가격, 코인 수, 산 쪽이 때렸나), 오래된 것부터. lot = 수량 1이 코인 몇 개인가(OKX 무기한은 계약 수로 온다).
-pub fn read_trades(p: Place, v: &Value, lot: f64) -> Option<Vec<(i64, f64, f64, bool)>> {
-    let bn = matches!(p, BnPerp | BnSpot);
-    let mut out = (if bn { v } else { &v["data"] }).as_array()?.iter().map(|x| Some(if bn { (ms(&x["time"])?, num(&x["price"])?, num(&x["qty"])?, !x["isBuyerMaker"].as_bool()?) } else { (ms(&x["ts"])?, num(&x["px"])?, num(&x["sz"])? * lot, x["side"] == "buy") })).collect::<Option<Vec<_>>>()?;
-    if !bn { out.reverse() }
-    Some(out)
-}
-
-/// 종목 정보를 물을 주소. 바이낸스 무기한은 한 종목만 묻는 길이 없다(전체 1.2MB, 무게 1).
-pub fn info_url(p: Place, base: &str) -> Option<String> {
-    let s = p.symbol(base);
-    Some(match p { BnPerp => format!("{}/exchangeInfo", p.api()), BnSpot => format!("{}/exchangeInfo?symbol={s}", p.api()), OkxPerp => format!("{}/public/instruments?instType=SWAP&instId={s}", p.api()), OkxSpot => format!("{}/public/instruments?instType=SPOT&instId={s}", p.api()), _ => return None })
-}
-/// 지금 거래되는 종목들과 계약 크기(코인 수). 목록이 없거나 빈 답은 오류 — "모두 상장폐지"로 읽지 않는다(없는 종목이면 거래소가 오류 코드로 답한다).
-pub fn read_listed(p: Place, v: &Value) -> Res<HashMap<String, f64>> {
-    let bn = matches!(p, BnPerp | BnSpot);
-    let l = v[if bn { "symbols" } else { "data" }].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("종목 목록이 빔 {}", v.to_string().chars().take(160).collect::<String>()))?;
-    Ok(match p {
-        BnPerp | BnSpot => l.iter().filter(|x| x["status"] == "TRADING").filter_map(|x| Some((x["symbol"].as_str()?.into(), 1.0))).collect(),
-        _ => l.iter().filter(|x| x["state"] == "live").filter_map(|x| Some((x["instId"].as_str()?.into(), if p == OkxPerp { num(&x["ctVal"]).filter(|c| *c > 0.0)? } else { 1.0 }))).collect(),
-    })
-}
+fn moved(px: &Value, was: &Value) -> Option<(f64, f64)> { Some((num(px)?, (num(px)? / num(was).filter(|x| *x > 0.0)? - 1.0) * 100.0)) }
+/// 목록이 없거나 빈 답은 오류 — "모두 상장폐지"로 읽지 않는다(없는 종목이면 거래소가 오류 코드로 답한다).
+fn listed<'a>(v: &'a Value, key: &str) -> Res<&'a Vec<Value>> { v[key].as_array().filter(|a| !a.is_empty()).ok_or_else(|| format!("종목 목록이 빔 {}", short(v))) }

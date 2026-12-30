@@ -23,7 +23,7 @@ fn correlation_table_by_hand() {
     hole.remove(7);
     let r = corr(&[("A", &a), ("B", &hole)]).unwrap();
     assert_eq!((&r["days"], &r["m"][0][1]), (&json!(23), &json!(-1.0)));      // 한 종목에 없는 날은 둘 다 건너뛴다
-    assert!(corr(&[("A", &a), ("B", &opp[..19])]).unwrap_err().contains("19개") && corr(&[("A", &a), ("B", &opp[..20])]).is_ok() && corr(&[]).is_err());
+    assert!(corr(&[("A", &a), ("B", &opp[..19])]).unwrap_err().contains("only 19") && corr(&[("A", &a), ("B", &opp[..20])]).is_ok() && corr(&[]).is_err());
     let mut zero = a.clone();
     zero[5].1 = 0.0;
     assert!(corr(&[("A", &a), ("B", &zero)]).is_err());
@@ -130,14 +130,14 @@ fn holdings_average_price_and_shares() {
         {"symbol": "XLE", "engine": "ETF", "side": "long", "usd": 3300.0, "pnl": 300.0}]));       // 100 에 10주 · 200 에 10주 → 150
     assert_eq!((&r["share"], &r["unread"], &r["noted"]), (&json!({"equity": 19.3, "coin": 5.0, "cash": 75.7}), &json!([]), &json!([])));      // 3480 · 900 · 13620 ÷ 18000
     let odd = positions(0.0, vec![], &w(Ok(json!({"initial_capital": 100, "shares": {"NEW": 1}, "trades": []}))), &BTreeMap::from([("NEW".to_string(), Ok(5.0))]), vec![]);      // 거래 줄이 없는 보유
-    assert_eq!((&odd["equity"][0]["usd"], &odd["share"]["cash"], &odd["unread"]), (&Value::Null, &Value::Null, &json!(["ETF — NEW 를 산 기록이 없음"])));
+    assert_eq!((&odd["equity"][0]["usd"], &odd["share"]["cash"], &odd["unread"]), (&Value::Null, &Value::Null, &json!(["ETF — no record of buying NEW"])));
     let half = json!({"initial_capital": 100, "shares": {"A": 5}, "trades": [t("A", 10.0, 100.0), t("A", 20.0, -100.0)]});      // 반을 팔아도 단가는 그대로
     assert_eq!(positions(0.0, vec![], &w(Ok(half)), &BTreeMap::from([("A".to_string(), Ok(12.0))]), vec![])["equity"][0], json!({"symbol": "A", "engine": "ETF", "side": "long", "usd": 60.0, "pnl": 10.0}));
-    let stop = positions(0.0, vec![], &w(Ok(json!({"initial_capital": 100, "shares": {"A": 5, "B": 1}, "trades": [t("A", 10.0, 50.0), t("B", 10.0, 10.0)]}))), &BTreeMap::from([("A".to_string(), Err("종가가 2026-12-01 에서 멈춤".to_string()))]), vec![]);
-    assert_eq!((&stop["equity"][0]["pnl"], &stop["noted"]), (&Value::Null, &json!(["ETF — B 종가 없음(산 값으로 적음)", "ETF — A 종가가 2026-12-01 에서 멈춤(산 값으로 적음)"])));
-    let bad = positions(1000.0, vec![], &w(Err("깨짐".into())), &px, vec![]);
-    assert_eq!((&bad["unread"], &bad["share"]), (&json!(["ETF — 깨짐"]), &json!({"equity": null, "coin": null, "cash": null})));      // 못 읽은 지갑을 0 으로 치지 않는다
-    assert_eq!(positions(1000.0, vec![], &w(Ok(Value::Null)), &px, vec!["목록".into()])["share"]["cash"], Value::Null);
+    let stop = positions(0.0, vec![], &w(Ok(json!({"initial_capital": 100, "shares": {"A": 5, "B": 1}, "trades": [t("A", 10.0, 50.0), t("B", 10.0, 10.0)]}))), &BTreeMap::from([("A".to_string(), Err("the close stopped at 2026-12-01".to_string()))]), vec![]);
+    assert_eq!((&stop["equity"][0]["pnl"], &stop["noted"]), (&Value::Null, &json!(["ETF — B no close (written at the price paid)", "ETF — A the close stopped at 2026-12-01 (written at the price paid)"])));
+    let bad = positions(1000.0, vec![], &w(Err("broken".into())), &px, vec![]);
+    assert_eq!((&bad["unread"], &bad["share"]), (&json!(["ETF — broken"]), &json!({"equity": null, "coin": null, "cash": null})));      // an unreadable wallet is not counted as 0
+    assert_eq!(positions(1000.0, vec![], &w(Ok(Value::Null)), &px, vec!["list".into()])["share"]["cash"], Value::Null);
     assert_eq!(positions(1000.0, vec![], &w(Ok(Value::Null)), &px, vec![])["share"], json!({"equity": 0.0, "coin": 0.0, "cash": 100.0}));      // 아직 시작 전인 지갑
 }
 

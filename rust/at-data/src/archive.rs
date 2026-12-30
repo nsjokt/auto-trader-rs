@@ -1,6 +1,6 @@
 //! 지나가면 다시 못 받는 자료(OKX 실정산 펀딩 = 최근 석 달만 줌, 미국 장중 봉 = 1분 7일·5분 59일)와 재생이 읽는 야후 달러/원 일별 — 날마다 받아 옛 파일에 잇는다.
 //! 파일 이름·열은 옛 수집(scripts/fetch_exchange_funding.py·collect/us_intraday.py·fetch_fx_history.py) 그대로. 없는 파일은 만들지 않는다 — 폴더를 잘못 연결하면 이력이 둘로 갈라진다.
-use crate::{calendar as cal, door::{Ask, Door}, store::{parquet, put}};
+use crate::{venue::us as cal, door::{Ask, Door}, store::{parquet, put}};
 use arrow_array::{ArrayRef, Float64Array, TimestampNanosecondArray};
 use at_runtime::{data::{read_cols, Res}, direct::won};
 use serde_json::Value;

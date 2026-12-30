@@ -101,7 +101,7 @@ fn only_known_addresses_leave_and_curl_lives_in_one_file() {
     assert_eq!((0..40).filter(|i| g.turn(&okx(*i), 3000) == Turn::Go).count(), 16);      // 40회/2초의 40%
     assert_eq!(g.turn(&okx(50), 3000), Turn::Wait(5000));
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let with: Vec<String> = std::fs::read_dir(src).unwrap().map(|e| e.unwrap().path()).filter(|p| std::fs::read_to_string(p).unwrap().contains("Command::new")).map(|p| p.file_name().unwrap().to_string_lossy().into()).collect();
+    let with: Vec<String> = [src.clone(), src.join("venue")].iter().flat_map(|d| std::fs::read_dir(d).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.is_file() && std::fs::read_to_string(p).unwrap().contains("Command::new")).map(|p| p.file_name().unwrap().to_string_lossy().into()).collect();
     assert_eq!(with, ["door.rs"]);
     assert!(include_str!("../src/door.rs").contains(r#""--no-progress-meter", "--parallel""#));      // 운영 이미지의 curl 7.88 에서만 나는 고장이라 이 맥의 curl 로는 재현되지 않는다
 }

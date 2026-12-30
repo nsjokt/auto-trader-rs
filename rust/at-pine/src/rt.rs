@@ -73,7 +73,11 @@ impl Sym {
     pub fn id(&self) -> S { if self.prefix.is_empty() { self.ticker } else { intern(&format!("{}:{}", self.prefix, self.ticker)) } }
 }
 /// 다른 주기·종목의 봉을 주는 쪽. 시작 시각 순서, 다 있는 만큼. 못 주면 까닭.
-pub trait Feed { fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String>; }
+pub trait Feed {
+    fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String>;
+    /// A chart that grows while the script is kept: the bars that start at `from` or later, as they are now. seen = the caller's note of how much it knows. None = nothing new since.
+    fn later(&self, _tf: &str, _from: f64, _seen: &mut usize) -> Option<Vec<Bar>> { None }
+}
 
 /// 지금까지의 봉과 차트 정보.
 pub struct Cx { pub b: Bar, pub bar_index: f64, pub tf: S, pub sym: Sym, past: Ser<Bar>, pub feed: Rc<dyn Feed> }
@@ -92,8 +96,8 @@ impl Bar {
 }
 
 /// request.security(lookahead_off): 차트 봉이 닫힐 때까지 닫힌 봉만 차례로 계산하고 마지막 값을 준다.
-pub struct Sec<U, A> { u: Option<Box<U>>, key: (S, S), bars: Vec<(Bar, f64)>, next: usize, last: Option<A> }
-impl<U, A> Default for Sec<U, A> { fn default() -> Self { Sec { u: None, key: ("", ""), bars: vec![], next: 0, last: None } } }
+pub struct Sec<U, A> { u: Option<Box<U>>, key: (S, S), bars: Vec<(Bar, f64)>, next: usize, seen: usize, last: Option<A> }
+impl<U, A> Default for Sec<U, A> { fn default() -> Self { Sec { u: None, key: ("", ""), bars: vec![], next: 0, seen: 0, last: None } } }
 impl<U, A: Clone> Sec<U, A> {
     pub fn eval(&mut self, cx: &Cx, sym: S, tf: S, gaps: bool, make: impl FnOnce(Cx) -> U, step: impl Fn(&mut U, Bar) -> A) -> Option<A> {
         let id = cx.sym.id();
@@ -109,7 +113,12 @@ impl<U, A: Clone> Sec<U, A> {
             self.u = Some(Box::new(make(Cx::new(s, tf, cx.feed.clone()))));
         }
         assert!(self.key == (sym, tf), "request.security 의 종목·주기가 도중에 바뀜: {:?} → {:?}", self.key, (sym, tf));
-        let (now, u, mut fresh) = (cx.end(), self.u.as_mut().expect("위에서 만듦"), false);
+        let now = cx.end();
+        if self.bars.get(self.next).is_none_or(|b| b.1 <= now) {      // the next one may have been half a bar when it was read
+            let from = if self.next == 0 { f64::NEG_INFINITY } else { self.bars[self.next - 1].1 };
+            if let Some(v) = cx.feed.later(tf, from, &mut self.seen) { self.bars.truncate(self.next); self.bars.extend(v.into_iter().map(|b| (b, tf_end(b.t, tf)))) }
+        }
+        let (u, mut fresh) = (self.u.as_mut().expect("위에서 만듦"), false);
         while self.next < self.bars.len() && self.bars[self.next].1 <= now { self.last = Some(step(u, self.bars[self.next].0)); self.next += 1; fresh = true }
         if gaps && !fresh { None } else { self.last.clone() }
     }
@@ -381,17 +390,38 @@ pub trait Script {
     fn bar(&mut self, b: Bar, out: &mut Vec<f64>);
     fn broker(&self) -> &crate::broker::Broker;
 }
+impl Script for Box<dyn Script> {
+    fn plots(&self) -> &'static [S] { (**self).plots() }
+    fn bar(&mut self, b: Bar, out: &mut Vec<f64>) { (**self).bar(b, out) }
+    fn broker(&self) -> &crate::broker::Broker { (**self).broker() }
+}
 thread_local!(static WHY: Cell<Option<String>> = const { Cell::new(None) });
-/// 봉을 다 돌린다. 스크립트가 멈추면(배열 밖 등) 그 까닭.
-pub fn run<A: Script>(make: impl FnOnce() -> Result<A, String>, bars: &[Bar]) -> Result<(A, Vec<f64>), String> {
+/// f, with a stop of the script (a panic) turned into its reason. at = bars done, for the message.
+fn caught<A>(at: &Cell<usize>, f: impl FnOnce() -> Result<A, String>) -> Result<A, String> {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| { let old = std::panic::take_hook(); std::panic::set_hook(Box::new(move |i| { if QUIET.with(Cell::get) { let m = i.payload().downcast_ref::<String>().cloned().or_else(|| i.payload().downcast_ref::<&str>().map(|s| s.to_string())); WHY.set(Some(m.unwrap_or_else(|| "멈춤".into()))) } else { old(i) } })) });
-    if bars.windows(2).any(|w| w[0].t >= w[1].t) { return Err("봉의 시각이 차례대로가 아님".into()) }
-    if let Some(b) = bars.iter().find(|b| ![b.t, b.o, b.h, b.l, b.c, b.v].iter().all(|x| x.is_finite())) { return Err(format!("봉 {} 에 수가 아닌 값", b.t)) }
     QUIET.set(true);
-    let mut at = 0;
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let mut s = make()?; let mut out = Vec::with_capacity(bars.len() * s.plots().len()); for b in bars { s.bar(*b, &mut out); at += 1 } Ok((s, out)) }));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     QUIET.set(false);
-    r.unwrap_or_else(|_| Err(format!("{at}번째 봉에서 멈춤: {}", WHY.take().unwrap_or_default())))
+    r.unwrap_or_else(|_| Err(format!("{}번째 봉에서 멈춤: {}", at.get(), WHY.take().unwrap_or_default())))
+}
+/// The bars a script may see: in order, every value a number.
+pub fn sound(bars: &[Bar]) -> Result<(), String> {
+    if bars.windows(2).any(|w| w[0].t >= w[1].t) { return Err("봉의 시각이 차례대로가 아님".into()) }
+    bars.iter().find(|b| ![b.t, b.o, b.h, b.l, b.c, b.v].iter().all(|x| x.is_finite())).map_or(Ok(()), |b| Err(format!("봉 {} 에 수가 아닌 값", b.t)))
+}
+pub fn start<A: Script>(make: impl FnOnce() -> Result<A, String>) -> Result<A, String> { caught(&Cell::new(0), make) }
+/// More bars for a script that has seen `done` bars. After an error the script is not to be used again.
+pub fn go<A: Script>(s: &mut A, done: usize, bars: &[Bar], out: &mut Vec<f64>) -> Result<(), String> {
+    let at = Cell::new(done);
+    out.reserve(bars.len() * s.plots().len());
+    caught(&at, || { for b in bars { s.bar(*b, out); at.set(at.get() + 1) } Ok(()) })
+}
+/// 봉을 다 돌린다. 스크립트가 멈추면(배열 밖 등) 그 까닭.
+pub fn run<A: Script>(make: impl FnOnce() -> Result<A, String>, bars: &[Bar]) -> Result<(A, Vec<f64>), String> {
+    sound(bars)?;
+    let (mut s, mut out) = (start(make)?, vec![]);
+    go(&mut s, 0, bars, &mut out)?;
+    Ok((s, out))
 }
 thread_local!(static QUIET: Cell<bool> = const { Cell::new(false) });

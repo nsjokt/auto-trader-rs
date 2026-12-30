@@ -8,8 +8,8 @@ use std::time::Duration;
 
 /// 이보다 오래전에 받은 값은 주지 않는다(service.PRICE_MAX_AGE_MS)
 const MAX_AGE_MS: i64 = 10_000;
-/// 업비트 시세는 김프 엔진만 본다 — 마지막으로 찾은 지 이만큼 지나면 그만 받는다
-const UPBIT_IDLE_MS: i64 = 3_600_000;
+/// 찾을 때만 받는 거래소(prices_on_request)는 마지막으로 찾은 지 이만큼 지나면 그만 받는다
+const IDLE_MS: i64 = 3_600_000;
 /// 전체 현재가가 절반 넘게 줄어든 답은 이만큼 믿지 않는다 — 계속 그러면 정말 준 것이다
 const SHRUNK_MS: i64 = 3_600_000;
 /// 이보다 오래된 일봉 환율은 쓰지 않는다
@@ -21,7 +21,7 @@ const FX_LAST: f64 = 1400.0;
 const FX_API: &str = "https://api.exchangerate-api.com/v4/latest/USD";
 
 #[derive(Default)]
-pub(crate) struct Prices { got: HashMap<Place, (i64, HashMap<String, (f64, i64)>)>, stat: HashMap<Place, (usize, usize, String)>, upbit: Option<i64>, fx_told: bool }
+pub(crate) struct Prices { got: HashMap<Place, (i64, HashMap<String, (f64, i64)>)>, stat: HashMap<Place, (usize, usize, String)>, asked: HashMap<Place, i64>, fx_told: bool }
 
 /// 못 주는 까닭: 없는 종목(404 — 부르는 쪽은 거래소에 직접 묻지 않는다) · 지금 못 받음(502)
 #[derive(Debug, PartialEq)]
@@ -30,27 +30,27 @@ pub enum No { Rejected(String), Upstream(String) }
 impl Svc {
     pub fn poll_prices(&self) {
         let now = self.now();
-        let upbit = lock(&self.px).upbit.is_some_and(|t| now - t < UPBIT_IDLE_MS);
-        let all: Vec<(Place, Ask)> = [Place::BnPerp, Place::BnSpot, Place::OkxPerp, Place::Upbit].into_iter().filter(|p| *p != Place::Upbit || upbit)
-            .filter_map(|p| Some((p, Ask { first: true, ..Ask::of(venue::prices_url(p)?) }))).filter(|x| self.door.free(&x.1)).collect();
-        let (places, asks): (Vec<Place>, Vec<Ask>) = all.into_iter().unzip();
+        let asked = |p: Place| lock(&self.px).asked.get(&p).is_some_and(|t| now - t < IDLE_MS);
+        let (places, asks): (Vec<_>, Vec<Ask>) = Place::ALL.iter().filter_map(|p| Some((*p, p.exchange()?))).filter(|(p, x)| !x.prices_on_request() || asked(*p))
+            .filter_map(|(p, x)| { let (url, read) = x.prices()?; Some(((p, read), Ask { first: true, ..Ask::of(url) })) }).filter(|x| self.door.free(&x.1)).unzip();
         let r = self.door.ask(&asks, 0, |i, v| {
-            let m = venue::read_prices(places[i], &v);
+            let (p, read) = places[i];
+            let m = read(&v);
             let (n, t, mut px) = (m.len(), self.now(), lock(&self.px));
-            let was = px.got.get(&places[i]).filter(|x| t - x.0 < SHRUNK_MS).map_or(0, |x| x.1.len());
+            let was = px.got.get(&p).filter(|x| t - x.0 < SHRUNK_MS).map_or(0, |x| x.1.len());
             if n == 0 { return (false, Err(format!("현재가 모양 이상 {}", v.to_string().chars().take(120).collect::<String>()))) }
             if n * 2 < was { return (false, Err(format!("현재가 답이 짧음: {was}종목이던 것이 {n}종목"))) }      // 받아들이면 빠진 종목이 '없는 종목'(404)이 되어 봇이 거래소에 직접 묻지도 않는다
-            px.got.insert(places[i], (t, m));
+            px.got.insert(p, (t, m));
             (true, Ok(()))
         });
         let mut px = lock(&self.px);
-        for (p, r) in places.iter().zip(r) { let s = px.stat.entry(*p).or_default(); match r { Ok(()) => s.0 += 1, Err(e) => { s.1 += 1; s.2 = e } } }
+        for ((p, _), r) in places.iter().zip(r) { let s = px.stat.entry(*p).or_default(); match r { Ok(()) => s.0 += 1, Err(e) => { s.1 += 1; s.2 = e } } }
     }
     pub fn run_prices(self: &Arc<Self>, every: Duration) {
         self.every("현재가 받기", every, |s| s.poll_prices());
     }
 
-    fn market<'a>(&self, id: &'a str) -> Result<(Place, &'a str), No> { venue::parse_id(id).filter(|x| !matches!(x.0, Place::Us | Place::OkxSpot)).ok_or_else(|| No::Rejected("현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)".into())) }
+    fn market<'a>(&self, id: &'a str) -> Result<(Place, &'a str), No> { venue::parse_id(id).filter(|x| x.0.exchange().is_some_and(|e| e.prices().is_some())).ok_or_else(|| No::Rejected("현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)".into())) }
 
     /// (값, 받은 길). 받아 둔 것이 10초 안이면 그것, 아니면 한 종목만 묻는다.
     pub fn price(self: &Arc<Self>, id: &str) -> Result<(f64, &'static str), No> {
@@ -58,7 +58,7 @@ impl Svc {
         let now = self.now();
         {
             let mut px = lock(&self.px);
-            if p == Place::Upbit { px.upbit = Some(now) }
+            px.asked.insert(p, now);
             if let Some((_, m)) = px.got.get(&p).filter(|x| now - x.0 <= MAX_AGE_MS) { return m.get(&p.symbol(base)).map(|x| (x.0, "all")).ok_or_else(|| No::Rejected(format!("{} 에 {} 없음", p.door(), p.symbol(base)))) }
         }
         self.door.lend(|get| direct::price(get, id)).map(|x| (x, "rest")).map_err(No::Upstream)
@@ -80,10 +80,10 @@ impl Svc {
     }
     pub fn trades(&self, id: &str, n: i64) -> Result<Value, No> {
         let (p, base) = self.market(id)?;
-        let url = venue::trades_url(p, base, n).ok_or_else(|| No::Rejected("체결을 주지 않는 거래소".into()))?;
+        let (url, read) = p.exchange().and_then(|x| x.trades(base, n)).ok_or_else(|| No::Rejected("체결을 주지 않는 거래소".into()))?;
         let lot = self.contracts(p, base).map_err(No::Upstream)?.ok_or_else(|| No::Rejected(format!("{} 에 {} 없음", p.door(), p.symbol(base))))?;
         let v = self.door.one(Ask::of(url), 3_000).map_err(No::Upstream)?;
-        let t = venue::read_trades(p, &v, lot).ok_or_else(|| No::Upstream("체결 모양 이상".into()))?;
+        let t = read(&v, lot).ok_or_else(|| No::Upstream("체결 모양 이상".into()))?;
         Ok(json!({"trades": t.iter().map(|x| json!([x.0, x.1, x.2, if x.3 { "buy" } else { "sell" }])).collect::<Vec<_>>()}))
     }
     /// 무기한 펀딩 정산 이력. 다 못 받으면 오류 — 일부만으로 정산하지 않는다.
@@ -109,12 +109,13 @@ impl Svc {
     /// 저장도 등록도 하지 않는 차트용 봉(시각순 [ms, 시, 고, 저, 종, 거래량], 마지막은 안 끝난 봉일 수 있다). 거래소가 한 번에 주는 것보다 많으면 과거로 이어 받는다.
     pub fn pass_bars(&self, p: Place, base: &str, tf: &str, limit: i64, before: Option<i64>) -> Res<Value> {
         self.door.keep(&format!("pass {p:?} {base} {tf} {limit} {before:?}"), PASS_KEEP_MS, || {
+            let x = p.exchange().ok_or_else(|| venue::no_tf(p.door(), tf))?;
             let (mut out, mut to) = (vec![], before);
             while (out.len() as i64) < limit {
-                let n = (limit - out.len() as i64).min(venue::page(p));
+                let n = (limit - out.len() as i64).min(x.page());
                 let a = Ask::of(venue::chart_url(p, base, tf, to, n)?);
                 let v = match self.door.one(Ask { key: format!("pass {}", a.key), ..a }, 5_000) { Ok(v) => v, Err(e) if !out.is_empty() => { eprintln!("{base} {tf} 차트의 과거 쪽을 못 받음: {e}"); break } Err(e) => return Err(e) };      // 과거 쪽을 못 받으면 받은 데까지
-                let mut rows = venue::read_bars(p, &v, true, 0)?;
+                let mut rows = x.read_bars(&v, true, 0)?;
                 rows.retain(|r| to.is_none_or(|t| r.open_time < t));
                 let Some(first) = rows.first() else { break };
                 let short = (rows.len() as i64) < n;
@@ -128,8 +129,8 @@ impl Svc {
     }
     pub fn pass_day(&self, p: Place, base: &str) -> Res<Value> {
         self.door.keep(&format!("day {p:?} {base}"), PASS_KEEP_MS, || {
-            let v = self.door.one(Ask::of(venue::day_url(p, base).ok_or("하루 변동을 주지 않는 거래소")?), 5_000)?;
-            venue::read_day(p, &v).map(|(px, pct)| json!({"price": px, "chg_pct": pct})).ok_or_else(|| "하루 변동 모양 이상".into())
+            let (url, read) = p.exchange().and_then(|x| x.day(base)).ok_or("하루 변동을 주지 않는 거래소")?;
+            read(&self.door.one(Ask::of(url), 5_000)?).map(|(px, pct)| json!({"price": px, "chg_pct": pct})).ok_or_else(|| "하루 변동 모양 이상".into())
         })
     }
 }

@@ -185,5 +185,5 @@ fn the_exchange_rate_falls_back_in_order() {
     for k in 0..3 { at(T0 + k * 301_000); assert_eq!(get(&w, "/fx").1, json!({"rate": 1400.0, "source": "constant"})); }
     assert_eq!(std::fs::read_dir(w.d.join("alert_outbox")).unwrap().count(), 1);
     let q = at_runtime::quotes::Quotes::new(&serve(&w));
-    assert!(q.fx().unwrap_err().contains("모두 실패"));
+    assert!(q.fx().unwrap_err().contains("source failed"));
 }

@@ -1,0 +1,689 @@
+BnPerp names	("binance", "perp") binance_perp BTCUSDT 1000PEPEUSDT
+BnPerp has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M
+BnPerp 1m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 c13f5ea9a31112b881450337ec92aced09bb55c372e4754b9ba3306f378f98b1
+BnPerp 1m chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 b702c9558fc3847ddeea08e34a12eaab39535cfcbf0e68051e762f9016443ce0
+BnPerp 3m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 a0772a0029de70a8f097697a43595e348ae245e5316e727eaba4dd254b3d38a2
+BnPerp 3m chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 7359e42846f99424bf111c5bb371e622d1949a581f0de0399f3dcea0eeb0952e
+BnPerp 5m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 b6c3ab86f7ab6a03a08d56fee6d58f0e9735246a30a186148c7ca826661f02ff
+BnPerp 5m chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 7e5efd0d14e8d45ca8b3106fcf1741ba99fdf908354e68666341d49e1d0f29a1
+BnPerp 15m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1564 20c2f9cd69b64d31a805d82f555188239974ae36ebcdcd548adf4e87f5618da5
+BnPerp 15m chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1298 bf94d7a3238e52d4d7d1e51dad06992f8e2464d63ed192f0fa0afff94f88f04b
+BnPerp 30m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1564 2aeaa8095bdaf9ba1289f7a1e433e427402f4c1665da8043bd2d6c868e281da4
+BnPerp 30m chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1298 3f1749c19bf7eaae509490aeaa64133bf6a9366214d939d3aefbe9fdc1fe3c6d
+BnPerp 1h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 33167be68b78bd50690d9f1028218beeea531856885cbc8b09249da5af382001
+BnPerp 1h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 665cd0dbc7c1beaecd792588cff8f76599ccc69bac4c9f3e03e71dc301071ea1
+BnPerp 2h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 1434d0fd889411b7bbbe2f66507149af1e17d5a37caecd4187b429a18bfe0684
+BnPerp 2h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 afdcbb86051c5fa36f47a8fb7a2dfae12c659a7c2e335d88e97ad79b6e69f24e
+BnPerp 4h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1549 640c73559543fb5e42bb24d81b8d25ccd582e85849f04b79d84c6f1a7fec663b
+BnPerp 4h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 ae242b34f8fccbd7e09f702cbf83c604241f2808b95b469fca18c96361540162
+BnPerp 6h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 129aca3167a29618c2d9c07e62dc4808dd969195e873ba0e530661b6a2978428
+BnPerp 6h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 4ff89711e27f0d5728225c033e43fea88a8cad3b02c31029b7d5b0fc8e8292e2
+BnPerp 8h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 52bc0d69e5d2c7aee4b58ff9410741d3f7b7b9aab74809e6718ee4193f6bfe7e
+BnPerp 8h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 becdbd0b09ff63783c06f34961e50749aa06d7c4a07bab1ce176416cb527b921
+BnPerp 12h bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1565 75b76c37b41014de5108a9e4c4ff06c3d74bd8ce70b7168080db3a6adf5f600a
+BnPerp 12h chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1298 e3d3d4a13f55ebf70d8b473b45abbadb80ce76f1ada8a134dd7a87eae92dd508
+BnPerp 1d bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1551 1eeef43be3eb7b033f94ee7bbe11886f1cfc7b80ae1b4a80fe2fca184d76e5c1
+BnPerp 1d chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 5ab07983ebab5af79db0cd04de78db6edd3627842eb6095e4a95857cb36cb4b3
+BnPerp 3d bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1552 ecda101929af86ccecf93def827d482e09609e8839afb428c2ce8c84b13757c5
+BnPerp 3d chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 e5ebf269df1828927af7f462ce1e706a72024c6725e0b210ec84250ed527d3f0
+BnPerp 1w bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1551 94ad706da9ae3bbc9af4cbd518d3a17734057c929aacc7311ce3ceec8bf19864
+BnPerp 1w chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 3ffff15c69b717565a2819052bb769dd0a3f6287bb6d6caee731d641bf71df86
+BnPerp 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+BnPerp 1M chart_url	None 0 Ok("https://fapi.binance.com/fapi/v1/klines… 1286 c5d661d486369e3ae647ab62c406af1de8e889b5ee761371c206ea8d2721223a
+BnPerp 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+BnPerp 1H chart_url	None 0 Err("binance_perp 가 1H 주기를 안 줌")\nNone 1 Er… 711 4dc86d1c773929adb8ebf35a35dada4673ffedb478187cc349de54a2442bc0e8
+BnPerp 7m bars_url	-3 Ok("https://fapi.binance.com/fapi/v1/klines?sym… 1550 a88a4bff1e3c325d7f2465062a2a566b37a0cb29526087dc84939e8ebd085a60
+BnPerp 7m chart_url	None 0 Err("binance_perp 가 7m 주기를 안 줌")\nNone 1 Er… 711 c8249677d93439186dc7dab876d628ff3797a593f7729a6860f46e09014ba2b3
+BnPerp  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+BnPerp  chart_url	None 0 Err("binance_perp 가  주기를 안 줌")\nNone 1 Err(… 687 a2a0e3e0dc7dfb02ef63215b58dff65a5c4c86a159be5a3976a8c161e8b28478
+BnPerp one address each	1000 Some("https://fapi.binance.com/fapi/v1/time")… 298 53d78b03281450298b3050c31c47ffcef42fdd43a1965b95022167e78e600e62
+BnSpot names	("binance", "spot") binance_spot BTCUSDT 1000PEPEUSDT
+BnSpot has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d 3d 1w 1M
+BnSpot 1m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 8916efdf73f78f109f149598fe7fd9aee6f0db6bf142943faa7c974d37745408
+BnSpot 1m chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 4a5033d513acff517a014c55a4b23b4f64bc77434bb8b91e61b6f93682df56cc
+BnSpot 3m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 599658b3d8f2d7e9edca1ab7632069ad5075c862db1e476ad83117560775699e
+BnSpot 3m chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 ecdf470fd968de20b7d2b6df0fe967cd523588f566e1b38b1930c3e11378b107
+BnSpot 5m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 f50c7f01ad732c45997c879dd7d85a2344befa908dc885aa593b2d1cfec46a9c
+BnSpot 5m chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 0570785f7133b396953004bef4cdbf661b896265cb67a87127d1f1bbb4c9ac5d
+BnSpot 15m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1536 4e404fd9050076d90715f9455d36820469d04c6dd583a7ac05a1c0dcfc42e389
+BnSpot 15m chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1274 ca0b55e9f197aec37db109c399fbefdbdc8d9a8018188a7047e61ea9555a64fe
+BnSpot 30m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1536 3bc023b672dd53e4cb9d199a1023d1fb998d475e54780f1dc232c899754a2bd9
+BnSpot 30m chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1274 d2fe3c33aae8617f061d66a449c572318f9af1759642f72deea3b7b1291af964
+BnSpot 1h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 4fee55231be1efcd1c0dbe951ff76c749b38310197b6e700d1a3de0692452a75
+BnSpot 1h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 de07d4fe512132c491b344bb63c9ce5230445d0b04feb8be2a5b90911948a7db
+BnSpot 2h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 6d7ac5a745b33a4a7b4d6ec82fface3068ccfa4e43232e111f8313553d2ea76f
+BnSpot 2h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 b61c57f871f2562e68a5cfa22883f28d901b0e33450f9b51f6fc4d2f312e69eb
+BnSpot 4h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1521 be881c029c8b4194d722df2833a3a90c949df8ba29a31de72abebc2c3bc54424
+BnSpot 4h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 5c7717554396df47fff5bd6ff1a5c8c76cfbb6f641c8145e55df88bcaa4e9a8b
+BnSpot 6h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 2505adcd53b1ce658039b55805f256a38ad2d303ae243a2db3bae979553371bc
+BnSpot 6h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 9c713d502ef01e00fcecce577059a57e9ca235da02b092e4a0ba0a756da1fc61
+BnSpot 8h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 7d9b6b01017a8ad0a3928bb4ff3376890c602364153aecc478f4258c983ea825
+BnSpot 8h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 1082fc75ac97d512d35de5398a44cc43172fbe5a16d71c655762a0dcd7c87a8c
+BnSpot 12h bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1537 31760a890b6dc55be74af3c86432ac5d7afb3be257b90a3f85983dfdc6350008
+BnSpot 12h chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1274 4ae277214a37a06c1da509cb2bfc237abbaa41ffa2d44c90cc5a6a6d39153b8f
+BnSpot 1d bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1523 7fa5f08bdae23b3d9d07b0021e5f75859844398c5efcca34f77459b1af58c464
+BnSpot 1d chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 7cf32338861e2cb5db20ee4fa00695e8aee3c7f209cc398ccd699dd1a5db0dc7
+BnSpot 3d bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1524 38bdc1ba69bc8d3eb86da9b4c485642191c1353ac38ea6a86b020fc384d14afe
+BnSpot 3d chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 1d36af5dba5914827b23f907f953125ad902d7009ccd39dce195706831b36dff
+BnSpot 1w bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1523 ff63834705f3a00ef48ad8a47bd8cd754b3c1dcd0b9490665d35fd48ac4a5960
+BnSpot 1w chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 dfdc693c6a252d498a6cbb158e7e9c2b2a0fb08d8d3b82e660a80e6b550e27cd
+BnSpot 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+BnSpot 1M chart_url	None 0 Ok("https://api.binance.com/api/v3/klines?s… 1262 d3c7ae9c64e36548bf35a6b2c6a85d4dc89b18429943900acca1cb2d6bb9498b
+BnSpot 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+BnSpot 1H chart_url	None 0 Err("binance_spot 가 1H 주기를 안 줌")\nNone 1 Er… 711 8326fd8497b7f74e79718ddab7e701d2e6630ede7f5df28bccc3c6f4add700c4
+BnSpot 7m bars_url	-3 Ok("https://api.binance.com/api/v3/klines?symbo… 1522 bd98c773c56a409cf5aaeb3db56325c9425e0aacb0afa1e112a925338713c526
+BnSpot 7m chart_url	None 0 Err("binance_spot 가 7m 주기를 안 줌")\nNone 1 Er… 711 4aa949123f51e26a7b09b492f44d924ace7476454e29ceb3e440baa2f269a9ec
+BnSpot  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+BnSpot  chart_url	None 0 Err("binance_spot 가  주기를 안 줌")\nNone 1 Err(… 687 596e6aefb9ba02bb5b3ad104fb084c1c78bbedf326f3a09efd7911cfcd84290f
+BnSpot one address each	1000 Some("https://api.binance.com/api/v3/time") S… 303 83e7d7006867137b4253c52064b03bcf92b4ce2763a59c5da6ef0b2bef54bb79
+OkxPerp names	("okx", "perp") okx BTC-USDT-SWAP 1000PEPE-USDT-SWAP
+OkxPerp has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 1w 1M
+OkxPerp 1m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1864 bb530ce97ece2ba631637a90c4036c2b6abb9db249b4f99b7bbefa3689838a36
+OkxPerp 1m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 2b450e200a0cb68e5ab128739565d22f6835c1034f37c920215e72ed49c8bff6
+OkxPerp 3m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1864 494abc0356351bb4d75acbc5792eff8d20cd38ea1a8c046c200cf484b06e5249
+OkxPerp 3m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 3bd1824054d2d2ad208f495bbeda87d15c523ff3f9453686d1d906a26f3ad0a3
+OkxPerp 5m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1864 ba8efd371be4df899f28a52de9b606dfbf61038a2c687e26026b6ffd5f121139
+OkxPerp 5m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 c49ceea2ca4aecd93ae3a07b8e588d2fcd45112e87c9f04fffeabe181436ce89
+OkxPerp 15m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1878 11f98bcfd61b8553417418fd34c580fd9de4422ec8db992434bbfed4cd5523e9
+OkxPerp 15m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1379 06fa52383d468a3ac98820bd2d9648f74ab48fc57186310bbd25492954a104c6
+OkxPerp 30m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1878 d4fcf8d241dddf40932b544e89df7ba35142fb53b1c5b08da21eeba83e83e1fd
+OkxPerp 30m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1379 af83dc067213484f82e3bb6ea47159d6e4c551dc41093277fb76b90fb7edd982
+OkxPerp 1h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1864 4485c1e4e8f4d60a148ea49300a6844528605813df3df68000807046e0d62f86
+OkxPerp 1h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 2b5befb3539bb148a9a21a12d06446aa1aaf98881e5431e24f3345496a4cf5d0
+OkxPerp 2h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1864 c1308bb7b628411f52ee0c9ab926feac819ed874bf55fad33391159e9d4ef724
+OkxPerp 2h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 d80772730400584ff3bee9d5b9d21f9983c4baea11c2267f9774d19b57565e6d
+OkxPerp 4h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1862 3e05efc1afbf8a41a9221696a156ea848f392d3559c2d94e2144fc8f3b732c22
+OkxPerp 4h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1367 300a90532872f06574ee7a35fedf05faba91c98222c48b9d6451f898bbd4738a
+OkxPerp 6h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1906 7e384b29d5c0a514049883f0f1d733415984819fe693eef75c811241a4cce5e7
+OkxPerp 6h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 cd6ead1f99318bc0484da9282c1b2dc61df026333b38fd270b2d8e629d120469
+OkxPerp 8h bars_url	-3 Err("okx 가 8h 주기를 안 줌")\n0 Err("okx 가 8h 주기를 안 … 558 c027e89b1cd07b7e0c1b8f50da54d0764931e5c350d998124c08785cd0c46208
+OkxPerp 8h chart_url	None 0 Err("okx 가 8h 주기를 안 줌")\nNone 1 Err("okx 가 … 603 e3e6bdcc28e71b500076c57350640a515c6a8e299592328c24c7c681db2ab80a
+OkxPerp 12h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1922 042afb66fa949efccfe7f45c679d33d103e7729177e8da4a6755c8275f05d6a7
+OkxPerp 12h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1415 64d6cb9911e320152dfc4d91bf4a53104395917aa13c84e412e306713c7ece8d
+OkxPerp 1d bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1908 bfe493e9406a80c27f9acb3e01fed69a6a529b9f97653107a024be12beab33d3
+OkxPerp 1d chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 b1483a55ced8b4a2b10ccce5024a8d078960de1fd6f29e381958468fc1ecc3d3
+OkxPerp 3d bars_url	-3 Err("okx 가 3d 주기를 안 줌")\n0 Err("okx 가 3d 주기를 안 … 558 7473749dfaf69d206793bd05d6f5a73c48d0abe0175743e6d7b3547738689eed
+OkxPerp 3d chart_url	None 0 Err("okx 가 3d 주기를 안 줌")\nNone 1 Err("okx 가 … 603 d07da5002491a5e3ce8a717b28eab7bf9c9c6863171dd4c3153952a115ac0d4e
+OkxPerp 1w bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1909 ab151bee9931bb9130eaa04e3d7671ecb227074631928e1fb781c1562a4f0d0c
+OkxPerp 1w chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 5950bdbf9766ef7e6df38da4c27e123399566e7d0e5b6ca0c95863ef53daa5f6
+OkxPerp 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+OkxPerp 1M chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1403 28ade88dbf46d65e3ae61b5ff49fa3fe690538be29d8cf3dedc1bede719a94c0
+OkxPerp 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+OkxPerp 1H chart_url	None 0 Err("okx 가 1H 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f64471348640dd3369e0077cea8431da3d569ebb1e15e29aff4faf398616b751
+OkxPerp 7m bars_url	-3 Err("okx 가 7m 주기를 안 줌")\n0 Err("okx 가 7m 주기를 안 … 558 e8d5c39f63de3d27b7ebdf350e784fb26376bce8d5091528105624c604166cb1
+OkxPerp 7m chart_url	None 0 Err("okx 가 7m 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f5b78d4699f046df03dd61b68f9f7dcbc2de38df187e1f2f20b134f6a0beb884
+OkxPerp  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+OkxPerp  chart_url	None 0 Err("okx 가  주기를 안 줌")\nNone 1 Err("okx 가  주… 579 714c5c5cf87a62e81b4b5f45b0b58f4cbced19c95f0bede2b4b377fe7712774a
+OkxPerp one address each	300 Some("https://www.okx.com/api/v5/public/time")… 352 3f00319113d7a10dac78af3d96d9b4866e41c48f110a7ec8e07a1a6167a44439
+OkxSpot names	("okx", "spot") okx BTC-USDT 1000PEPE-USDT
+OkxSpot has_tf	1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 1w 1M
+OkxSpot 1m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1794 6d7c75a245bf276132e2a66998b9c86bae68f5fec1fa11fa9d789625bf0661a6
+OkxSpot 1m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 b8638c74e19cf650295651f077f13a0d7237e54f564e4ee0d0dce0c408b3e8b6
+OkxSpot 3m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1794 ff74f6c114d59feaf0c819dd1dda73f1e0eeafe3eabd13dbbb36e9df363996ad
+OkxSpot 3m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 af54e4e1a3e94a3a75c05e1d2a19260de780ba115597b8638959bd1f539a38e5
+OkxSpot 5m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1794 a167f8c7f79c6c63352cbe1b1a6059ffd5b448456ad9478621b263e6a24d5ca3
+OkxSpot 5m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 f5b2eca0704ab9f152003c74b7c35471ff18a20075583988dca86487d6c3f61a
+OkxSpot 15m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1808 d6677c90513d106379d8e50ad822283ad257671ecd002fe33f309968b4710319
+OkxSpot 15m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1319 e70470eaa38db47b0e68dda4f74fa8e92381fcd5489d5efdc8a3f25de16cfcf5
+OkxSpot 30m bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1808 b90231bbd272d0f027a06b3171d0c27c529338445a38ac0524ca15d54a38c740
+OkxSpot 30m chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1319 61128c2e2a88385c4e64abf7ddba9dcd91eeff6439d517363c82f9fe3920277d
+OkxSpot 1h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1794 466d3b12c524697376f6e0e815a2eec0b8ee8620dd4483bfe7114aad0536d250
+OkxSpot 1h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 be709ee55a32fa26d6df871263b93ddda6e1bca0f4e7999b63b96d509504f6b9
+OkxSpot 2h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1794 99c1bb9e895fd076e0f0ae33c7919c759e2177e1ef1c34518c10f975b3e2ffa9
+OkxSpot 2h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 6b0d87983f328b4ebf7ac0a22e5ec521acf9dfd1b7fb3eecf823234e7e68db28
+OkxSpot 4h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1792 2160f9c46cf58f2923c7d57ac842ba267af56e744f37ae6b2b90c422bfa603cd
+OkxSpot 4h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1307 fc01194723f653bf90df563982f04d58abc49bac85dba0d73b4ddc85960723f7
+OkxSpot 6h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1836 ea6e19ffe1d0a887d29401641110122b2cb8a7e3110aa9d732ad7cbfae612ce9
+OkxSpot 6h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 bdbb0c0c2a2d610ae9e0fd5e48928222b06cbd296118089931de179cc1edc178
+OkxSpot 8h bars_url	-3 Err("okx 가 8h 주기를 안 줌")\n0 Err("okx 가 8h 주기를 안 … 558 c027e89b1cd07b7e0c1b8f50da54d0764931e5c350d998124c08785cd0c46208
+OkxSpot 8h chart_url	None 0 Err("okx 가 8h 주기를 안 줌")\nNone 1 Err("okx 가 … 603 e3e6bdcc28e71b500076c57350640a515c6a8e299592328c24c7c681db2ab80a
+OkxSpot 12h bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1852 480e6bdc44c522dc446494eead54e47d212a49fa76bb6bbc065438f85617d891
+OkxSpot 12h chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1355 4bf88632f3059c55657a13e80d66ba7908aa6d6097e168375f40146b01fc090a
+OkxSpot 1d bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1838 8f00db5da8c188860836dbf97495a84da4bebd2c04b902c9c65954375c92ea6d
+OkxSpot 1d chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 09a4811f11b4e22c379d1c1f57d3abc6006007788be1cf0e8bd171db981fa230
+OkxSpot 3d bars_url	-3 Err("okx 가 3d 주기를 안 줌")\n0 Err("okx 가 3d 주기를 안 … 558 7473749dfaf69d206793bd05d6f5a73c48d0abe0175743e6d7b3547738689eed
+OkxSpot 3d chart_url	None 0 Err("okx 가 3d 주기를 안 줌")\nNone 1 Err("okx 가 … 603 d07da5002491a5e3ce8a717b28eab7bf9c9c6863171dd4c3153952a115ac0d4e
+OkxSpot 1w bars_url	-3 Ok("https://www.okx.com/api/v5/market/candles?i… 1839 078a197cc2e5a33dfbbf1aca6ce7a9f007fbf872356429bee20d2707b8b4006c
+OkxSpot 1w chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 b0a56095f831e6512355373116066ce8695e1a9d4f5dc2201b62a46667e71b1a
+OkxSpot 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+OkxSpot 1M chart_url	None 0 Ok("https://www.okx.com/api/v5/market/candl… 1343 bbc9237e3cdb78a1e647398e30f4dff188ccc5ec2ce212cb8b76bbe666d6fac8
+OkxSpot 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+OkxSpot 1H chart_url	None 0 Err("okx 가 1H 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f64471348640dd3369e0077cea8431da3d569ebb1e15e29aff4faf398616b751
+OkxSpot 7m bars_url	-3 Err("okx 가 7m 주기를 안 줌")\n0 Err("okx 가 7m 주기를 안 … 558 e8d5c39f63de3d27b7ebdf350e784fb26376bce8d5091528105624c604166cb1
+OkxSpot 7m chart_url	None 0 Err("okx 가 7m 주기를 안 줌")\nNone 1 Err("okx 가 … 603 f5b78d4699f046df03dd61b68f9f7dcbc2de38df187e1f2f20b134f6a0beb884
+OkxSpot  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+OkxSpot  chart_url	None 0 Err("okx 가  주기를 안 줌")\nNone 1 Err("okx 가  주… 579 714c5c5cf87a62e81b4b5f45b0b58f4cbced19c95f0bede2b4b377fe7712774a
+OkxSpot one address each	300 Some("https://www.okx.com/api/v5/public/time")… 278 3695b853c83efa85bd93333f97bc69c2212a4c97e2a0d3ac951078e6fd21a96f
+Upbit names	("upbit", "spot") upbit KRW-BTC KRW-1000PEPE
+Upbit has_tf	1m 3m 5m 15m 30m 1h 4h 1d 1w 1M
+Upbit 1m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 78be16e1fdd03e15e8d9936fe276232d43c42a883628cbfcb50dddf4d7ca72fc
+Upbit 3m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 3m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 6b3d8fcbc01efb0586f00e6a33633a73b986a38315ab993dc5216fdfa34bab54
+Upbit 5m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 5m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1271 c6763a2052ad654fddb610c9a73de4678d8f25162514ba8b72fb1f063383bb8e
+Upbit 15m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 15m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 5904a262c90c0903c1d430251ea525decadcfdbe0b7062623e49421ed9b2eba5
+Upbit 30m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 30m chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 50d4ee788ba5ab0cefea37842ea9c58bb524e7589bf1e08c37ad80025a074544
+Upbit 1h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1h chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1283 cc8f6724c4f32835d8cf5548b39881afbf597095b94015f1ffdacea490dd1379
+Upbit 2h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 2h chart_url	None 0 Err("upbit 가 2h 주기를 안 줌")\nNone 1 Err("upbi… 627 061892783b6312c2cd8c05937a1cb14dbdcf3f007a563043f088dab417fd145f
+Upbit 4h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 4h chart_url	None 0 Ok("https://api.upbit.com/v1/candles/minute… 1295 4e5b251e29981d666fa5c4d1f12c9d0fa3b1c8286f4c215559c65276e04e6b70
+Upbit 6h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 6h chart_url	None 0 Err("upbit 가 6h 주기를 안 줌")\nNone 1 Err("upbi… 627 590370df0313ff81258b482ef1768f268f55709089d16615df54b249faf36c7e
+Upbit 8h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 8h chart_url	None 0 Err("upbit 가 8h 주기를 안 줌")\nNone 1 Err("upbi… 627 5fe87df3eb00625dfb4d6c6c7520ee5b1cd7b973e3558dcf5e30a92d82bb6dba
+Upbit 12h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 12h chart_url	None 0 Err("upbit 가 12h 주기를 안 줌")\nNone 1 Err("upb… 639 9e2d178db0d53b5e54fa32d7e3249965f268058dedeb3f5d855c7fd55f4ddf9d
+Upbit 1d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1d chart_url	None 0 Ok("https://api.upbit.com/v1/candles/days?m… 1211 ccecb6a082a9627b5a7d4f8bab56bf81522b82b5c7fad85af4f56b38621a88dd
+Upbit 3d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 3d chart_url	None 0 Err("upbit 가 3d 주기를 안 줌")\nNone 1 Err("upbi… 627 ef6522a49d9b63849168ebfa462975d71b690d6abeade5cd920761810ca73e56
+Upbit 1w bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 1w chart_url	None 0 Ok("https://api.upbit.com/v1/candles/weeks?… 1223 2023cd14f53f7f55c8e203021b24a2f70b5451d38f5d999a8d40217f6f21c0fc
+Upbit 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+Upbit 1M chart_url	None 0 Ok("https://api.upbit.com/v1/candles/months… 1235 b532a1c9824bc783ee0deb37cae4d62d7bf6661ce2628e5aa5f21efc92c655ad
+Upbit 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+Upbit 1H chart_url	None 0 Err("upbit 가 1H 주기를 안 줌")\nNone 1 Err("upbi… 627 d60c3e8f0767bd2c83423bb1ff49c4723c96f83dec46960bdeb4d3d77a59d9fb
+Upbit 7m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Upbit 7m chart_url	None 0 Err("upbit 가 7m 주기를 안 줌")\nNone 1 Err("upbi… 627 877f644d16927b677a4a7e05ee255455b2e669a9f60da955992afaf4b4230b28
+Upbit  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+Upbit  chart_url	None 0 Err("upbit 가  주기를 안 줌")\nNone 1 Err("upbit … 603 134bdd85a7df351b593e861d0e728045e4595e378a110d455bbc550481e1669b
+Upbit one address each	200 None Some("https://api.upbit.com/v1/ticker/all?quote_currencies=KRW") Some("https://api.upbit.com/v1/ticker?markets=KRW-ETH") None None
+Us names	("us", "equity") yahoo BTC 1000PEPE
+Us has_tf	1d
+Us 1m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 1m chart_url	None 0 Err("yahoo 가 1m 주기를 안 줌")\nNone 1 Err("yaho… 627 3056d2de7d8e0b7e9d4da17fb20b9255697fe37e34ff59c581d3bdd558fc5b94
+Us 3m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 3m chart_url	None 0 Err("yahoo 가 3m 주기를 안 줌")\nNone 1 Err("yaho… 627 6725d171720eb89ee321394e5a585913b75119cfcbf86a5c929b152a28f6b61a
+Us 5m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 5m chart_url	None 0 Err("yahoo 가 5m 주기를 안 줌")\nNone 1 Err("yaho… 627 2fc7606fc1072da25a9c6345eba6ddc562fbae3b7e21c558c756b43051d36990
+Us 15m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 15m chart_url	None 0 Err("yahoo 가 15m 주기를 안 줌")\nNone 1 Err("yah… 639 fe68b4cd22e777375f1f98d4d284cedc87c37ee6ee41fa8d745a6dc6f91ecf5c
+Us 30m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 30m chart_url	None 0 Err("yahoo 가 30m 주기를 안 줌")\nNone 1 Err("yah… 639 c15cafed76019fcf8eb04344b2dbd5e43bc425356300facb13bc135128e1bfec
+Us 1h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 1h chart_url	None 0 Err("yahoo 가 1h 주기를 안 줌")\nNone 1 Err("yaho… 627 0f53b708f835e11423feb17b6caecc1ccda28c118fa3a762b407169547e0a5ae
+Us 2h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 2h chart_url	None 0 Err("yahoo 가 2h 주기를 안 줌")\nNone 1 Err("yaho… 627 a9e2ed90be7497f5d4db0e7d609c27d76aa86e499e0e778bd2d59d33bb49805c
+Us 4h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 4h chart_url	None 0 Err("yahoo 가 4h 주기를 안 줌")\nNone 1 Err("yaho… 627 72b2d11cc90180ee493ff652f6811d96b988d2878b32ca85ee8d4e4c893d56bc
+Us 6h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 6h chart_url	None 0 Err("yahoo 가 6h 주기를 안 줌")\nNone 1 Err("yaho… 627 14cbf400e38bdde2205a10892263f7c2afe66542463ee82e4be5245abc8ae736
+Us 8h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 8h chart_url	None 0 Err("yahoo 가 8h 주기를 안 줌")\nNone 1 Err("yaho… 627 085c1184a3a1d88745a8b672214543ee073165f76698306ff2702a9e220034b9
+Us 12h bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 12h chart_url	None 0 Err("yahoo 가 12h 주기를 안 줌")\nNone 1 Err("yah… 639 2bd59e1dc436122ded132e11856104a6e24f0ce321d625aa5f5c9f69576fa692
+Us 1d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 1d chart_url	None 0 Err("yahoo 가 1d 주기를 안 줌")\nNone 1 Err("yaho… 627 7177ea2dae2821df32c4a3aed795756a4b4e88bb3b8ef3ee5c6b61d5961013fb
+Us 3d bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 3d chart_url	None 0 Err("yahoo 가 3d 주기를 안 줌")\nNone 1 Err("yaho… 627 d61099385d32fa3e4939932201c67349b04d9fd60a099a778e64274f6c5b540f
+Us 1w bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 1w chart_url	None 0 Err("yahoo 가 1w 주기를 안 줌")\nNone 1 Err("yaho… 627 ac4928fb7346891306e6d6dcce56516651ad00f88efab11ccc90b3faafc2e5f5
+Us 1M bars_url	-3 Err("unknown bar length: 1M")\n0 Err("unknown b… 474 2a1293f82dfe0456aed803acc43b92694a085ffcefa075260e109cb576b71948
+Us 1M chart_url	None 0 Err("yahoo 가 1M 주기를 안 줌")\nNone 1 Err("yaho… 627 9f189560a87e04674cd874a284084eca86dc891798bae90af9fab5308a7cd85f
+Us 1H bars_url	-3 Err("unknown bar length: 1H")\n0 Err("unknown b… 474 0c2b5c74d43d77743bd06f1d0562aec1cb4a12b9f77bba52ca46e4697f1a2150
+Us 1H chart_url	None 0 Err("yahoo 가 1H 주기를 안 줌")\nNone 1 Err("yaho… 627 172919e5df9bd2d4ea1c0540f8494cf3d2badae9ca410fa49e06582978769fba
+Us 7m bars_url	-3 Err("ETH: 봉을 모으지 않는 거래소")\n0 Err("ETH: 봉을 모으지 않… 698 9c63e2ed1b920c703bba7be451f98464c6eae6de6e27840d5e938c8b4b6b0b64
+Us 7m chart_url	None 0 Err("yahoo 가 7m 주기를 안 줌")\nNone 1 Err("yaho… 627 d157df64f9c47b4c77bdde3207f4638d723765434d890a1cc25c3c5749db5e0c
+Us  bars_url	-3 Err("unknown bar length: ")\n0 Err("unknown bar… 446 131cdfddea8cd429642ef29e9a2bc33ba29e66871d578337faace1f3ec15e050
+Us  chart_url	None 0 Err("yahoo 가  주기를 안 줌")\nNone 1 Err("yahoo … 603 ce4f3e47bb7dbf81a5467ebfb671f1300a948b2dcb65f9c506c9edfee2aa53d9
+equity url "XLE"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/XLE?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
+equity url "BRK-B"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
+equity url "005930.KS"	Ok("https://query1.finance.yahoo.com/v8/finance/chart/005930.KS?period1=0&period2=1798250400&interval=1d&includePrePost=false&events=div%2Csplits")
+equity url ""	Err("종목 이름 이상: \"\"")
+equity url "X/../Y"	Err("종목 이름 이상: \"X/../Y\"")
+equity url "A B"	Err("종목 이름 이상: \"A B\"")
+parse_id "BINANCE:BTCUSDT.PERP"	Some((BnPerp, "BTC"))
+parse_id "BINANCE:BTCUSDT.SPOT"	Some((BnSpot, "BTC"))
+parse_id "OKX:BTCUSDT.PERP"	Some((OkxPerp, "BTC"))
+parse_id "OKX:BTCUSDT.SPOT"	Some((OkxSpot, "BTC"))
+parse_id "UPBIT:KRW-BTC.SPOT"	Some((Upbit, "BTC"))
+parse_id "US:XLE.EQ"	Some((Us, "XLE"))
+parse_id "US:BRK-B.EQ"	Some((Us, "BRK-B"))
+parse_id "BINANCE:1000PEPEUSDT.PERP"	Some((BnPerp, "1000PEPE"))
+parse_id "US:AAAAAAAAAAAAAAAAAAAA.EQ"	Some((Us, "AAAAAAAAAAAAAAAAAAAA"))
+parse_id ""	None
+parse_id "BTC"	None
+parse_id ":"	None
+parse_id "."	None
+parse_id "BINANCE:"	None
+parse_id "BINANCE:BTCUSDT"	None
+parse_id "BINANCE:USDT.PERP"	None
+parse_id "BINANCE:BTCUSDT.EQ"	None
+parse_id "BINANCE:BTCBUSD.PERP"	None
+parse_id "BINANCE:BTC-AUSDT.PERP"	None
+parse_id "OKX:BTC-USDT.PERP"	None
+parse_id "OKX:BTCUSDT.EQ"	None
+parse_id "BYBIT:BTCUSDT.PERP"	None
+parse_id "BINANCE:btcUSDT.PERP"	None
+parse_id "binance:BTCUSDT.PERP"	None
+parse_id "BINANCE:A&limit=9USDT.SPOT"	None
+parse_id "US:../x.EQ"	None
+parse_id "US:XLE.SPOT"	None
+parse_id "US:.EQ"	None
+parse_id "US:BRK.B.EQ"	None
+parse_id "UPBIT:XRP.SPOT"	None
+parse_id "UPBIT:KRW-.SPOT"	None
+parse_id "UPBIT:KRW-XRP.PERP"	None
+parse_id "UPBIT:KRW-XRPUSDT.SPOT"	Some((Upbit, "XRPUSDT"))
+parse_id "KR:005930.EQ"	Some((Kr, "005930"))
+parse_id "US:AAAAAAAAAAAAAAAAAAAAA.EQ"	None
+parse_id "BINANCE:AAAAAAAAAAAAAAAAAAAAAUSDT.PERP"	None
+BnPerp reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnPerp reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnPerp reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
+BnPerp reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 476 198eb91999703352b983b3e772dd900b0e44dfc454c8210b4e14048f6446ddf2
+BnPerp reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 8388 2abb43ae3143ce79c48083e1600479468c7c5cedff53a4fc7f39e73d44b69d83
+BnPerp reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 366 517ef4785adff3f9d0b65a01a6abc86563ab13e24374c4b75d2cbd16f0a36f69
+BnPerp reads trades	0 None\n1 None\n2 None\n3 Some([(10, 59.94, 0.82, … 518 08ef3759567da02dfd646572abb44e1f6ff75f9699fd42d8380b689b82fb1f46
+BnSpot reads bars	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnSpot reads bars_open_too	0 Ok([Row { open_time: 1798070400000, open: 60.1, … 7613 45002f598462b494de991779bfb5ff94ea280a4eeecdcd1b99afec11af1df998
+BnSpot reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
+BnSpot reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 476 198eb91999703352b983b3e772dd900b0e44dfc454c8210b4e14048f6446ddf2
+BnSpot reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 8388 2abb43ae3143ce79c48083e1600479468c7c5cedff53a4fc7f39e73d44b69d83
+BnSpot reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 366 517ef4785adff3f9d0b65a01a6abc86563ab13e24374c4b75d2cbd16f0a36f69
+BnSpot reads trades	0 None\n1 None\n2 None\n3 Some([(10, 59.94, 0.82, … 518 08ef3759567da02dfd646572abb44e1f6ff75f9699fd42d8380b689b82fb1f46
+OkxPerp reads bars	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7198 b31224821f76e3859e0cc5e3506d783464e27fb0da9addda7bfcf341df95defc
+OkxPerp reads bars_open_too	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7389 fe1ba476f786226c60fc4b2b103a23e6305215f2b83a5df628441122d8e9b944
+OkxPerp reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
+OkxPerp reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 2d55b3716565e5119069c15794f746e8d25c3b36a21ea0ef389c35f4f317dbee
+OkxPerp reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 5435 5f2440e5b8bf95dfd0d1481659d7d465f0329e1b2928d165bb14c84dcba70fee
+OkxPerp reads prices	0 {}\n1 {}\n2 {}\n3 {}\n4 {}\n5 {}\n6 {}\n7 {}\n8 … 383 8c4e2438ae9b8eb60291c2bd2d006877b312882c08d2154ee9e981804508612a
+OkxPerp reads trades	0 None\n1 None\n2 None\n3 None\n4 Some([(11, 2.0, … 659 b7318f6e79c1b81349fc485b89c637c7833a561d8c2ca55935e204280e01cb33
+OkxSpot reads bars	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7198 980dcf47b1499c5b311738612b0e517e228bab21d7a97c94d64d0c0acee3b4ff
+OkxSpot reads bars_open_too	0 Err("봉 모양 이상 [[1798156800000,\"60.94\",\"61.5\",… 7389 8874900f23465d155fb5b8dda1bc8b69b8871a652d912782f644247998caa219
+OkxSpot reads clock	0 None\n1 None\n2 None\n3 None\n4 Some(12)\n5 None… 519 7f71680a3c960af02d575c7e026a7f3fa2a574537b3249b1f01c2f9fac06c234
+OkxSpot reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 2d55b3716565e5119069c15794f746e8d25c3b36a21ea0ef389c35f4f317dbee
+OkxSpot reads listed	0 Err("종목 목록이 빔 [[1798156800000,\"60.94\",\"61.5\"… 5462 17d0f9a11a32fc587966017144c717249623ac2174ec9ec38d983cbaf3090759
+OkxSpot reads trades	0 None\n1 None\n2 None\n3 None\n4 Some([(11, 2.0, … 659 b7318f6e79c1b81349fc485b89c637c7833a561d8c2ca55935e204280e01cb33
+Upbit reads bars	0 Err("봉 모양 이상 [1798156800000,\"60.94\",\"61.5\",\… 7561 ba11d2df99bad4b861ee5913f8aecee41c405a0a17d5ffc4ccdf9f0847f6d817
+Upbit reads bars_open_too	0 Err("봉 모양 이상 [1798156800000,\"60.94\",\"61.5\",\… 7561 ba11d2df99bad4b861ee5913f8aecee41c405a0a17d5ffc4ccdf9f0847f6d817
+Upbit reads day	0 None\n1 None\n2 None\n3 None\n4 None\n5 None\n6 … 490 0781ce9c8b9a0f4bd7a59ba0ec4e87cde46d763cb4979d9fafe80bf0b04d0d6a
+Upbit reads prices	0 {}\n1 {}\n2 {"KRW-XRP": (2860.0, 0)}\n3 {}\n4 {}… 492 bdd2e25a0ad3232c1179d25944a309db14c95c16fd9af1e45675df750e750ca7
+stock good	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 553 8099e245e3ccb8e487ed15c16597217c15e7b272b44a7b55dbb2f4840b3ffcfa
+stock other symbol	Err("XLK 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1d\" \"America/New_York\"")
+stock no result	Err("XLE 야후 답: {\"code\":\"Not Found\",\"description\":\"No data found\"}")
+stock empty	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
+stock null	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
+stock list	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
+stock empty result	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 null null null")
+stock other zone	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1d\" \"Asia/Seoul\"")
+stock monthly	Err("XLE 야후 답: 다른 종목이거나 미국 일봉이 아님 \"XLE\" \"1mo\" \"America/New_York\"")
+stock no time	Err("XLE 야후 답: timestamp 없음")
+stock no days	Err("XLE 야후 답: 열 길이가 서로 다름")
+stock one time short	Err("XLE 야후 답: 열 길이가 서로 다름")
+stock no adjusted close	Err("XLE 야후 답: 가격 열 없음")
+stock volume short	Err("XLE 야후 답: 열 길이가 서로 다름")
+stock order	Err("XLE 야후 답: 날짜 순서가 섞임")
+stock two rows of one day	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 456 31c707ff85aad31409a73e3418caf7e003c3d10cb52a9e4fa654a8de301d9f47
+stock text time	Err("XLE 야후 답: 시각이 숫자가 아님")
+stock null prices	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 552 e16f58a7a57e9c92959f2d90f2ad66b6bee66214d7f79219c177375d9f114e0a
+stock split of zero	Err("XLE 야후 답: splits 이상 {\"date\":1797949800,\"denominator\":0.0,\"numerator\":2.0}")
+stock dividend without a date	Err("XLE 야후 답: 시각이 숫자가 아님")
+stock no events	Ok(Daily { days: [Day { day: 20805, open: 90.0, hi… 529 b18a0ea4bd6e7d52037f2b9ddd8cae5608bcf41e68ed7a66e464b411331b2fd2
+calendar 2007 days	2007-01-01 2007-01-02 2007-01-03 2007-01-04 2007-0… 4014 9735b511b776f464a6a72e436ee7067222de1ffa252a652061c862211759456e
+calendar 2007 session	None None None None None None Some((1167834600000,… 85292 c840e8e062aa6ea14d04dbaa1324992d52e1081e137d5eab50db2619e3b8a0ec
+calendar 2007 last_done	13511 13511 13511 13511 13511 13511 13511 13511 13… 15605 c1ef33514b923cf00fbe8f0eb0eba3b18ef61d9c8b8aa4c736378221ff5e198e
+calendar 2007 next_open	1167834600000 1167834600000 1167834600000 11678346… 36413 b271eeec90fe6474bc6ea93b152e63fc09700bbe2da0f8627841035e9415b95d
+calendar 2007 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2007 day_of	13513 13513 13514 13514 13514 13515 13515 13515 13… 15605 2bb79dd2e57574de95502229a953971cbc483b39a569bda3579e2fb831328095
+calendar 2007 opens	[1167834600000, 1167921000000, 1168007400000, 1168… 7531 d7c5f0ccdb18eec27743ca2a0398a31556e0711093a2f1dacbd6ba773c2b9563
+calendar 2008 days	2008-01-01 2008-01-02 2008-01-03 2008-01-04 2008-0… 4025 f9825ccab78b75a97c26b21fe824cdb8994e988803208033add959d3617f8d47
+calendar 2008 session	None None None Some((1199284200000, 1199307600000)… 85943 9804aca9eb16cce1b6d4498b3aed05c1b0434e8c7d670f6aaa63847d2836d8ab
+calendar 2008 last_done	13878 13878 13878 13878 13878 13878 13880 13880 13… 15695 ca22b8a4f0a0780610ab7403cd894bd03968ae7749cadb820bcf353cae3171a0
+calendar 2008 next_open	1199284200000 1199284200000 1199284200000 11992842… 36623 6312512a296f73dbbf0c20b668d1b75b83b2d882628fee8fba5030a0b98d3b50
+calendar 2008 is_open	false false false false false false false false fa… 15189 24e3fe604db9df0548b6011e73e3d9b6e68e8d9eac74ddd06185f0ec15fb27a8
+calendar 2008 day_of	13878 13878 13879 13879 13879 13880 13880 13880 13… 15695 5c5abe06a14e09b0dd3b401a7bd6e89eed2fc40471747187c6524fad8631e878
+calendar 2008 opens	[1199284200000, 1199370600000, 1199457000000, 1199… 7591 236580bfae1206eb06039ed95e1c1172cd35ce28966b1f605c6f3ab9674b60e9
+calendar 2009 days	2009-01-01 2009-01-02 2009-01-03 2009-01-04 2009-0… 4014 d97de3c0398fbd473f87fc180dc8d3d7e61349be34aba4d00544daf9ba59c665
+calendar 2009 session	None None None Some((1230906600000, 1230930000000)… 85610 a194b0f0cc7efdaa58b1f204d39c373cbb5b53a87a2d989a0d2eafe17185153a
+calendar 2009 last_done	14244 14244 14244 14244 14244 14244 14246 14246 14… 15641 be1650a9e1660d22458548455f51fb117f837dbfc1996a4271d074ad8a00979e
+calendar 2009 next_open	1230906600000 1230906600000 1230906600000 12309066… 36497 61f1a1fbc819fb8caab40f0ac01c0ed911e760577a404d62f89e83ace725e5e6
+calendar 2009 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2009 day_of	14244 14244 14245 14245 14245 14246 14246 14246 14… 15641 81d3abfd1283e46095b098694bfe3de5dafe91335b3d7c89ea967e7289258c4a
+calendar 2009 opens	[1230906600000, 1231165800000, 1231252200000, 1231… 7561 676cba7169d78937ae0a6baa92e73462636c7b88c40c0513c74e444d254e743d
+calendar 2010 days	2010-01-01 2010-01-02 2010-01-03 2010-01-04 2010-0… 4014 30cc6bcdd689c2affa0f5ec3fec983ba446c16343f00264ca18218c96ba384e3
+calendar 2010 session	None None None None None None None None None Some(… 85610 cfeee3787dbfe569c65e9ca12abfa349816f3e698754f9dc2ee0ca6d67443ba9
+calendar 2010 last_done	14609 14609 14609 14609 14609 14609 14609 14609 14… 15641 9eab8b342c0f25d6d575aa6b10ca9dc2583e471049412ec8a0f751693b8faaf0
+calendar 2010 next_open	1262615400000 1262615400000 1262615400000 12626154… 36497 ec11219032ce85dff6a1a0f2cead9e3e5b6e961b2f1060a2fed08f1db3600c2c
+calendar 2010 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2010 day_of	14609 14609 14610 14610 14610 14611 14611 14611 14… 15641 42c639f2aa0fb0fdddd2dea13e61ef1dfcd454c4ac8775e5553877be80dd83b3
+calendar 2010 opens	[1262615400000, 1262701800000, 1262788200000, 1262… 7561 fe9a23e1b2642e3819a1ddfd0f356e1124726a4e0644927f1fbb081f5c3f7dd7
+calendar 2011 days	2011-01-01 2011-01-02 2011-01-03 2011-01-04 2011-0… 4014 14843101b9b58f83ba50ef731f6937dcfe896c0555c87c06a21bfdac25c0edd3
+calendar 2011 session	None None None None None None Some((1294065000000,… 85610 4adf62ffcc64a3d3091ad335e7c5825d2752f365b91bf2944bbacc97b0f6f142
+calendar 2011 last_done	14974 14974 14974 14974 14974 14974 14974 14974 14… 15641 f7a506e2c2f92fb50f4ad1849b3945ba5837c080ec6f77c1881631ef23c5e510
+calendar 2011 next_open	1294065000000 1294065000000 1294065000000 12940650… 36497 1c659e3f297fd73b8a18b61f1f41fc3d448e86c03e3fb2ed5e2bd7b58cf056a7
+calendar 2011 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2011 day_of	14974 14974 14975 14975 14975 14976 14976 14976 14… 15641 99cbfef55e19492ec8fc77c265b5be0e0219d795eaf325c38ded8936693198c1
+calendar 2011 opens	[1294065000000, 1294151400000, 1294237800000, 1294… 7561 58ba51b1846db2c08c5b4abd4af849ed39f921361397ffedfa8e2f4d3b511a83
+calendar 2012 days	2012-01-01 2012-01-02 2012-01-03 2012-01-04 2012-0… 4025 454061cf033a97df733e1f8a43482133adacae788a1a50bf28e2644b75217000
+calendar 2012 session	None None None None None None Some((1325601000000,… 84989 09af68c1824b88accb809da2eda33d63b4bb765b139fab2e16bdf0b517f19685
+calendar 2012 last_done	15338 15338 15338 15338 15338 15338 15338 15338 15… 15587 106aa8a30bb47c5d13bfda7183f13e53dbbc09c98bd223e1be38eca5ed0c8a9f
+calendar 2012 next_open	1325601000000 1325601000000 1325601000000 13256010… 36371 c33c6a0ddd1961e078cb88033535560ee4560e25f1c6378a866e6346758de39c
+calendar 2012 is_open	false false false false false false false false fa… 15087 871bdfac29ff72b8dc8eb00d88b9c2e2d5b06eb1c9b0afeb450aa3043a2c532b
+calendar 2012 day_of	15339 15339 15340 15340 15340 15341 15341 15341 15… 15587 a18c0cdc50f8f5f98d2a9366325505d556e772d5d57b2b58d369e598cc82304d
+calendar 2012 opens	[1325601000000, 1325687400000, 1325773800000, 1325… 7501 4059f42cf805a0c98115ce977a6d1025ba3166bb039dbf39421cafad493c83d8
+calendar 2013 days	2013-01-01 2013-01-02 2013-01-03 2013-01-04 2013-0… 4014 b5123231d19e02cb2a0201f4e1e3b4e1d629e5b15c13a3d93cdb3e34ab4416f4
+calendar 2013 session	None None None Some((1357137000000, 1357160400000)… 85610 3432368fde03ea1a6c978181b9471dcf63ece55857e0629b25bc0c69eeb1e36f
+calendar 2013 last_done	15705 15705 15705 15705 15705 15705 15707 15707 15… 15641 90c4178749c1a698e138de81fae5644b8f22af27f257db555dbe38869083f28b
+calendar 2013 next_open	1357137000000 1357137000000 1357137000000 13571370… 36497 e4edf3a19cacb135d01cecc0c34a4882827f1a82c4d209a61a56160aa618bc05
+calendar 2013 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2013 day_of	15705 15705 15706 15706 15706 15707 15707 15707 15… 15641 a36c69279dbadb97631c058a914a995014aeba2734b2daf0d0a23b56a3b10db5
+calendar 2013 opens	[1357137000000, 1357223400000, 1357309800000, 1357… 7561 9e842d9ab0aba5b4bf2b98f37c524e2e6edaaf5dbd1fa54657f1bf02f81178fa
+calendar 2014 days	2014-01-01 2014-01-02 2014-01-03 2014-01-04 2014-0… 4014 4a6e382898d7467720f111d08a702a6704af2452f40a06292f15e8a15a34ea29
+calendar 2014 session	None None None Some((1388673000000, 1388696400000)… 85610 fbc0442fe6fc0ec21d19bb1632e9e364cc1fbf0bce41278ab02f552432c000dd
+calendar 2014 last_done	16070 16070 16070 16070 16070 16070 16072 16072 16… 15641 4808ede8ac4494584896cea5b44788b9852f8f07af3d9669b152cc23737ca96e
+calendar 2014 next_open	1388673000000 1388673000000 1388673000000 13886730… 36497 3649c17d551d075bd1b98e5b3c4d2b8f0f5209de1f370f7d3c32cc452cb68ad8
+calendar 2014 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2014 day_of	16070 16070 16071 16071 16071 16072 16072 16072 16… 15641 3d6800ac73e51de11eb69185a8b9412fd286c1caa40070ff618d0a4a3c8e89f4
+calendar 2014 opens	[1388673000000, 1388759400000, 1389018600000, 1389… 7561 18f3ec4923212c514054a9624ba8d22663989a896ee05759747767ff0d68539f
+calendar 2015 days	2015-01-01 2015-01-02 2015-01-03 2015-01-04 2015-0… 4014 ecb7f0886ce5629c833bdb3700f953468b15149fc92d53d241622a47ba7ac1f6
+calendar 2015 session	None None None Some((1420209000000, 1420232400000)… 85610 e19e78d15b2dae7ef6c1e1e00d26ce6d1f91dd974467760abe8013b66feae58c
+calendar 2015 last_done	16435 16435 16435 16435 16435 16435 16437 16437 16… 15641 702eedda5b29a3e3e17777d4164836d46bf9fc7432245bfb6f282eab92bbab8c
+calendar 2015 next_open	1420209000000 1420209000000 1420209000000 14202090… 36497 8511b8e596dfedcb90ba47fbf7dff2c9fefeb8b17b7d3f9e9d07ab75176b8f81
+calendar 2015 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2015 day_of	16435 16435 16436 16436 16436 16437 16437 16437 16… 15641 25288349efabef991585c0ff912a30a068bd320e5dfe54de383bbc1c85b459de
+calendar 2015 opens	[1420209000000, 1420468200000, 1420554600000, 1420… 7561 a3d6ea9dbb8137656b771642948896343463a461e3dc0a9589c6e4811a5a3bcc
+calendar 2016 days	2016-01-01 2016-01-02 2016-01-03 2016-01-04 2016-0… 4025 cb71e43fc4538217f14b8831bcfc98686c3d67d6777a7880c4d535141338db5e
+calendar 2016 session	None None None None None None None None None Some(… 85625 784bb63f44970a7a4d35ebe2c531ba80300ef13fb022cc47a8bf5f6e957d1557
+calendar 2016 last_done	16800 16800 16800 16800 16800 16800 16800 16800 16… 15659 7a7bc59c8445b2826e8cbf2875e8200afb92ddfba2ef5f52779fbefb07303eee
+calendar 2016 next_open	1451917800000 1451917800000 1451917800000 14519178… 36539 af85c33be2164975bd727af54fcd8166b65f479ca8ba85cf0e5763c77c748db1
+calendar 2016 is_open	false false false false false false false false fa… 15155 8947e06c637b89efc19c17bdb2bbaf7b7486f3f9169e76d55662eb0d5b964cc0
+calendar 2016 day_of	16800 16800 16801 16801 16801 16802 16802 16802 16… 15659 f637f9b0412274ff397be5bb31b459608923039bf675cb360cf9c2258b318f3c
+calendar 2016 opens	[1451917800000, 1452004200000, 1452090600000, 1452… 7561 b1985bf6f9702f61e0e99125e2de77d5c317296565607db356fcc0bd2624ef92
+calendar 2017 days	2017-01-01 2017-01-02 2017-01-03 2017-01-04 2017-0… 4014 76b137ff9ff6982127918fa11760d9bf029635709c947205a6b1c4aadc14e1d9
+calendar 2017 session	None None None None None None Some((1483453800000,… 85292 d62e99e5881b899b2942716d71b52ad1d66152c310ae735fb25520826ea6aaf3
+calendar 2017 last_done	17165 17165 17165 17165 17165 17165 17165 17165 17… 15605 90473ac08c7ee22869d3678ac0c190fc2374e173eb57289c4ee8e074da969601
+calendar 2017 next_open	1483453800000 1483453800000 1483453800000 14834538… 36413 113965ceba51551b5b94d6eadb130c4bab0cb8e27a48608bf22f11da0bf3ffbc
+calendar 2017 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2017 day_of	17166 17166 17167 17167 17167 17168 17168 17168 17… 15605 be87e67b6d917f2c7b1e51186e5bba381914019496937866fc7579670ed91542
+calendar 2017 opens	[1483453800000, 1483540200000, 1483626600000, 1483… 7531 11711a7527a22dd1c1721bf6d0d60a2771f68716cd0e08681641e84499be0b59
+calendar 2018 days	2018-01-01 2018-01-02 2018-01-03 2018-01-04 2018-0… 4014 26f7fd10194e97faabefd961ae235d4b7e1e544fffdb5c49992f58ceb3c6fdc3
+calendar 2018 session	None None None Some((1514903400000, 1514926800000)… 85292 c7a716fa101587a19e2393e6f6e948a8c6c3348a49fb01e75f3868a740335825
+calendar 2018 last_done	17529 17529 17529 17529 17529 17529 17533 17533 17… 15605 c33f90fe94205d72b9ba5dd782c0a5a390a60c7d13f0141aac467fef27fbc7da
+calendar 2018 next_open	1514903400000 1514903400000 1514903400000 15149034… 36413 23b09338987b4275bc802bc68e240ffdb7300f3e9b392c4936f0855ee641bf77
+calendar 2018 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2018 day_of	17531 17531 17532 17532 17532 17533 17533 17533 17… 15605 a8d2580fe18d78210a36a70917bd022e9b605af7710b0229e9b8e6eae62cf241
+calendar 2018 opens	[1514903400000, 1514989800000, 1515076200000, 1515… 7531 befb060aff53fa4007a1de22435790c11fe10c9de6440b05317b479c3e7c044c
+calendar 2019 days	2019-01-01 2019-01-02 2019-01-03 2019-01-04 2019-0… 4014 4e0fcff3050ac9294a93e63cb3f587f7a50c98af5bd743a9447e1d0a1b18de4c
+calendar 2019 session	None None None Some((1546439400000, 1546462800000)… 85610 8ed54a972395011352d0e82f4051bde3372beb0d6824b40f886a5da3757001a5
+calendar 2019 last_done	17896 17896 17896 17896 17896 17896 17898 17898 17… 15641 ca99bb23867a69ca666dab718276644ccbf39f818bbb74165d30c75e9bdd60df
+calendar 2019 next_open	1546439400000 1546439400000 1546439400000 15464394… 36497 0091cd5f72b3483e298c2e237a0dd52913a37234c97f59b0a382f2da362decba
+calendar 2019 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2019 day_of	17896 17896 17897 17897 17897 17898 17898 17898 17… 15641 d43d513b26c5e87cf37bab66d50fbcef06f09532e67abcdc452e191339f63a92
+calendar 2019 opens	[1546439400000, 1546525800000, 1546612200000, 1546… 7561 7e754b057bf7e1a14966849714d9a17766f2607fdf7edb5e083b965552ba3fb3
+calendar 2020 days	2020-01-01 2020-01-02 2020-01-03 2020-01-04 2020-0… 4025 b1a4ec6cf0fa1093ce09c54e81583b82e4ea3e8833819c0782a675a07e9eec13
+calendar 2020 session	None None None Some((1577975400000, 1577998800000)… 85943 8534a99f63745f7c2e6b7ca1034e9d863c44f3f93780c7aee026e71de39c7cff
+calendar 2020 last_done	18261 18261 18261 18261 18261 18261 18263 18263 18… 15695 132318749ff0ebc293007a9941322b8e4f2b2496e0ee6382b9d1a7a30a510a71
+calendar 2020 next_open	1577975400000 1577975400000 1577975400000 15779754… 36623 34c0fabadad7cd2b7d6264e782b0e6331ceb174d0a645b4c2ddbb427523a68dc
+calendar 2020 is_open	false false false false false false false false fa… 15189 24e3fe604db9df0548b6011e73e3d9b6e68e8d9eac74ddd06185f0ec15fb27a8
+calendar 2020 day_of	18261 18261 18262 18262 18262 18263 18263 18263 18… 15695 9324df2a19e6b1fe77615764acb3bf9aa6e138fdfbd35d873379ddfe2b945351
+calendar 2020 opens	[1577975400000, 1578061800000, 1578321000000, 1578… 7591 644b3ff4226ef47b3f9cb59927ebf608272d59fe79a3a010dfa7d9969f9d9359
+calendar 2021 days	2021-01-01 2021-01-02 2021-01-03 2021-01-04 2021-0… 4014 3bb99ef8f259e0b9cbccb2d9a090ab8150eb3079a105f7a34bc5fff7e3cc5f49
+calendar 2021 session	None None None None None None None None None Some(… 85610 ac22c98e11a88fc9415f95ee9ea0091ef73fa9f8427cd05f91f4e794ea592511
+calendar 2021 last_done	18627 18627 18627 18627 18627 18627 18627 18627 18… 15641 a75f4cd7f118277b7e10346583744e6d01e016e96b58e7b748a5f317c08f064c
+calendar 2021 next_open	1609770600000 1609770600000 1609770600000 16097706… 36497 418ae20fa135660088d2c64f879b5b50eac3317e47181e2a4fd38c8188cd9fff
+calendar 2021 is_open	false false false false false false false false fa… 15137 9e22640a8b68a41f8d856f9d513f750c589e9267760b5353317dc95437f2e5c3
+calendar 2021 day_of	18627 18627 18628 18628 18628 18629 18629 18629 18… 15641 ea39f89326378febd040e239bd5f4c2835df7eae7e4e6ba527dfff4452096192
+calendar 2021 opens	[1609770600000, 1609857000000, 1609943400000, 1610… 7561 c433405a1e92b7aa1e50df90e41d7aa2343570d2398da0b7693a30ed1c9324ce
+calendar 2022 days	2022-01-01 2022-01-02 2022-01-03 2022-01-04 2022-0… 4014 d48fcce6be35577ff92016c9f224317e89dc835cc51be4d184a2892754f1e4d6
+calendar 2022 session	None None None None None None Some((1641220200000,… 85292 5bfbf2260dcc5853e23e299bf235993add9640cfad2777ccf41f85600c5b9d23
+calendar 2022 last_done	18992 18992 18992 18992 18992 18992 18992 18992 18… 15605 7190aa209ab6aed2a0d9604e5ca227be9e7b7ac35bd2bdfc7ea94b7009da8c23
+calendar 2022 next_open	1641220200000 1641220200000 1641220200000 16412202… 36413 a43147d0629cdfeeff350b7c7bc49365a462d58bcd1c8b22a9d9df31bbbaede3
+calendar 2022 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2022 day_of	18992 18992 18993 18993 18993 18994 18994 18994 18… 15605 9518b736c21503e5cc11d0126b82d678145f40e184a546a13614e5ba736c871f
+calendar 2022 opens	[1641220200000, 1641306600000, 1641393000000, 1641… 7531 efe347a9ac729a8ebe135ad0f9b4f4b429a0d3ec973abc85ebf5a758065d5ac3
+calendar 2023 days	2023-01-01 2023-01-02 2023-01-03 2023-01-04 2023-0… 4014 2261241048f477ee6cf2808073ac671d397cec52111a631a102a988fbc3a6a11
+calendar 2023 session	None None None None None None Some((1672756200000,… 84974 d0935b5abb7157b43a8e4c056e2d8f340ef07d78850e95d94617bd31dd534932
+calendar 2023 last_done	19356 19356 19356 19356 19356 19356 19356 19356 19… 15569 2675b6ebb7522f01655e840c32c34251866a09f0d7f56a2be1486322b8dbc441
+calendar 2023 next_open	1672756200000 1672756200000 1672756200000 16727562… 36329 fb41824fda7ce7bf992678c9451dfa38427e0582fde1726f0e7af7162fc29ab0
+calendar 2023 is_open	false false false false false false false false fa… 15069 f0597c85b8b52a3e8039a25609d3cc57de4ba02b604a956b78a01b6abb50f649
+calendar 2023 day_of	19357 19357 19358 19358 19358 19359 19359 19359 19… 15569 55d8985204978cd00c576186bfcb49643513c4362b3a378a1df5bb06e49318be
+calendar 2023 opens	[1672756200000, 1672842600000, 1672929000000, 1673… 7501 9c55257700aa1f41fb2e5b5265abb02709c46db29bd78d2b216373baacecc189
+calendar 2024 days	2024-01-01 2024-01-02 2024-01-03 2024-01-04 2024-0… 4025 270b40fe274933af3359622697de393c47f37d2b0d5a3f3caf280c5b57f70140
+calendar 2024 session	None None None Some((1704205800000, 1704229200000)… 85625 8a56c82e172be96fab7e7e88edd39a9865d2574b5afcd2c2f175ee88f08b41d5
+calendar 2024 last_done	19720 19720 19720 19720 19720 19720 19724 19724 19… 15659 d984ae04931305352c0f167b74bd44ad035656fc5af18aa3b1e45036564ae774
+calendar 2024 next_open	1704205800000 1704205800000 1704205800000 17042058… 36539 d03005be0b1fce9bea2f5a13fa5f43392a285cfae148f9c6e32d69793287b388
+calendar 2024 is_open	false false false false false false false false fa… 15155 8947e06c637b89efc19c17bdb2bbaf7b7486f3f9169e76d55662eb0d5b964cc0
+calendar 2024 day_of	19722 19722 19723 19723 19723 19724 19724 19724 19… 15659 8f92e8186c9056be6747fbceb6a6b304ad2d539ca373fe9549cca19126a906b4
+calendar 2024 opens	[1704205800000, 1704292200000, 1704378600000, 1704… 7561 c5243c58943c8d8ece61ba25dc32cf36ebdbebd8916cf03e3895715555100727
+calendar 2025 days	2025-01-01 2025-01-02 2025-01-03 2025-01-04 2025-0… 4014 5cfd80e6c40129a27fe676ef5782d6974555e842a2511c65f9952129cf964b45
+calendar 2025 session	None None None Some((1735828200000, 1735851600000)… 84974 43c688a3b125ae2848114c422adf2f82af8ce2ecd0290ee3f3c9d000143b0e0a
+calendar 2025 last_done	20088 20088 20088 20088 20088 20088 20090 20090 20… 15569 6052ed136b0e8305842537fa4c95dcbbc5e901076fb6916fd6c3fc7bac025480
+calendar 2025 next_open	1735828200000 1735828200000 1735828200000 17358282… 36329 0c00a02c1760bab14e66dcf5251a4f20136f98450c2f7cd9ea818aba69234857
+calendar 2025 is_open	false false false false false false false false fa… 15069 f0597c85b8b52a3e8039a25609d3cc57de4ba02b604a956b78a01b6abb50f649
+calendar 2025 day_of	20088 20088 20089 20089 20089 20090 20090 20090 20… 15569 95364d2c18c555535abbb242ca0d0cf42a6c414b31a63de0b1a3b0e26e6bd109
+calendar 2025 opens	[1735828200000, 1735914600000, 1736173800000, 1736… 7501 c1fcbf42185eca2ce8c5c2975d4c9b0551b64d1142a47035024c57d297950d57
+calendar 2026 days	2026-01-01 2026-01-02 2026-01-03 2026-01-04 2026-0… 4014 a0a96bdbdb74d79af1bb011ab4127d6b8e968144bf28dd4cc9bdedf7b3c7cbfc
+calendar 2026 session	None None None Some((1767364200000, 1767387600000)… 85292 380655e8b1c466ad985d5cb48c667877d8508a08dc99427ad5c7507e71a58618
+calendar 2026 last_done	20453 20453 20453 20453 20453 20453 20455 20455 20… 15605 2ad892df46b264edf3d708820dda249aee8526a17282736f06fec78f1b464d95
+calendar 2026 next_open	1767364200000 1767364200000 1767364200000 17673642… 36413 154473e590550a28feafd20cb9f851dab0d8887f1713a88001e791c02e2f22c3
+calendar 2026 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2026 day_of	20453 20453 20454 20454 20454 20455 20455 20455 20… 15605 1012efd2026a55fe002e963ef67b3a14c12a3e9fab79824a98711c47ca4b0c41
+calendar 2026 opens	[1767364200000, 1767623400000, 1767709800000, 1767… 7531 d7507e3e824dd2603c471be505ff7e874d2ff1a46b61d5b5bfabc9d47bb75286
+calendar 2027 days	2027-01-01 2027-01-02 2027-01-03 2027-01-04 2027-0… 4014 0e3940668fff5cf51ce0f6c59d03015514e6cef8671857519c0198baf151115d
+calendar 2027 session	None None None None None None None None None Some(… 85292 050aa55b4da24a56d33fe0452b1a94ead2ead4e0c9395a15bbd22df4f45ed906
+calendar 2027 last_done	20818 20818 20818 20818 20818 20818 20818 20818 20… 15605 a8e654399a3a150850f4922d691431f78246cf2c953de60b637bf1ac695dba2e
+calendar 2027 next_open	1799073000000 1799073000000 1799073000000 17990730… 36413 334df67c08d37fbd26231293bc84b25fd36cd89c43622310c6add00480d60cd0
+calendar 2027 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2027 day_of	20818 20818 20819 20819 20819 20820 20820 20820 20… 15605 1874ec19d8046b74b26a154eaf27e55c2ae54aefbd447c810710f8596afe2561
+calendar 2027 opens	[1799073000000, 1799159400000, 1799245800000, 1799… 7531 1a051f96c7b22eeee52d8369e1900589e32a560bb9c62b822f900474264ee26f
+calendar 2028 days	2028-01-01 2028-01-02 2028-01-03 2028-01-04 2028-0… 4025 66c987c2c23de290b5cb197fe15908279aecf1af904bb6ce4705e19e42f8456e
+calendar 2028 session	None None None None None None Some((1830522600000,… 85307 afba8b5c8338c3759047d7b7287561729727414b47152d6b875c80d2cbd1edf5
+calendar 2028 last_done	21183 21183 21183 21183 21183 21183 21183 21183 21… 15623 504426c50fd6a5270f015f8342875e842bf8bad6c24a56acb684c2964b4626f5
+calendar 2028 next_open	1830522600000 1830522600000 1830522600000 18305226… 36455 64a1a248ad567077d3d74f0fa9c5814a98499f7ba899cf11fae4730dcad41f89
+calendar 2028 is_open	false false false false false false false false fa… 15121 109497f9f2ae790a389015a475742d6e591ef046f080368e793130b909d4e19f
+calendar 2028 day_of	21183 21183 21184 21184 21184 21185 21185 21185 21… 15623 422af853a8b00a6d9ed68f598146c8f50de680e380eebc60294f9b29083a78eb
+calendar 2028 opens	[1830522600000, 1830609000000, 1830695400000, 1830… 7531 c8f5bb36e914bd4ce2195da80075f6161d6b807bdeea97785033a6eb33c050e7
+calendar 2029 days	2029-01-01 2029-01-02 2029-01-03 2029-01-04 2029-0… 4014 ed0f6cb01afaf639cee3c2235781e751dae3723604c3e2dc5a4c8171657ae614
+calendar 2029 session	None None None Some((1862058600000, 1862082000000)… 85292 b476d218ee2d17e04af35790184c96241bc866f764de381ff391613799db8281
+calendar 2029 last_done	21547 21547 21547 21547 21547 21547 21551 21551 21… 15605 6ca25f0f63bd3d4f19cc49888514212292e791b0cc2a2167397b65ade3810620
+calendar 2029 next_open	1862058600000 1862058600000 1862058600000 18620586… 36413 8823c99983ae1ff9f1ab9cec55d026f89102974b8ace67787f8f4038818b095d
+calendar 2029 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2029 day_of	21549 21549 21550 21550 21550 21551 21551 21551 21… 15605 a9757c8cb1b4103918f96b9d24d7f21d6818a9d498151c1c104edb2eb22f2d30
+calendar 2029 opens	[1862058600000, 1862145000000, 1862231400000, 1862… 7531 4c58cd4dd523e8f23443a2a22e2a2702feba43f2317ed2ff4e62f474bfb5516b
+calendar 2030 days	2030-01-01 2030-01-02 2030-01-03 2030-01-04 2030-0… 4014 2f5a6c07aa1252ad592e1f4afc8ef4d2cc1d0a9b37e2308cadc2b3bd2d98fa87
+calendar 2030 session	None None None Some((1893594600000, 1893618000000)… 85292 213c7ee687684503fc9c567e797bc3e743cb25bedfbfcced7e5877b5752346cd
+calendar 2030 last_done	21914 21914 21914 21914 21914 21914 21916 21916 21… 15605 fb2aa614102193269eeb3d26a8685635c428fa0bab7a0f4ce2808a5751b8d55c
+calendar 2030 next_open	1893594600000 1893594600000 1893594600000 18935946… 36413 3a2d70370474c19daf3ebf8d49fb5ded86c28bfc6bf912d4d696f6d6fbe375bc
+calendar 2030 is_open	false false false false false false false false fa… 15103 57636c5ea3ac83c9f23d053d329bdf2261c004870b0558b5817498cce013480b
+calendar 2030 day_of	21914 21914 21915 21915 21915 21916 21916 21916 21… 15605 8a4e5fc77642f59358587655f08473dfc1cc2abfc4aa4f6c5a4732c304748ae9
+calendar 2030 opens	[1893594600000, 1893681000000, 1893767400000, 1894… 7531 d1895d90914a4722f7375d761b0b3895630c3a10c842ee911a584b2a7df90e03
+service start: sent	0 https://fapi.binance.com/fapi/v1/time\n0 https:/… 256 7c9007ae5cf98fa35025ffc88675e8f7d1e775dbee0e77e30410f126b811c1d2
+service start: status	[{"appended":0,"auto":false,"conflicts":0,"errors"… 1461 cd2918fc97af2f40e40840a718f72135e6b3ec5dae9370e9ddbc3107920925e4
+service start: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 743 93d2e6603515d66f9286cff41bf5cd89c93eed3c1b6d654fef9320ddd3367913
+service second look: sent	
+service second look: status	[{"appended":0,"auto":false,"conflicts":0,"errors"… 1461 a6dbece21dacf07c9d97780cdb5c9940b96beac153ae32cd5505d682095f358d
+service second look: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 743 93d2e6603515d66f9286cff41bf5cd89c93eed3c1b6d654fef9320ddd3367913
+service an hour on: sent	3609000 https://fapi.binance.com/fapi/v1/time\n360… 348 91866f54da9198f43d3e887c1dd4056f06ffb852fdf2d2c47b8a0bfdd7c7b9de
+service an hour on: status	[{"appended":1,"auto":false,"conflicts":0,"errors"… 1491 fac34504fbba2ea1d144da3e7f4c33196da586d5345636a1190e0809e29e5fa3
+service an hour on: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 744 ca282572d70c4092477dc9b8532710d32eec0fd5c771bddd1816978c76da042a
+service two hours on: sent	7209000 https://fapi.binance.com/fapi/v1/time\n720… 597 46a170997d5275729175ac7542a1b28f692cb348a74c9e85c24d58ca8d45a3c5
+service two hours on: status	[{"appended":2,"auto":false,"conflicts":0,"errors"… 1509 12d500d35fce1e52f7ac9ba2b67c6f615880ddac53ec572f565a61198386febd
+service two hours on: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 776 01305763f3ec9d23e92a322588c5fa43b333c203edc7e985ad36f98e8888c41e
+service asking again: sent	7290000 https://fapi.binance.com/fapi/v1/time\n729… 601 5d42657fb851936b60c77999f1cde7919674f476ceb12ff9c04833f744e75c83
+service asking again: status	[{"appended":2,"auto":false,"conflicts":0,"errors"… 1562 711ba98b6e1e61928f468fffed01200b1935e7ebbf361d36a2bc64270087ddcb
+service asking again: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 776 7b3d321d7732e07a59d4a600a8eb466d952d45e16da12a1a7c8f97803eb6725e
+service three days on: sent	259209000 https://fapi.binance.com/fapi/v1/time\n2… 761 79169bbc52c1f584e2ccb41eb73c9ac902c3196c000c99505f5923b27fa40c1a
+service three days on: status	[{"appended":72,"auto":false,"conflicts":0,"errors… 1563 80943eb66051605a2dd6f05c1773521fd23ca1c6b538f7457dbcdf60c6c92b92
+service three days on: venues	{"binance_perp":{"drift_ms":0,"ip_weight_1m":null,… 775 b68656dd6892344d3b9f68b89f7a1fa3882eeadff493a3eec7c866dd661515d6
+service stale at 343799999	"BINANCE:BTCUSDT.PERP" true "BINANCE:XRPUSDT.SPOT" true "OKX:ETHUSDT.PERP" true "OKX:SOLUSDT.SPOT" true "US:XLE.EQ" false
+service stale at 343800000	"BINANCE:BTCUSDT.PERP" true "BINANCE:XRPUSDT.SPOT" true "OKX:ETHUSDT.PERP" true "OKX:SOLUSDT.SPOT" true "US:XLE.EQ" true
+service alerts	[marketdata] OKX:SOLUSDT.SPOT 2h 충돌 누적 30건(저장 안 함,… 1268 6ff2fbca2281f64b1807960cb7284708c8f1362029a1e755b4116c86a8d6b3af
+service stock bars	{"adjust":"none","bars":[[1797345000000,92.0,99.0,… 1786 83302514d0ce1d7ced06a7f7aa8639d01181155f02837add3f6382a0d7597d96
+service prices, nobody asked: sent	432000000 https://fapi.binance.com/fapi/v1/ticker/price\n432000000 https://api.binance.com/api/v3/ticker/price\n432000000 https://www.okx.com/api/v5/market/tickers?instType=SWAP
+service prices, nobody asked	{"prices":{"BINANCE:BTCUSDT.PERP":{"px":48000.5,"r… 353 a965d3c9c310722decf798cdb6a17dcbe3286bcb7b887e9b283eb7616b183073
+service price asked	Ok((2859.0, "rest"))
+service prices, asked once: sent	432002000 https://api.upbit.com/v1/ticker?markets=… 300 e7fff20bc9e0d7e816d7f5c1d24c0f0dba448d3361c4fbb5ce9611981fd1c777
+service prices, asked once	{"prices":{"BINANCE:BTCUSDT.PERP":{"px":48000.5,"r… 396 a4c2f6f8bd86f60c06b43a88a3bcbb31af41158e5b9b57d36efd3360669b514a
+service prices, still asked: sent	432004000 https://fapi.binance.com/fapi/v1/ticker/… 242 7b5b69c569ee709bc4dd7a9b1316a01a46ca494422801106a47399d448e4a151
+service prices, still asked	{"prices":{"BINANCE:BTCUSDT.PERP":{"px":48000.5,"r… 396 c350936e62ef541252058141d7be3901dda5196659fc55b49563bfeb7e77592f
+service prices, an hour later: sent	435604000 https://fapi.binance.com/fapi/v1/ticker/price\n435604000 https://api.binance.com/api/v3/ticker/price\n435604000 https://www.okx.com/api/v5/market/tickers?instType=SWAP
+service prices, an hour later	{"prices":{"BINANCE:BTCUSDT.PERP":{"px":48000.5,"r… 396 cae0e64d81914e1a768a279d1e71dc4f1f769c1399d2c404ad7eefc8de3e2ea2
+service register BINANCE:SOLUSDT.PERP 1h	Ok(false)
+service register BINANCE:SOLUSDT.SPOT 2h	Ok(false)
+service register OKX:ETHUSDT.PERP 1h	Ok(false)
+service register OKX:ETHUSDT.SPOT 2h	Ok(false)
+service register US:XLK.EQ 1d	Ok(false)
+service register US:BRK-B.EQ 1d	Ok(false)
+service register UPBIT:KRW-XRP.SPOT 1d	Err("upbit 의 1d 봉은 모으지 않는다")
+service register US:XLK.EQ 1h	Err("yahoo 의 1h 봉은 모으지 않는다")
+service register OKX:ETHUSDT.PERP 8h	Err("okx 의 8h 봉은 모으지 않는다")
+service register OKX:NOPEUSDT.PERP 1h	Err("okx 에 NOPE-USDT-SWAP 없음")
+service register BINANCE:NOPEUSDT.PERP 1h	Err("binance_perp 에 NOPEUSDT 없음")
+service register BINANCE:NOPEUSDT.SPOT 1h	Err("binance_spot 에 NOPEUSDT 없음")
+service register US:NOPE.EQ 1d	Err("yahoo 에 NOPE 없음")
+service register BYBIT:BTCUSDT.PERP 1h	Err("BYBIT:BTCUSDT.PERP: 모르는 종목 모양")
+service register BINANCE:BTCUSDT.PERP 3m	Err("모르는 봉 길이: binance/perp/BTC/3m")
+service register: sent	435665000 https://fapi.binance.com/fapi/v1/exchang… 904 39718f36ce4b3100b0b41b921ae6117e72049317b006175be0f7d90c9923ef2d
+service register: auto_registry.json	[\n  {\n    "added": 1798693265000,\n    "inst_id"… 2750 a466ad150c4797bf36cff0996f3d79ef7c9bf5add871b588ef1fd0b6580dd9c4
+service after registering: sent	436519000 https://fapi.binance.com/fapi/v1/time\n4… 1258 8e7abbb242c2c05d4d1f1c3cd3568cd67cda82496b9196fd14a4c992481073d6
+http /pass?venue=binance&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance&kind=klines&symbol=SOL&tf=3d	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.25,"price":1.95}
+http /pass?venue=binance&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=3d	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance_perp&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798156800000,60.94,61.5,59.7,59.94,1234.5]]}
+http /pass?venue=binance_perp&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.25,"price":1.95}
+http /pass?venue=binance_perp&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=okx&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
+http /pass?venue=okx&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
+http /pass?venue=okx&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
+http /pass?venue=okx&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,4203952.67]]}
+http /pass?venue=okx&kind=ticker24&symbol=SOL	200 {"chg_pct":25.0,"price":2.0}
+http /pass?venue=okx&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
+http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
+http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
+http /pass?venue=okx_perp&kind=klines&symbol=SOL&tf=6h&limit=2	200 {"candles":[[1798250400000,1589.84,1591.39,1555.01,1562.85,420395.267]]}
+http /pass?venue=okx_perp&kind=ticker24&symbol=SOL	200 {"chg_pct":25.0,"price":2.0}
+http /pass?venue=okx_perp&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=1d&limit=5	200 {"candles":[[1798243200000,2890.0,2900.0,2850.0,2860.0,15000000.0]]}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	200 {"candles":[[1798243200000,2890.0,2900.0,2850.0,2860.0,15000000.0]]}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=3d	422 {"error":"이 거래소가 3d 봉을 주지 않음"}
+http /pass?venue=upbit&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"이 거래소가 6h 봉을 주지 않음"}
+http /pass?venue=upbit&kind=ticker24&symbol=SOL	200 {"chg_pct":-1.4137931034482798,"price":2859.0}
+http /pass?venue=upbit&kind=x&symbol=SOL	422 {"error":"kind 는 klines·ticker24"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=ticker24&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=us&kind=x&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=5	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=1d&limit=3&before_ms=1798300000000	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=3d	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=klines&symbol=SOL&tf=6h&limit=2	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=ticker24&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /pass?venue=binance_spot&kind=x&symbol=SOL	422 {"error":"venue 는 binance·binance_perp·okx·okx_perp·upbit"}
+http /price?inst_id=BINANCE:SOLUSDT.PERP	200 {"px":61.5,"source":"rest"}
+http /trades?n=5&inst_id=BINANCE:SOLUSDT.PERP	200 {"trades":[[10,59.94,0.82,"sell"]]}
+http /funding?start=1798128000000&end=1798128000001&inst_id=BINANCE:SOLUSDT.PERP	200 {"events":[[1798128000000,0.0001]]}
+http /price?inst_id=BINANCE:XRPUSDT.SPOT	502 {"error":"UPSTREAM","reason":"BINANCE:XRPUSDT.SPOT odd price (direct): [{\"price\":\"1.95\",\"symbol\":\"XRPUSDT\"},{\"price\":\"48010\",\"symbol\":\"BTCUSDT\"}]"}
+http /trades?n=5&inst_id=BINANCE:XRPUSDT.SPOT	404 {"error":"REJECTED","reason":"binance_spot 에 XRPUSDT 없음"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=BINANCE:XRPUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /price?inst_id=OKX:ETHUSDT.PERP	502 {"error":"UPSTREAM","reason":"OKX:ETHUSDT.PERP odd price (direct): {\"instId\":\"SOL-USDT\",\"last\":\"2\",\"open24h\":\"1.6\"}"}
+http /trades?n=5&inst_id=OKX:ETHUSDT.PERP	200 {"trades":[[11,1568.0,1.0,"buy"],[12,1567.0,3.0,"sell"]]}
+http /funding?start=1798128000000&end=1798128000001&inst_id=OKX:ETHUSDT.PERP	502 {"error":"UPSTREAM","reason":"HTTP 400 {\"code\":-1121,\"msg\":\"Invalid symbol.\"}"}
+http /price?inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /trades?n=5&inst_id=OKX:SOLUSDT.SPOT	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=OKX:SOLUSDT.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /price?inst_id=UPBIT:KRW-XRP.SPOT	200 {"px":2859.0,"source":"rest"}
+http /trades?n=5&inst_id=UPBIT:KRW-XRP.SPOT	404 {"error":"REJECTED","reason":"체결을 주지 않는 거래소"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=UPBIT:KRW-XRP.SPOT	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /price?inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /trades?n=5&inst_id=US:XLE.EQ	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=US:XLE.EQ	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http /price?inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /trades?n=5&inst_id=BYBIT:BTCUSDT.PERP	404 {"error":"REJECTED","reason":"현재가·호가를 주지 않는 종목(바이낸스·OKX 무기한·업비트 원화만)"}
+http /funding?start=1798128000000&end=1798128000001&inst_id=BYBIT:BTCUSDT.PERP	400 {"error":"BAD_REQUEST","reason":"무기한 종목과 start ≤ end 가 필요"}
+http: sent	436579000 https://api.binance.com/api/v3/klines?sy… 2546 9b426ac7e8f0a526a46719d9cdb34f5cfc9142d639dc7d5fcfda2a51b81e27ac
+Kr names	("kr", "equity") yahoo 005930.KS 005930.KS XKRX KRW Asia/Seoul
+Kr has_tf	1d
+parse_id "KR:069500.EQ"	Some((Kr, "069500"))
+parse_id "KR:005930.KS.EQ"	None
+parse_id "KR:005930.SPOT"	None
+parse_id "KR:.EQ"	None
+parse_id "KR:00-59.EQ"	None
+parse_id "kr:005930.EQ"	None
+Kr stock 005930	Ok(Daily { days: [Day { day: 17647, open: 50420.0,… 2520 3a3d95076cc2a8d391ec32af1262a25c4e98e9b0764fc33cf8c8e3695d822654
+Kr stock 069500	Ok(Daily { days: [Day { day: 13629, open: NaN, hig… 1121 fdd2de38f4dd25534287e03d2f1bc8d7e01c2a131167618e7c99ca6679681a5f
+Kr calendar 2009 sessions	
+Kr calendar 2009 next_open	9223372036854775807 9223372036854775807 9223372036… 21395 a3fcb2bb5391abf013d98dd996a972af2ccdd070a94b5f1a9c05634bf170ced7
+Kr calendar 2009 is_open	false false false false false false false false fa… 6569 d577344587d68e6ee6189c2e81456a53f5b35e5ae694f433e7b3c59ec4f242ed
+Kr calendar 2010 sessions	2010-01-04 (1262566800000, 1262584800000) 2010-01-… 10541 398f417e70c6869ad9d0c543f99935fa5b33c6fa20eaab54ad7b5c3e58fd1d77
+Kr calendar 2010 next_open	1262566800000 1262566800000 1262566800000 12625668… 29385 1f557e8abc7d1a09eabad97db43b0d23570108026d30b4a46ff33b17ec306f48
+Kr calendar 2010 is_open	false false false false false false false false fa… 11591 53c9293b95b5eeb59b5c0d82a1481119bb0f5912be7c87e2681537d6784f1513
+Kr calendar 2011 sessions	2011-01-03 (1294016400000, 1294034400000) 2011-01-… 10415 27fc9cd7a6aa23fc1ff9e2022656e68959f63d939c781ae66f371bb71a32739e
+Kr calendar 2011 next_open	1294016400000 1294016400000 1294016400000 12940164… 29217 46add9b5a1e264d1fb6540dca4ffa501079a9bfbde5e985dbcb89377a40b78de
+Kr calendar 2011 is_open	false false false false false false false false tr… 11531 6af990262375820515239cc2330e21d53d90e4d8025a2888b7c13134b26fb62f
+Kr calendar 2012 sessions	2012-01-02 (1325466000000, 1325484000000) 2012-01-… 10415 7a1cc1ec6754d95f3f77ea6d27208ca9c4fd13fe65ff19ab21c1496a71bc1ff5
+Kr calendar 2012 next_open	1325466000000 1325466000000 1325466000000 13254660… 29259 72a128c51f7d1d781c6e302a0ee25968e13a38656631502bd5cacab00822f04b
+Kr calendar 2012 is_open	false false false false false true false true true… 11549 efcb2c41ce95908cc6ff35b0965a18ebfa2fa0df8eb505cda218e15d31847760
+Kr calendar 2013 sessions	2013-01-02 (1357088400000, 1357106400000) 2013-01-… 10373 3fc18550decc00cc937a1e4a05d612632dde8cfbf8cba0d910e96f09b17f715f
+Kr calendar 2013 next_open	1357088400000 1357088400000 1357088400000 13570884… 29161 ef15329c90e08e4b872299fa91653e4fd087b972998c44e5c7267a15b4ae447e
+Kr calendar 2013 is_open	false false false false false true false true true… 11511 6618c4049d60c2646e4de42e1f71b2084670d2f6dbc39f626a1d0002ab9e6f0b
+Kr calendar 2014 sessions	2014-01-02 (1388624400000, 1388642400000) 2014-01-… 10289 b8e61e46ee76a3e8913c99c553465dc550d1291622c54da0026493370763d28c
+Kr calendar 2014 next_open	1388624400000 1388624400000 1388624400000 13886244… 29049 34a69807725bbaa7f83e018b169cbe5d29c50deb3b36270b270e6bfdd158b059
+Kr calendar 2014 is_open	false false false false false true false true true… 11471 3a903ef4a6a62895590d16f746e06288a193ed44b54e8251714c50e1b65428eb
+Kr calendar 2015 sessions	2015-01-02 (1420160400000, 1420178400000) 2015-01-… 10415 c1d85ebdbc6c73a518d41a56f7b6bd56acde424019b8e32f63a584ed1bf4f716
+Kr calendar 2015 next_open	1420160400000 1420160400000 1420160400000 14201604… 29217 c000fec2527ed4c9e25b387df024d669656478961ef899de9f7f266a6ea12117
+Kr calendar 2015 is_open	false false false false false true false false fal… 11531 89121e55e748963c4d48fafe7d6495af607e90a35679e121c56dd4704a67a4fe
+Kr calendar 2016 sessions	2016-01-04 (1451869200000, 1451887200000) 2016-01-… 10331 3980378839907da1eb651f16cbbd757fe7a909b31fdd12e25ce01600159b3658
+Kr calendar 2016 next_open	1451869200000 1451869200000 1451869200000 14518692… 29147 7ee95dbf31a3d392be126ead682246cc8aaef8c080b40d1f940e221f8f8f5550
+Kr calendar 2016 is_open	false false false false false false false false fa… 11509 3f3aca2bb25a7c929c7b461f1229a072897176ea96c191b46470de9b3520ca8a
+Kr calendar 2017 sessions	2017-01-02 (1483318800000, 1483338600000) 2017-01-… 10205 6762e856cfdb8ccc74205a16e1efea467f0e224952e94520a2f138eab1472574
+Kr calendar 2017 next_open	1483318800000 1483318800000 1483318800000 14833188… 28937 58cdd6d729ccda6166780c0391f48f6403b3dc5afee194594ea82135527c650d
+Kr calendar 2017 is_open	false false false false false true false true true… 11432 b5c907836d8004e25c7420aefb7302138620c9e0cdba06aefcf6166e6f957705
+Kr calendar 2018 sessions	2018-01-02 (1514854800000, 1514874600000) 2018-01-… 10247 dbf24e41359fcc8bc6576a9bb098929819cf9f743ecb16aaeabe09c3594925b3
+Kr calendar 2018 next_open	1514854800000 1514854800000 1514854800000 15148548… 28993 254e16d46704be5e1cc23090222138cfe6c86fe6b8a6307990364eb724a37018
+Kr calendar 2018 is_open	false false false false false true false true true… 11451 eb8ac60db7c46af61d5536ac2ceafdda1fdf56f8fc78029eb146af816ea3ee1f
+Kr calendar 2019 sessions	2019-01-02 (1546390800000, 1546410600000) 2019-01-… 10331 0df625871e24682f24f3a5617153013bf64acd44f3ec501b873289ecc08b9874
+Kr calendar 2019 next_open	1546390800000 1546390800000 1546390800000 15463908… 29105 e9adf91ba7f7a85dd0c6ca76fbe8e3b42f990c3d5d358deb45c94066e7dbe5c8
+Kr calendar 2019 is_open	false false false false false true false true true… 11491 3b75f3991fcf0a380e1e3a391892d0f69414bef401df6f32f3774b2048998978
+Kr calendar 2020 sessions	2020-01-02 (1577926800000, 1577946600000) 2020-01-… 10415 263021bc50673dd0d49596cbd882a1df20630fe4719ef731b68e6f9fd0d5b1b1
+Kr calendar 2020 next_open	1577926800000 1577926800000 1577926800000 15779268… 29259 d982329e7e8105511f1447cd60d746e77d3cb1b24763288c69bda772f113c0b4
+Kr calendar 2020 is_open	false false false false false true false true true… 11549 bb8fa3eabe3ccee2ff89489c3143f7d861d66cfa08ccfc9cf5f2d964b1843043
+Kr calendar 2021 sessions	2021-01-04 (1609722000000, 1609741800000) 2021-01-… 10415 37484559b70195746435eb4ed09f7284cf8017cff024ccedd9ca584468d59e61
+Kr calendar 2021 next_open	1609722000000 1609722000000 1609722000000 16097220… 29217 66e14a8de53cd5ddc159baf7e4544986d659f28b02088e191d15039c678bad30
+Kr calendar 2021 is_open	false false false false false false false false fa… 11531 fc58332fe1848e0d338383f4953034b832044b59e6eb56a8793dbbea029d9a20
+Kr calendar 2022 sessions	2022-01-03 (1641171600000, 1641191400000) 2022-01-… 10331 4a11a0f20404c40ef86fa68fd3485469830c4914e51d6f27d3b282743845863c
+Kr calendar 2022 next_open	1641171600000 1641171600000 1641171600000 16411716… 29105 f76ba7e718dd10e084c29f32642735e1c7675a4625c03e257ab6e8d0dff44833
+Kr calendar 2022 is_open	false false false false false false false false tr… 11491 3145b27fac5931fb1a461bca2ba29e86adb7008705bedf104488266b37324bfc
+Kr calendar 2023 sessions	2023-01-02 (1672621200000, 1672641000000) 2023-01-… 10289 6372d47b8b152f31451ec3fbe03390b0d5f9c45f8096e57022eb5cf2344a3c28
+Kr calendar 2023 next_open	1672621200000 1672621200000 1672621200000 16726212… 29049 a28e9f86b7f97bac6cee830851c8858cecc731d6e193908d78f9a8eb8729a248
+Kr calendar 2023 is_open	false false false false false true false true true… 11471 9189aaa083134e0d9648b4629716c5bd36227b09477a9deb50a5f00a3d17b53d
+Kr calendar 2024 sessions	2024-01-02 (1704157200000, 1704177000000) 2024-01-… 10247 5fec5b62dd17a7d286e50e45d73c993514635dbeb5a1a7a6d965cf0cc5294e98
+Kr calendar 2024 next_open	1704157200000 1704157200000 1704157200000 17041572… 29035 280384c9eda54eb8a8d60265e9e59c61c395d6312d765f2fbb8609b9d609886e
+Kr calendar 2024 is_open	false false false false false true false true true… 11469 f8ac739e928c546720a1b7ac5a1dc9437046a55fced34b1421e3201eceb463aa
+Kr calendar 2025 sessions	2025-01-02 (1735779600000, 1735799400000) 2025-01-… 10163 9d9c6b84222b4ea6b57ac463d7dba9a349d4dd3dc9e7a9f6410b4fecb209c78f
+Kr calendar 2025 next_open	1735779600000 1735779600000 1735779600000 17357796… 28881 8b20fca8b0292bdea9192df0db4a3fd10de9398241cfb02e4d3ea36ee4592352
+Kr calendar 2025 is_open	false false false false false true false true true… 11411 a509643b352d41a4574dc3d069722a8420731ad343f7849025191ab7e9f67486
+Kr calendar 2026 sessions	2026-01-02 (1767315600000, 1767335400000) 2026-01-… 10247 f9a8afb3912d871cb44dbd401d3e3fa7d48ebed898f180ab96d3cbf21088941b
+Kr calendar 2026 next_open	1767315600000 1767315600000 1767315600000 17673156… 28993 e87bdc58cd1817138381097f0958ce5f9e32091fda81f34a0d3916c413f6579d
+Kr calendar 2026 is_open	false false false false false true false false fal… 11451 94f24655a1182513cdf4cb1b790b21b664990420d960684b45960e15f73739e2
+Kr calendar 2027 sessions	2027-01-04 (1799024400000, 1799044200000) 2027-01-… 10289 0df51cc4dfe63af7af796fd0be900f324b14e13e4e093bd6e81036fa06a78cec
+Kr calendar 2027 next_open	1799024400000 1799024400000 1799024400000 17990244… 29097 ad288e52b73722e4a69982b845552c8f8906e386cda5b9650bbc939612b41b23
+Kr calendar 2027 is_open	false false false false false false false false fa… 11471 a3f256a9398b6db95fb9aa81a26a5fb5b5137d03b756e14afaef42fe406873fc
+Kr calendar 2028 sessions	
+Kr calendar 2028 next_open	9223372036854775807 9223372036854775807 9223372036… 21959 10c4587a58a4ce452b088d031f2e608bf3e4e364de225a61fc42ad9720a0e085
+Kr calendar 2028 is_open	false false false false false false false false fa… 6587 bab7508c63538b40c9e67ccd00c2b5b0c8357d9500303dd7ae9631c3f310b73b
+written XLE: first part	(Ok(81), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
+written XLE: actions	[(1788355800000, 0.5, 0.0), (1788442200000, 0.0, 2.0)]
+written XLE: 86 files	market/us/equity/XLE/1d/day/2026-09-01.parquet 985… 9577 72d3d1554fce94fa22e79cd96dbf71b5d18ccde27e37f382fd9c3d29258c170f
+written 005930: corrected	[]
+written 005930: first part	(Ok(2470), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
+written 005930: actions	[(1490832000000, 140.0, 0.0), (1498694400000, 140.… 1161 612c15b9e03ee3e977cde93c4893ded0e37cfc8bedf75466b5c1c19e9f4af07f
+written 005930: 2570 files	market/kr/equity/005930/1d/day/2017-01-02.parquet … 295385 0532feee0b6099da2736689d05dab7170916af3379a515319615221162d7ac3e
+written 069500: corrected	[]
+written 069500: first part	(Ok(2454), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
+written 069500: actions	[(1493251200000, 475.0, 0.0), (1501200000000, 100.… 1027 e96b345a451c66714728450595b21aff9af638f9d117bd5b74ecc41740856c04
+written 069500: 2554 files	market/kr/equity/069500/1d/day/2017-01-02.parquet … 293545 5afad5b083c5350cd9ae7224ec757d7c132026f62ef568fe7edc8e62744862c8

@@ -3,7 +3,7 @@ use super::js::J;
 use super::{book, cycle_start};
 use crate::alerts;
 use crate::Res;
-use at_data::calendar as cal;
+use at_data::venue::us as cal;
 use at_runtime::replay::{iso_utc, parse_iso};
 use std::path::Path;
 

@@ -1,7 +1,9 @@
-//! 시세 저장소·수집·현재가와 미국 달력·일봉, 그것을 내주는 HTTP(M102.4).
+//! 시세 저장소·수집·현재가와 주식 달력·일봉, 그것을 내주는 HTTP(M102.4).
 pub mod archive;
 pub mod calendar;
 pub mod collect;
+pub mod compare;
+pub mod corrected;
 pub mod day;
 pub mod door;
 pub mod equity;
@@ -12,5 +14,6 @@ pub mod price;
 pub mod query;
 pub mod sha;
 pub mod snapshot;
+pub mod source;
 pub mod store;
 pub mod venue;

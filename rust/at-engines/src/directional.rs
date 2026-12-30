@@ -33,9 +33,9 @@ pub fn sma_at(done: &[f64], n: usize) -> Option<(f64, f64)> {
 
 impl Directional {
     pub fn from_spec(v: &Value) -> Res<Self> {
-        if v["strategy"] != "directional" { return Err("directional 명세 아님".into()) }
+        if v["strategy"] != "directional" { return Err("not a directional spec".into()) }
         let coin = s(v, "coin")?;
-        Ok(Directional { name: s(v, "name")?, bar_s: v["bar_seconds"].as_i64().ok_or("bar_seconds")?, tf: s(v, "interval")?, inst: insts(v)?.remove(&coin).ok_or("명세 insts 없음")?, coin, sector: s(v, "sector")?,
+        Ok(Directional { name: s(v, "name")?, bar_s: v["bar_seconds"].as_i64().ok_or("bar_seconds")?, tf: s(v, "interval")?, inst: insts(v)?.remove(&coin).ok_or("spec has no insts")?, coin, sector: s(v, "sector")?,
                          sma: v["sma_period"].as_u64().ok_or("sma_period")? as usize, max_pct: f(v, "max_position_pct")?, sl_pct: f(v, "catastrophic_sl_pct")?,
                          deploy_frac: f(v, "deploy_frac")?, multiplier: f(v, "multiplier")?, last_bar: None, out_us: i64::MIN, pos: None, again: Redo::new() })
     }
@@ -49,7 +49,7 @@ impl Directional {
         Ok(Some((done.iter().map(|b| b.close).collect(), l.t_ms, l.close)))
     }
 
-    fn saw(&self, cx: &Ctx, close: f64, sma: f64) { cx.saw(&self.coin, &format!("종가가 {}봉 평균보다 위", self.sma), close, sma, (close > sma) as i8) }
+    fn saw(&self, cx: &Ctx, close: f64, sma: f64) { cx.saw(&self.coin, &format!("close above its {}-bar average", self.sma), close, sma, (close > sma) as i8) }
     fn enter(&mut self, cx: &mut Ctx) -> Res<()> {
         if self.pos.is_some() { return Ok(()) }
         let Some((done, last, px)) = self.bars(cx)? else { return Ok(()) };
@@ -58,7 +58,7 @@ impl Directional {
         let Some((close, sma)) = sma_at(&done, self.sma) else { return Ok(()) };
         self.saw(cx, close, sma);
         if !(close > sma && px > 0.0) { return Ok(()) }                                  // 숫자가 아니면(NaN) 사지 않는다
-        if cx.stale { cx.tell(format!("{}: {} 진입 신호가 다시 시작하기 전에 닫힌 봉의 것 — 들어가지 않고 다음 봉부터 본다", self.name, self.coin)); return Ok(()) }      // 결정 1(12-29 사용자): 지난 봉의 신호를 지금 가격에 사지 않는다
+        if cx.stale { cx.tell(format!("{}: {} entry signal of a bar that closed before the restart — not entered, looking from the next bar on", self.name, self.coin)); return Ok(()) }      // decision 1 (user, 12-29): the signal of a past bar is not bought at the present price
         let size = cx.risk.engine_capital(&self.name) * self.deploy_frac * self.multiplier * self.max_pct.min(0.5);
         let Some(lease) = cx.allow(&self.name, &self.coin, size)? else { return Ok(()) };
         let r = self.open(cx, size);
@@ -74,7 +74,7 @@ impl Directional {
         let pid = format!("directional_{}_{us:x}", self.coin);
         let o = Order { engine: &self.name, pid: &pid, inst: &self.inst.id, symbol: &self.inst.symbol, buy: true, why: "open", want: size, unit: "quote" };
         let Some(r) = cx.send(o, |cx| Ok(cx.spot(&self.name).market_buy(&self.inst.symbol, size, &bids, &asks, ts)))? else { self.again.add(&pid, Again::Open(size)); return Ok(()) };
-        let x = match r { Ok(x) => x, Err(e) => { missed(cx, &self.name, &self.coin, &format!("체결 안 됨 {e:?}")); return Ok(()) } };
+        let x = match r { Ok(x) => x, Err(e) => { missed(cx, &self.name, &self.coin, &format!("the fill did not work {e:?}")); return Ok(()) } };
         let p = Position { pid, entry_us: us, opened_us: us, entry: x.avg_price, qty: x.filled, fee: x.fee, size_usd: size, sma_period: self.sma as i64 };
         let (pid, state) = (p.pid.clone(), p.state(&self.coin));
         self.pos = Some(p);
@@ -88,7 +88,7 @@ impl Directional {
         if bids.is_empty() { self.again.later(cx, &p.pid, reason.into()); return Ok(()) }      // 호가가 없으면 보내지 않는다
         let o = Order { engine: &self.name, pid: &p.pid, inst: &self.inst.id, symbol: &self.inst.symbol, buy: false, why: "close", want: p.qty, unit: "base" };
         let Some(r) = cx.send(o, |cx| Ok(cx.spot(&self.name).market_sell(&self.inst.symbol, p.qty, &bids, &asks, ts)))? else { self.again.add(&p.pid, Again::Close(reason.into())); return Ok(()) };
-        let x = match r { Ok(x) => x, Err(e) => { eprintln!("{}: 청산 실패 {e:?} — 다시", self.name); self.again.later(cx, &p.pid, reason.into()); return Ok(()) } };
+        let x = match r { Ok(x) => x, Err(e) => { eprintln!("{}: closing failed {e:?} — again", self.name); self.again.later(cx, &p.pid, reason.into()); return Ok(()) } };
         let p = self.pos.take().unwrap();
         self.out_us = cx.clock.us();
         let exit = if x.avg_price > 0.0 { x.avg_price } else { p.entry };
@@ -133,7 +133,7 @@ impl Engine for Directional {
             pos: Pos { side: Side::Long, entry: p.entry, stop: Some(p.entry * (1.0 - self.sl_pct)), take_profit: None, liq_price: None, trail_pct: None, trail_peak: None, entered_at: None, leverage: 1.0 } }).collect()
     }
     fn guard_close(&mut self, cx: &mut Ctx, _: &str, reason: Reason) -> Res<()> {
-        match reason { Reason::Stop => self.close(cx, "catastrophic_sl"), o => Err(format!("directional 감시 사유 아님: {o:?}")) }
+        match reason { Reason::Stop => self.close(cx, "catastrophic_sl"), o => Err(format!("not a watch reason of directional: {o:?}")) }
     }
     fn open_ids(&self) -> Vec<String> { self.pos.iter().map(|p| p.pid.clone()).collect() }
     fn resume(&mut self, l: &Ledger) -> Res<()> {
@@ -142,8 +142,8 @@ impl Engine for Directional {
     }
     fn restore(&mut self, rows: &[RestoredOpen]) -> Res<()> {
         for o in rows {
-            let v: Value = serde_json::from_str(o.state.as_deref().ok_or_else(|| format!("{}: engine_state 없음", o.pid))?).map_err(|e| format!("{}: {e}", o.pid))?;
-            if self.pos.is_some() || s(&v, "coin")? != self.coin { return Err(format!("{}: 이 엔진이 다룰 수 없는 보유", o.pid)) }
+            let v: Value = serde_json::from_str(o.state.as_deref().ok_or_else(|| format!("{}: no engine_state", o.pid))?).map_err(|e| format!("{}: {e}", o.pid))?;
+            if self.pos.is_some() || s(&v, "coin")? != self.coin { return Err(format!("{}: a holding this engine cannot handle", o.pid)) }
             self.pos = Some(Position { pid: o.pid.clone(), entry_us: parse_iso(&s(&v, "entry_time")?)?, opened_us: parse_iso(&o.opened_at)?, entry: f(&v, "entry_price")?, qty: f(&v, "quantity")?,
                                        fee: f(&v, "entry_fee_usd")?, size_usd: o.size_usd, sma_period: v["sma_period"].as_i64().unwrap_or(self.sma as i64) });
         }

@@ -18,13 +18,13 @@ const MIN_HIST: usize = 180;
 pub fn replay(cfg: &Value, data: &Path, strategy: &str, start: f64, end: f64, now: f64) -> Res<Value> {
     let all = plans(cfg)?;
     let mine: Vec<&Plan> = all.iter().filter(|p| p.decl.id == strategy).collect();
-    let p = mine.first().ok_or_else(|| format!("{strategy}: 켜진 엔진이 없음(enabled·strategy_weights)"))?;
+    let p = mine.first().ok_or_else(|| format!("{strategy}: no engine is switched on (enabled, strategy_weights)"))?;
     let place = match p.st.place { Some(f) => f(p, data, start, end, now)?, None => Place::Replay { fx: 0.0, events: vec![] } };
     let now_us = (now * 1e6) as i64;
     let w = World { cfg, data, place: &place, now_us };
     let mut v = mine.into_iter().map(|p| w.spec(p)).collect::<Res<Vec<_>>>()?;
     if v.iter().any(|v| !v["window"].is_null() && v["market"] != "US") {      // 미국 주식의 window 는 '청산만' 뿐이고 재생은 그것을 안 본다(equity.rs) — 접는 동안에도 결산은 전략 그대로
-        return Err(format!("{strategy}: 설정 start_date·end_date·drain_only — 재생은 전략 기간을 모른다(기간 밖 거래까지 센다)")) }
+        return Err(format!("{strategy}: config start_date, end_date or drain_only — a replay does not know the strategy's period (it would count trades outside it)")) }
     Ok(if v.len() == 1 { v.remove(0) } else { v.into() })
 }
 
@@ -70,7 +70,7 @@ pub fn perp_listed(data: &Path, coin: &str, d0: i64, m: Option<&Days>) -> Res<bo
     }
     let f = data.join("futures/perp_listing.json");
     let list = read_json(&f)?;
-    if list.as_object().is_none_or(|m| m.is_empty()) { return Err(format!("{}: 상장 목록이 비었음", f.display())) }
+    if list.as_object().is_none_or(|m| m.is_empty()) { return Err(format!("{}: the listing record is empty", f.display())) }
     Ok(list[format!("{coin}USDT")]["onboard_ms"].as_i64().is_some_and(|ms| ms <= (d0 + 1) * DAY * 1000))      // 목록에 없음 = 상장된 적 없거나 폐지
 }
 
@@ -107,7 +107,7 @@ pub fn detects(text: &str) -> Vec<(String, String)> {
 pub(crate) fn events(p: &Path) -> Res<Vec<(String, String)>> {
     let t = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
     let head = csv(t.lines().next().unwrap_or("")).pop().unwrap_or_default();
-    if ["kind", "coin", "d0"].iter().any(|k| !head.iter().any(|h| h == k)) { return Err(format!("{}: 머리줄에 kind·coin·d0 가 없음", p.display())) }
+    if ["kind", "coin", "d0"].iter().any(|k| !head.iter().any(|h| h == k)) { return Err(format!("{}: the header lacks kind, coin or d0", p.display())) }
     Ok(detects(&t))
 }
 
@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn detects_reads_the_logger_csv() {
-        let t = "logged_at,kind,coin,d0,title\nx,skip,A,2026-01-01,t\nx,detect,bank,2026-01-02,\"뱅크(BANK), \"\"신규\"\" 안내\"\r\nx,detect,B,2026-1-3,t\nx,detect,C\nx,detect,D,2026-01-04,t";
+        let t = "logged_at,kind,coin,d0,title\nx,skip,A,2026-01-01,t\nx,detect,bank,2026-01-02,\"Bank(BANK), \"\"new\"\" notice\"\r\nx,detect,B,2026-1-3,t\nx,detect,C\nx,detect,D,2026-01-04,t";
         assert_eq!(detects(t), [("BANK".to_string(), "2026-01-02".to_string()), ("D".into(), "2026-01-04".into())]);
         assert!(detects("").is_empty() && detects("a,b\n1,2\n").is_empty());
     }

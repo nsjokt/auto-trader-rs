@@ -21,7 +21,6 @@ const FEE_BUFFER: f64 = 0.02;
 #[derive(Clone, Copy)]
 pub struct Decl { pub id: &'static str, pub label: &'static str, pub legs: &'static [(&'static str, &'static str, &'static str)] }
 pub(crate) const SPOT: &[(&str, &str, &str)] = &[("main", "binance", "spot")];
-#[cfg(private)]      // only the private strategies use it (M107.2)
 pub(crate) const PERP: &[(&str, &str, &str)] = &[("main", "binance", "perp")];
 impl Decl {
     pub fn aux(&self) -> bool { self.legs[0].2 == "equity" }
@@ -44,24 +43,24 @@ pub struct Rules { pub binance: Res<Map<String, Value>>, pub okx: Res<Map<String
 pub struct Sec { pub(crate) at: String, pub(crate) m: Map<String, Value> }
 impl Sec {
     pub(crate) fn of(at: &str, v: &Value) -> Res<Self> {
-        match v { Value::Object(m) => Ok(Sec { at: at.into(), m: m.clone() }), Value::Null => Ok(Sec { at: at.into(), m: Map::new() }), _ => Err(format!("{at}: 표가 아님")) }
+        match v { Value::Object(m) => Ok(Sec { at: at.into(), m: m.clone() }), Value::Null => Ok(Sec { at: at.into(), m: Map::new() }), _ => Err(format!("{at}: not a table")) }
     }
-    pub(crate) fn bad(&self, k: &str, want: &str) -> String { format!("설정 {}.{k}: {want} ({})", self.at, self.m.get(k).unwrap_or(&Value::Null)) }
+    pub(crate) fn bad(&self, k: &str, want: &str) -> String { format!("config {}.{k}: {want} ({})", self.at, self.m.get(k).unwrap_or(&Value::Null)) }
     pub(crate) fn get<T>(&self, k: &str, d: Option<T>, want: &str, f: impl Fn(&Value) -> Option<T>) -> Res<T> {
         match self.m.get(k) { Some(v) => f(v), None => d }.ok_or_else(|| self.bad(k, want))
     }
-    /// 수 — 적힌 모양(정수·소수) 그대로. d = null 이면 필수.
-    pub(crate) fn n(&self, k: &str, d: Value) -> Res<Value> { self.get(k, d.is_number().then_some(d), "수여야 한다", |v| v.is_number().then(|| v.clone())) }
-    pub(crate) fn f(&self, k: &str, d: f64) -> Res<f64> { self.get(k, Some(d), "수여야 한다", Value::as_f64) }
-    pub(crate) fn i(&self, k: &str, d: i64) -> Res<i64> { self.get(k, Some(d), "정수여야 한다", Value::as_i64) }
-    pub(crate) fn count(&self, k: &str, d: Option<u64>) -> Res<u64> { self.get(k, d, "0 이상의 정수여야 한다", Value::as_u64) }
+    /// A number — in the shape it is written in (integer or fraction). d = null means it is required.
+    pub(crate) fn n(&self, k: &str, d: Value) -> Res<Value> { self.get(k, d.is_number().then_some(d), "must be a number", |v| v.is_number().then(|| v.clone())) }
+    pub(crate) fn f(&self, k: &str, d: f64) -> Res<f64> { self.get(k, Some(d), "must be a number", Value::as_f64) }
+    pub(crate) fn i(&self, k: &str, d: i64) -> Res<i64> { self.get(k, Some(d), "must be an integer", Value::as_i64) }
+    pub(crate) fn count(&self, k: &str, d: Option<u64>) -> Res<u64> { self.get(k, d, "must be an integer of 0 or more", Value::as_u64) }
     /// 없어도 되는 칸(없으면 null). 모양이 다르면 거부 — 받는 쪽은 못 읽은 값을 '없음'으로 보고 그 안전장치를 끈다.
     #[cfg(private)]      // only the private strategies use it (M107.2)
     pub(crate) fn opt(&self, k: &str, want: &str, ok: impl Fn(&Value) -> bool) -> Res<Value> { self.get(k, Some(Value::Null), want, |v| (v.is_null() || ok(v)).then(|| v.clone())) }
-    pub(crate) fn b(&self, k: &str, d: bool) -> Res<bool> { self.get(k, Some(d), "true 또는 false 여야 한다", Value::as_bool) }
-    pub(crate) fn s(&self, k: &str, d: &str) -> Res<String> { self.get(k, (!d.is_empty()).then(|| d.into()), "글자여야 한다", |v| v.as_str().filter(|s| !s.is_empty()).map(String::from)) }
+    pub(crate) fn b(&self, k: &str, d: bool) -> Res<bool> { self.get(k, Some(d), "must be true or false", Value::as_bool) }
+    pub(crate) fn s(&self, k: &str, d: &str) -> Res<String> { self.get(k, (!d.is_empty()).then(|| d.into()), "must be text", |v| v.as_str().filter(|s| !s.is_empty()).map(String::from)) }
     pub(crate) fn list(&self, k: &str, d: &[&str]) -> Res<Vec<String>> {
-        self.get(k, (!d.is_empty()).then(|| d.iter().map(|x| x.to_string()).collect()), "비어 있지 않은 이름 목록이어야 한다",
+        self.get(k, (!d.is_empty()).then(|| d.iter().map(|x| x.to_string()).collect()), "must be a list of names that is not empty",
                  |v| v.as_array().filter(|a| !a.is_empty())?.iter().map(|x| x.as_str().map(String::from)).collect())
     }
     pub(crate) fn sec(&self, k: &str) -> Res<Sec> { Sec::of(&format!("{}.{k}", self.at), self.m.get(k).unwrap_or(&Value::Null)) }
@@ -69,7 +68,7 @@ impl Sec {
     pub(crate) fn only(&self, wants: &[(&str, Value)]) -> Res<()> {
         for (k, want) in wants {
             let Some(v) = self.m.get(*k) else { continue };
-            if !(v == want || (v.is_number() && v.as_f64() == want.as_f64())) { return Err(self.bad(k, &format!("Rust 로 옮긴 값은 {want} 뿐"))) }
+            if !(v == want || (v.is_number() && v.as_f64() == want.as_f64())) { return Err(self.bad(k, &format!("only {want} was moved to Rust"))) }
         }
         Ok(())
     }
@@ -81,29 +80,39 @@ impl Plan {
     /// 미국 주식의 지갑 파일(설정에 적힌 data/… 경로).
     pub fn state_path(&self) -> Res<String> {
         let p = self.sec.s("state_path", "")?;
-        if !(p.starts_with("data/equity_paper/") && p.ends_with(".json")) { return Err(self.sec.bad("state_path", "data/equity_paper/….json 을 꼭 적는다(전략마다 다른 파일) — 원장 백업이 그 폴더만 담는다")) }
+        if !(p.starts_with("data/equity_paper/") && p.ends_with(".json")) { return Err(self.sec.bad("state_path", "data/equity_paper/….json must be written out (another file for each strategy) — the ledger backup takes only that folder")) }
         Ok(p)
     }
 }
 
 pub(crate) fn truthy(v: &Value) -> bool { match v { Value::Null => false, Value::Bool(b) => *b, Value::Array(a) => !a.is_empty(), Value::Object(m) => !m.is_empty(), _ => true } }
 
+/// Sections of engines that were not carried over: they must stay off.
+pub(crate) const RETIRED: &[&str] = &["capital_glide", "reflection", "madist", "stable_kimp", "wyckoff", "ema_distance", "bos", "funding", "divergence"];
+/// Switched-on sections no strategy of this build answers to — a strategy file taken out or refused, or a misspelt name. The other engines go on; a position left behind is closed by `retire`.
+pub fn lost(cfg: &Value) -> Vec<String> {
+    let known = |k: &str| crate::plugins::SECTIONS.contains(&k) || strategies().iter().any(|s| s.decl.id == k);
+    cfg.as_object().into_iter().flatten().filter(|(k, v)| truthy(&v["enabled"]) && !known(k)).map(|(k, _)| match crate::plugins::refused(k) {
+        w if w.is_empty() => format!("config {k}: switched on, but there is no such strategy — no file in strategies/ is named {k}"),
+        w => format!("config {k}: switched on, but the file is not usable{w}"),
+    }).collect()
+}
 /// 켜진 엔진 전부(선언 순서). 설정 수준의 잘못은 여기서 멈춘다 — 하나도 쓰지 않는다.
 pub fn plans(cfg: &Value) -> Res<Vec<Plan>> {
     let (a, b) = (cfg["account"]["initial_capital_usd"].as_f64(), cfg["risk"]["initial_capital_usd"].as_f64());
-    if a.is_none() || a != b { return Err(format!("자본 설정 불일치: account {a:?} · risk {b:?} — config.yaml 의 두 initial_capital_usd 를 맞춘다")) }
-    if let Some(k) = ["accounts", "deployments"].iter().find(|k| truthy(&cfg[**k])) { return Err(format!("설정 {k}: Rust 로 옮기지 않은 기능 — 비워 둔다")) }
-    if let Some(k) = ["capital_glide", "reflection", "madist", "stable_kimp", "wyckoff", "ema_distance", "bos", "funding", "divergence"].iter().find(|k| truthy(&cfg[**k]["enabled"])) {
-        return Err(format!("설정 {k}.enabled: Rust 로 옮기지 않은 기능 — 끈다"))
+    if a.is_none() || a != b { return Err(format!("the capital in the config does not match: account {a:?} · risk {b:?} — make both initial_capital_usd of config.yaml equal")) }
+    if let Some(k) = ["accounts", "deployments"].iter().find(|k| truthy(&cfg[**k])) { return Err(format!("config {k}: a feature that was not moved to Rust — leave it empty")) }
+    if let Some(k) = RETIRED.iter().find(|k| truthy(&cfg[**k]["enabled"])) {
+        return Err(format!("config {k}.enabled: a feature that was not moved to Rust — switch it off"))
     }
-    if cfg["isolation"]["enabled"] != true { return Err("설정 isolation.enabled: true 여야 한다 — 지갑 구획 없이는 전 엔진이 계좌 전체로 주문한다".into()) }
+    if cfg["isolation"]["enabled"] != true { return Err("config isolation.enabled: must be true — without separate wallets every engine orders with the whole account".into()) }
     // A strategy section this build has no registration for (the private part left out — M107.2 —, or a misspelt name) stops: skipping it would silently stop its engine
     let sections = cfg.as_object().into_iter().chain(cfg["equity"].as_object()).flatten();
     if let Some((k, _)) = sections.filter(|(_, v)| v.get("runtime").is_some()).find(|(k, _)| !strategies().iter().any(|s| s.decl.id == k.as_str())) {
-        return Err(format!("설정 {k}: 이 빌드에 없는 전략 — 비공개 부분 없이 지은 것이면 그 절(config/private.yaml)을 빼거나 비공개 부분과 함께 짓는다"))
+        return Err(format!("config {k}: a strategy that is not in this build — when it was built without the private part, take its section (config/private.yaml) out or build with the private part"))
     }
     let sw = Sec::of("strategy_weights", &cfg["strategy_weights"])?;
-    if let Some(k) = sw.m.iter().find(|(_, v)| !v.as_f64().is_some_and(|x| (0.0..=1.0).contains(&x))).map(|x| x.0) { return Err(sw.bad(k, "0 이상 1 이하여야 한다")) }
+    if let Some(k) = sw.m.iter().find(|(_, v)| !v.as_f64().is_some_and(|x| (0.0..=1.0).contains(&x))).map(|x| x.0) { return Err(sw.bad(k, "must be from 0 to 1")) }
     let mut out: Vec<Plan> = vec![];
     for st in strategies() {
         let d = &st.decl;
@@ -111,7 +120,7 @@ pub fn plans(cfg: &Value) -> Res<Vec<Plan>> {
         let mut s = Sec::of(d.id, own)?;
         if !s.b("enabled", false)? { continue }
         if let Some(b) = st.base { let mut m = Sec::of(b, &cfg[b])?.m; for k in ["drain_only", "start_date", "end_date"] { m.remove(k); } m.append(&mut s.m); s.m = m }      // the base strategy's judgement settings underneath, its own section on top; operating switches (drain only, period) stay per engine
-        if s.s("runtime", "rust")? != "rust" { return Err(s.bad("runtime", "rust 뿐이다(파이썬 매매는 12-26 에 지웠다) — 쉬게 하려면 enabled: false, 청산만 하려면 drain_only: true")) }
+        if s.s("runtime", "rust")? != "rust" { return Err(s.bad("runtime", "only rust (Python trading was removed on 12-26) — to rest write enabled: false, to only close write drain_only: true")) }
         let mut add = |exchange: &str, coin: &str, interval: String, weight: f64, suffix: &str, sec: Sec| if weight > 0.0 {
             let name = format!("{}_{}_{}_{}{suffix}", d.id, exchange.replace(['+', '_'], "-"), coin.to_lowercase(), interval.to_lowercase());
             out.push(Plan { decl: d, st, name, exchange: exchange.into(), coin: coin.into(), interval, weight, sec })
@@ -122,25 +131,25 @@ pub fn plans(cfg: &Value) -> Res<Vec<Plan>> {
         }
     }
     let mut seen = BTreeSet::new();
-    if let Some(p) = out.iter().find(|p| !seen.insert(&p.name)) { return Err(format!("엔진 이름 중복 {} — 원장·지갑 칸이 섞인다", p.name)) }
+    if let Some(p) = out.iter().find(|p| !seen.insert(&p.name)) { return Err(format!("engine name used twice {} — the ledger and wallet entries would mix", p.name)) }
     Ok(out)
 }
 
 /// Weight of a strategy that is switched on. Missing (a misspelt key too) stops — a default of 1 is the whole account, 0 an engine that silently never runs.
-pub(crate) fn share(sw: &Sec, k: &str) -> Res<f64> { sw.get(k, None, "켜 둔 전략의 비중(0~1)이 있어야 한다", Value::as_f64) }
+pub(crate) fn share(sw: &Sec, k: &str) -> Res<f64> { sw.get(k, None, "the weight (0 to 1) of a switched-on strategy is needed", Value::as_f64) }
 
 pub struct World<'a> { pub cfg: &'a Value, pub data: &'a Path, pub place: &'a Place, pub now_us: i64 }
 
 /// 지갑 몫: (투입 비율, [(지갑 이름, 자산, 시드 몫)]). 분수는 정확히 더해 1 이어야 한다.
 type Sleeve = (f64, Vec<(String, String, f64)>);
 fn frac(v: &Value, at: &str) -> Res<(i64, i64)> {
-    let bad = || format!("설정 {at}: 정수 또는 \"2/3\" 꼴이어야 한다 ({v})");
+    let bad = || format!("config {at}: must be an integer or written like \"2/3\" ({v})");
     let (n, d) = match v {
         Value::Number(_) => (v.as_i64().ok_or_else(bad)?, 1),
         Value::String(s) => { let (n, d) = s.split_once('/').unwrap_or((s, "1")); (n.trim().parse().map_err(|_| bad())?, d.trim().parse().map_err(|_| bad())?) }
         _ => return Err(bad()),
     };
-    if !(0..=10_000).contains(&n) || !(1..=10_000).contains(&d) || n > d { return Err(format!("설정 {at}: 0 이상 1 이하여야 한다 ({v})")) }
+    if !(0..=10_000).contains(&n) || !(1..=10_000).contains(&d) || n > d { return Err(format!("config {at}: must be from 0 to 1 ({v})")) }
     Ok((n, d))
 }
 
@@ -149,26 +158,26 @@ impl World<'_> {
         let at = format!("isolation.sleeves.{id}");
         let v = Sec::of(&at, &self.cfg["isolation"]["sleeves"][id])?;
         let w = v.sec("wallets")?;
-        if v.m.keys().ne(["deploy_frac", "wallets"]) || w.m.is_empty() { return Err(format!("설정 {at}: deploy_frac·wallets 둘만 있어야 한다")) }
+        if v.m.keys().ne(["deploy_frac", "wallets"]) || w.m.is_empty() { return Err(format!("config {at}: takes only deploy_frac and wallets")) }
         let (n, d) = frac(&v.m["deploy_frac"], &format!("{at}.deploy_frac"))?;
-        if n == 0 { return Err(format!("설정 {at}.deploy_frac: 0 보다 커야 한다")) }
+        if n == 0 { return Err(format!("config {at}.deploy_frac: must be above 0")) }
         let (mut out, mut sum) = (vec![], (0i64, 1i64));
         for k in w.m.keys() {
             let x = w.sec(k)?;
-            if x.m.keys().ne(["asset", "seed"]) { return Err(format!("설정 {}: asset·seed 둘만 있어야 한다", x.at)) }
+            if x.m.keys().ne(["asset", "seed"]) { return Err(format!("config {}: takes only asset and seed", x.at)) }
             let (a, b) = frac(&x.m["seed"], &format!("{}.seed", x.at))?;
             sum = (sum.0 * b + a * sum.1, sum.1 * b);
             out.push((k.clone(), x.s("asset", "")?, a as f64 / b as f64));
         }
-        if sum.0 != sum.1 { return Err(format!("설정 {at}: 시드 몫의 합이 1 이어야 한다")) }
+        if sum.0 != sum.1 { return Err(format!("config {at}: the seed shares must add up to 1")) }
         Ok((n as f64 / d as f64, out))
     }
-    pub fn seed(&self, p: &Plan) -> Res<f64> { Ok(self.cfg["isolation"]["base_capital_usd"].as_f64().filter(|x| *x > 0.0).ok_or("설정 isolation.base_capital_usd: 0 보다 큰 수여야 한다")? * p.weight) }
+    pub fn seed(&self, p: &Plan) -> Res<f64> { Ok(self.cfg["isolation"]["base_capital_usd"].as_f64().filter(|x| *x > 0.0).ok_or("config isolation.base_capital_usd: must be a number above 0")? * p.weight) }
 
     pub fn spec(&self, p: &Plan) -> Res<Value> {
         (p.st.spec)(self, p).and_then(|mut v| {
             if let Some(w) = window(&p.sec)? {
-                if p.decl.aux() && w != json!([null, 0.0]) { return Err("설정 start_date·end_date: 미국 주식 엔진은 전략 기간을 모른다 — 지운다(정리만 하려면 drain_only)".into()) }
+                if p.decl.aux() && w != json!([null, 0.0]) { return Err("config start_date, end_date: the US stock engines do not know a strategy period — remove them (to only close, drain_only)".into()) }
                 v["window"] = w;
             }
             Ok(v)
@@ -181,10 +190,10 @@ impl World<'_> {
         let (risk, iso) = (c.sec("risk")?, c.sec("isolation")?);
         let mut m = self.fills()?;
         if let Some(r) = p.sec.m.get("active_regimes") {
-            if ["bull", "neutral", "bear"].iter().any(|x| !r.as_array().is_some_and(|r| r.contains(&json!(x)))) { return Err(p.sec.bad("active_regimes", "Rust 는 국면을 모른다 — 셋 다 적는다")) }
+            if ["bull", "neutral", "bear"].iter().any(|x| !r.as_array().is_some_and(|r| r.contains(&json!(x)))) { return Err(p.sec.bad("active_regimes", "Rust does not know market regimes — write all three")) }
         }
         let (deploy, split) = self.sleeve(p.decl.id)?;
-        if p.decl.legs.len() == 1 && !(split.len() == 1 && split[0].0 == wallet.0 && split[0].1 == "USDT") { return Err(format!("설정 isolation.sleeves.{}: 지갑은 {} USDT 하나여야 한다", p.decl.id, wallet.0)) }
+        if p.decl.legs.len() == 1 && !(split.len() == 1 && split[0].0 == wallet.0 && split[0].1 == "USDT") { return Err(format!("config isolation.sleeves.{}: must be one wallet, {} USDT", p.decl.id, wallet.0)) }
         let seed = self.seed(p)?;
         put(&mut m, json!({
             "strategy": p.decl.id, "name": p.name, "interval": p.interval, "bar_seconds": tf_ms(&p.interval.to_lowercase())? / 1000,
@@ -198,7 +207,7 @@ impl World<'_> {
         let c = Sec::of("config", self.cfg)?;
         let (paper, risk) = (c.sec("paper_realism")?, c.sec("risk")?);
         paper.only(&[("enabled", json!(true)), ("futures_fidelity", json!(true))])?;
-        if !paper.b("funding_accrual", false)? { return Err(paper.bad("funding_accrual", "true 여야 한다")) }
+        if !paper.b("funding_accrual", false)? { return Err(paper.bad("funding_accrual", "must be true")) }
         let (l0, mut m) = (risk.sec("layer_0")?, Map::new());
         put(&mut m, json!({
             "close_delay": c.sec("tick_engine")?.f("bar_close_delay_sec", CLOSE_DELAY)?,
@@ -231,7 +240,7 @@ impl World<'_> {
                            "tier_by_qty": venue == "okx", "liq_fee": if venue == "okx" { Value::Null } else { json!(0.0125) }});
         if let Place::Live(t) = self.place {
             if venue == "okx" {
-                let x = t.okx.as_ref().map_err(Clone::clone)?.get(symbol).ok_or_else(|| format!("{symbol}: OKX 종목 정보에 없음 — 수량 단위를 모르는 채로 명세를 만들지 않는다"))?;
+                let x = t.okx.as_ref().map_err(Clone::clone)?.get(symbol).ok_or_else(|| format!("{symbol}: not in OKX's symbol information — no spec is made while the quantity unit is unknown"))?;
                 for (k, from) in [("qty_step", "step"), ("min_cost", "min_cost"), ("min_base", "min_base")] { r[k] = x[from].clone() }
             } else {
                 let gone = json!({"digits": 0, "min_cost": NOT_LISTED});
@@ -255,8 +264,8 @@ pub(crate) fn put(m: &mut Map<String, Value>, v: Value) { if let Value::Object(m
 #[cfg(private)]      // only the private strategies use it (M107.2)
 pub(crate) fn bps(x: f64) -> f64 { x / 10_000.0 }
 pub fn read_json(p: &Path) -> Res<Value> { serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display())) }
-/// 설정의 "data/…" 경로 → 자료 폴더 아래.
-pub fn under(data: &Path, p: &str) -> Res<std::path::PathBuf> { p.strip_prefix("data/").map(|r| data.join(r)).ok_or_else(|| format!("설정 경로 {p}: data/ 아래여야 한다")) }
+/// A "data/…" path of the config → under the data folder.
+pub fn under(data: &Path, p: &str) -> Res<std::path::PathBuf> { p.strip_prefix("data/").map(|r| data.join(r)).ok_or_else(|| format!("config path {p}: must be under data/")) }
 
 pub(crate) fn inst(venue: &str, market: &str, base: &str) -> Value {
     let (symbol, cur) = if venue == "upbit" { (format!("KRW-{base}"), "KRW") } else { (format!("{base}USDT"), "USDT") };
@@ -268,7 +277,7 @@ pub(crate) fn insts<'a>(venue: &str, market: &str, coins: impl IntoIterator<Item
 fn window(s: &Sec) -> Res<Option<Value>> {
     if s.b("drain_only", false)? { return Ok(Some(json!([null, 0.0]))) }
     let at = |k: &str| -> Res<Option<f64>> {
-        let bad = || s.bad(k, "2027-01-10 또는 2027-01-10T08:00 꼴이어야 한다");
+        let bad = || s.bad(k, "must be written like 2027-01-10 or 2027-01-10T08:00");
         let v = match s.m.get(k) { None | Some(Value::Null) => return Ok(None), Some(v) => v.as_str().map(|x| x.strip_suffix("+00:00").unwrap_or(x)).ok_or_else(bad)? };
         if v.is_empty() { return Ok(None) }
         let full = match v.len() { 10 => format!("{v}T00:00:00"), 16 => format!("{v}:00"), _ => v.to_string() };
@@ -277,7 +286,7 @@ fn window(s: &Sec) -> Res<Option<Value>> {
         Ok(Some(us as f64 / 1e6))
     };
     let (a, b) = (at("start_date")?, at("end_date")?);
-    if a.zip(b).is_some_and(|(a, b)| b <= a) { return Err(s.bad("end_date", "start_date 보다 뒤여야 한다")) }
+    if a.zip(b).is_some_and(|(a, b)| b <= a) { return Err(s.bad("end_date", "must be after start_date")) }
     Ok((a.is_some() || b.is_some()).then(|| json!([a, b])))
 }
 

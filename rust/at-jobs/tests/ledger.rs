@@ -308,7 +308,7 @@ fn us_book_line_by_line() {
             clock: &|| { called.set(called.get() + 1); now + if called.get() == 1 { 0 } else { x.int("took").unwrap() * 1_000_000 } },
             collect: &|d| Ok(obj! {"asof" => us::closing(d).unwrap(), "session" => at_data::calendar::iso(d), "market" => obj! {}, "macro" => obj! {}, "news" => J::Arr(vec![]), "errors" => obj! {}}),
             judge: &|s| us::judge_us(s, &run),
-            bars: &|s, a, b| if has("fail", s) { vec![] } else { (a..=b).filter(|d| at_data::calendar::is_trading_day(*d)).map(|d| {
+            bars: &|s, a, b| if has("fail", s) { vec![] } else { (a..=b).filter(|d| at_data::venue::us::is_trading_day(*d)).map(|d| {
                 let (o, c, k) = (px(s, d), px(s, d + 1), if has("split", s) { 4.0 } else { 1.0 });
                 (d * 86_400_000, [o / k, (o.max(c) + 0.3) / k, (o.min(c) - 0.3) / k, c / k, 1000.0 + d as f64])
             }).collect() },
@@ -507,9 +507,9 @@ fn calendar_is_the_same_for_two_years() {
     for x in gold().get("calendar").unwrap().arr() {
         let v: Vec<Option<i64>> = x.arr().iter().map(J::i).collect();
         let d = v[0].unwrap();
-        assert_eq!(at_data::calendar::session(d).map(|(a, b)| (a / 1000, b / 1000)), v[1].zip(v[2]), "{d}");
-        assert_eq!(Some(at_data::calendar::last_done((d * 24 + 22) * 3_600_000)), v[3], "{d}");
-        assert_eq!((d + 1..).find(|n| at_data::calendar::is_trading_day(*n)), v[4], "{d}");
+        assert_eq!(at_data::venue::us::session(d).map(|(a, b)| (a / 1000, b / 1000)), v[1].zip(v[2]), "{d}");
+        assert_eq!(Some(at_data::venue::us::last_done((d * 24 + 22) * 3_600_000)), v[3], "{d}");
+        assert_eq!((d + 1..).find(|n| at_data::venue::us::is_trading_day(*n)), v[4], "{d}");
     }
 }
 
@@ -657,5 +657,5 @@ fn collect_once_for_real() {
     std::fs::write(out.join("rs_coin.json"), coin.dumps()).unwrap();
     let sns = social::attach(coin, us, &collect::http_get, &|s| std::thread::sleep(std::time::Duration::from_secs_f64(s)), now(), &out.join("raw")).unwrap();
     std::fs::write(out.join("rs_sns.json"), sns.dumps()).unwrap();
-    std::fs::write(out.join("rs_us.json"), us::collect(at_data::calendar::last_done(us / 1000), &collect::http_get).unwrap().dumps()).unwrap();
+    std::fs::write(out.join("rs_us.json"), us::collect(at_data::venue::us::last_done(us / 1000), &collect::http_get).unwrap().dumps()).unwrap();
 }

@@ -24,21 +24,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 fn args() -> Result<(String, HashMap<String, String>), String> {
     let mut it = std::env::args().skip(1);
-    let mode = it.next().ok_or("모드 없음 (replay)")?;
+    let mode = it.next().ok_or("no mode (replay)")?;
     let mut m = HashMap::new();
     while let Some(k) = it.next() {
-        let k = k.strip_prefix("--").ok_or_else(|| format!("인자 모름 {k}"))?.to_string();
-        m.insert(k.clone(), it.next().ok_or_else(|| format!("--{k} 값 없음"))?);
+        let k = k.strip_prefix("--").ok_or_else(|| format!("unknown argument {k}"))?.to_string();
+        m.insert(k.clone(), it.next().ok_or_else(|| format!("--{k} has no value"))?);
     }
     Ok((mode, m))
 }
 
 fn read_json(p: &str) -> Result<Value, String> { serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?).map_err(|e| format!("{p}: {e}")) }
-fn str_of(v: &Value, k: &str) -> Result<String, String> { v[k].as_str().map(String::from).ok_or_else(|| format!("명세 {k} 없음")) }
+fn str_of(v: &Value, k: &str) -> Result<String, String> { v[k].as_str().map(String::from).ok_or_else(|| format!("spec has no {k}")) }
 
 fn replay(a: &HashMap<String, String>) -> Result<(), String> {
-    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} 필요"));
-    let num = |k: &str| -> Result<f64, String> { get(k)?.parse().map_err(|_| format!("--{k} 는 epoch 초")) };
+    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
+    let num = |k: &str| -> Result<f64, String> { get(k)?.parse().map_err(|_| format!("--{k} is epoch seconds")) };
     let specs = match read_json(&get("spec")?)? { Value::Array(v) => v, one => vec![one] };
     if is_equity(&specs[0]) { return replay_equity(a, &specs[0], num("start")?, num("end")?) }
     let (mut engines, mut cx) = build_replay(&specs, &PathBuf::from(get("data")?))?;
@@ -50,7 +50,7 @@ fn replay(a: &HashMap<String, String>) -> Result<(), String> {
             e.restore(&mine)?;
         }
     }
-    let delay = specs[0]["close_delay"].as_f64().ok_or("명세 close_delay 없음")?;
+    let delay = specs[0]["close_delay"].as_f64().ok_or("spec has no close_delay")?;
     Driver::new(delay).run(&mut engines, &mut cx, num("start")?, num("end")?)?;
     let mut rows = std::mem::take(&mut cx.trades);
     rows.iter_mut().for_each(mask_ids);
@@ -74,9 +74,9 @@ fn is_equity(v: &Value) -> bool { daily(v).is_some() }
 
 /// 주식 재생: 첫날 하루로 시작점을 찍고 끝까지. 하루 계산이라 이어 돌리기 없이 늘 처음부터.
 fn replay_equity(a: &HashMap<String, String>, v: &Value, start: f64, end: f64) -> Result<(), String> {
-    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} 필요"));
-    if a.contains_key("state") { return Err("주식 재생은 --state 없이 늘 처음부터".into()) }
-    if !v["pay_dividends"].is_boolean() { return Err("명세 pay_dividends 없음 — 배당 조정가로 재면 false(값에 이미 들었다), 모의매매와 견주면 true".into()) }
+    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
+    if a.contains_key("state") { return Err("a stock replay always starts from the beginning, without --state".into()) }
+    if !v["pay_dividends"].is_boolean() { return Err("spec has no pay_dividends — false when measuring with dividend-adjusted prices (already in the values), true when comparing with paper trading".into()) }
     let (out, day) = (PathBuf::from(get("out")?), |s: f64| iso_naive((s * 1e6) as i64)[..10].to_string());
     match std::fs::remove_file(&out) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", out.display())), _ => {} }
     let open = daily(v).ok_or("not a once-a-day (stock) strategy")?;
@@ -102,11 +102,11 @@ fn run(a: &HashMap<String, String>) -> Result<(), String> {
             sc.spawn(move || {
                 let (mut last, back) = (String::new(), Arc::new(AtomicU64::new(0)));
                 while !live::STOP.load(Ordering::SeqCst) {
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(&a, shared, &back))).unwrap_or_else(|_| Err("패닉".into()));
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(&a, shared, &back))).unwrap_or_else(|_| Err("panic".into()));
                     if r.as_ref().is_err_and(|e| e == NO_COVER) { return }
                     let Err(e) = r else { if a.contains_key("cover") { continue } return };      // 종료 신호 = 정상 · 둘째 프로그램은 자리를 돌려준 것이라 다시 기다린다
                     let wait = if e.contains(UNSAVED) || e.contains(live::HANDOVER) { 90 } else { 1 };   // 저장이 안 되는 원장으로 되풀이하지 않는다. 그동안은 둘째 프로그램이 대신 감시(상태 "저장 실패" → 몇 초 안)
-                    if e != last { eprintln!("오류: {spec}: {e} — 이 엔진만 다시 시작"); last = e }
+                    if e != last { eprintln!("error: {spec}: {e} — restarting this engine only"); last = e }
                     for _ in 0..wait { if !live::STOP.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_secs(1)) } }
                 }
             });
@@ -115,15 +115,15 @@ fn run(a: &HashMap<String, String>) -> Result<(), String> {
     Ok(())
 }
 
-/// 주식 전략은 하루 한 번 판단이라 대신 볼 손절이 없다 — 둘째 프로그램은 그 명세를 건너뛴다.
-const NO_COVER: &str = "대신 감시할 것이 없는 엔진";
+/// A stock strategy decides once a day, so there is no stop to cover — the second program skips its spec.
+const NO_COVER: &str = "engine with nothing to cover";
 
 /// 먼저 뜬 엔진의 한도를 모두가 같이 쓴다.
 fn share(mine: &mut Arc<Mutex<Limits>>, all: &OnceLock<Arc<Mutex<Limits>>>) { *mine = all.get_or_init(|| mine.clone()).clone() }
 
 /// 주식 엔진: 봇이 일봉을 다 받고 "이 날까지"(<엔진>.ready.json)를 적으면 그 날까지 진행해 지갑 파일에 저장한다. 하루 한 번이라 그때만 자리(리스)를 쥔다 — 두 프로세스가 같은 날을 두 번 진행하지 않게.
 fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), String> {
-    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} 필요"));
+    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     let open = daily(v).ok_or("not a once-a-day (stock) strategy")?;
     let (spec, dir, owner, name) = (PathBuf::from(get("spec")?), PathBuf::from(get("state")?), get("owner")?, str_of(v, "name")?);
     let (ready, status) = (PathBuf::from(spec.to_string_lossy().replace(".spec.json", ".ready.json")), a.get("status").map(PathBuf::from));
@@ -134,34 +134,34 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
     let mut blind = None::<String>;      // 신호 파일을 못 읽는 동안의 까닭 — 읽히면 저절로 풀린다
     let (mut done, mut brief, mut signal) = (String::new(), Value::Null, String::new());      // brief 가 비어 있음 = 지갑을 아직 못 읽음
     while !live::STOP.load(Ordering::SeqCst) {
-        if std::fs::read_to_string(&spec).map_err(|e| format!("명세 {}: {e}", spec.display()))? != text { return Err("명세가 바뀜 — 다시 시작".into()) }
+        if std::fs::read_to_string(&spec).map_err(|e| format!("spec {}: {e}", spec.display()))? != text { return Err("spec changed — starting again".into()) }
         let now = at_runtime::ledger::now_s();
         if brief.is_null() && now - said >= 10.0 {      // 못 읽는 지갑을 다음 장 마감까지 '운영·$0' 으로 적지 않는다. 고쳐지면 저절로 풀린다
             match open(v, &dir, None, false) {
                 Ok(e) => (done, fault, brief) = (e.last_done().unwrap_or("").to_string(), None, e.brief()),
-                Err(e) => { if fault.as_ref() != Some(&e) { eprintln!("오류: {name}: {e}") } fault = Some(e) }
+                Err(e) => { if fault.as_ref() != Some(&e) { eprintln!("error: {name}: {e}") } fault = Some(e) }
             }
         }
-        let (sig, until) = match ready_until(&ready) { Ok(x) => { blind = None; x } Err(e) => { if blind.as_ref() != Some(&e) { eprintln!("오류: {name}: {e}") } blind = Some(e); (signal.clone(), String::new()) } };
+        let (sig, until) = match ready_until(&ready) { Ok(x) => { blind = None; x } Err(e) => { if blind.as_ref() != Some(&e) { eprintln!("error: {name}: {e}") } blind = Some(e); (signal.clone(), String::new()) } };
         if sig != signal { (signal, retry, late.1) = (sig.clone(), 0.0, 10.0) }      // 봇이 일봉을 새로 받았다 — 늘어난 간격을 버리고 바로(봇은 90초만 기다린다)
         let got = if mine && until > done && now >= retry { l.lease_acquire(&name, &owner, now, 600.0) } else { Ok(false) };          // 만료를 넉넉히: 여기서 도는 일은 1초도 안 걸린다
-        if let Err(e) = &got { fault = Some(format!("자리를 못 잡음: {e}")); retry = now + 10.0; said = 0.0 }
+        if let Err(e) = &got { fault = Some(format!("could not take the seat: {e}")); retry = now + 10.0; said = 0.0 }
         if got == Ok(true) {
             let r = open(v, &dir, None, false).and_then(|mut e| { let n = e.advance(&until)?; Ok((e, n)) });
-            if let Err(e) = l.lease_release(&name, &owner) { eprintln!("{name}: 자리 반납 실패(만료를 기다림): {e}") }
+            if let Err(e) = l.lease_release(&name, &owner) { eprintln!("{name}: releasing the seat failed (it will expire): {e}") }
             match r {
                 Ok((e, n)) => {
-                    for m in e.notes() { if let Err(x) = desk::alert(&dir, now, "error", m) { eprintln!("오류: {x}") } }
+                    for m in e.notes() { if let Err(x) = desk::alert(&dir, now, "error", m) { eprintln!("error: {x}") } }
                     let (end, b) = (e.last_done().unwrap_or("").to_string(), e.brief());      // 자리를 내놓은 뒤에 — 일봉을 다시 읽는 동안 쥐고 있으면 이어받는 쪽이 그날을 놓친다
-                    if n > 0 { judged = Some(now); eprintln!("{name}: {n}일 진행 → {end}, 총액 {}", b["value"]) }
+                    if n > 0 { judged = Some(now); eprintln!("{name}: {n} days forward → {end}, total {}", b["value"]) }
                     if end < until {                                                  // 밤·주말을 넘길 수 있다 → 로그는 날마다 한 번, 간격은 10초에서 5분까지 늘린다
-                        if late.0 != until { eprintln!("{name}: 일봉이 {until} 까지 없음(기록 끝 {end}) — 다시 본다"); late = (until.clone(), 10.0) }
+                        if late.0 != until { eprintln!("{name}: no daily bar up to {until} (record ends {end}) — looking again"); late = (until.clone(), 10.0) }
                         retry = now + late.1;
                         late.1 = f64::min(late.1 * 2.0, 300.0);
                     }
                     (done, fault, brief) = (end, None, b);
                 }
-                Err(e) => { if fault.as_ref() != Some(&e) { eprintln!("오류: {name}: {e}") } fault = Some(e); retry = now + 10.0 }
+                Err(e) => { if fault.as_ref() != Some(&e) { eprintln!("error: {name}: {e}") } fault = Some(e); retry = now + 10.0 }
             }
             said = 0.0;
         }
@@ -171,7 +171,7 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
                            "margin": null, "end": done, "until": until, "equity": true,
                            "why": if mine { brief["why"].clone() } else { Value::Null }, "judged_at": if mine { judged } else { None }});      // 쉬는 엔진은 옛 판단을 새 시각으로 다시 내보내지 않는다
             let tmp = p.with_extension("tmp");
-            if let Err(e) = std::fs::write(&tmp, format!("{s}\n")).and_then(|_| std::fs::rename(&tmp, p)) { eprintln!("상태 파일: {e}") }
+            if let Err(e) = std::fs::write(&tmp, format!("{s}\n")).and_then(|_| std::fs::rename(&tmp, p)) { eprintln!("state file: {e}") }
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
@@ -182,21 +182,21 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
 fn ready_until(p: &Path) -> Result<(String, String), String> {
     let sig = match std::fs::read_to_string(p) { Ok(s) => s, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()), Err(e) => return Err(format!("{}: {e}", p.display())) };
     let v: Value = serde_json::from_str(&sig).map_err(|e| format!("{}: {e}", p.display()))?;
-    let until = v["until"].as_str().filter(|d| at_engines::spec::days(d).is_ok()).ok_or_else(|| format!("{}: until 이 날짜가 아님({})", p.display(), v["until"]))?.to_string();
+    let until = v["until"].as_str().filter(|d| at_engines::spec::days(d).is_ok()).ok_or_else(|| format!("{}: until is not a date ({})", p.display(), v["until"]))?.to_string();
     Ok((sig, until))
 }
 
 /// 엔진 하나를 끝날 때까지. shared = 같은 프로세스 엔진들이 나누는 계좌 한도.
 fn run_one(a: &HashMap<String, String>, shared: &OnceLock<Arc<Mutex<Limits>>>, back: &Arc<AtomicU64>) -> Result<(), String> {
-    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} 필요"));
-    let num = |k: &str, d: f64| -> Result<f64, String> { a.get(k).map_or(Ok(d), |x| x.parse().map_err(|_| format!("--{k} 는 수"))) };
-    let text = std::fs::read_to_string(get("spec")?).map_err(|e| format!("명세 {}: {e}", a["spec"]))?;
+    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
+    let num = |k: &str, d: f64| -> Result<f64, String> { a.get(k).map_or(Ok(d), |x| x.parse().map_err(|_| format!("--{k} is a number"))) };
+    let text = std::fs::read_to_string(get("spec")?).map_err(|e| format!("spec {}: {e}", a["spec"]))?;
     let spec: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if is_equity(&spec) {
         if a.contains_key("cover") { return Err(NO_COVER.into()) }
         return run_equity(a, &text, &spec);
     }
-    let str = |k: &str| spec[k].as_str().map(String::from).ok_or_else(|| format!("명세 {k} 없음"));
+    let str = |k: &str| spec[k].as_str().map(String::from).ok_or_else(|| format!("spec has no {k}"));
     let (dir, sim) = (get("state")?, a.contains_key("sim-start"));
     let own = spec["state_dir"].as_str();                                    // 수동 모의 주문: 원장·지갑 파일이 따로(전략 자본·한도·성적과 안 섞인다)
     let dir = own.map_or(dir.clone(), |d| PathBuf::from(&dir).join(d).to_string_lossy().into_owned());
@@ -210,14 +210,14 @@ fn run_one(a: &HashMap<String, String>, shared: &OnceLock<Arc<Mutex<Limits>>>, b
     if let (Some(l), None) = (&mut cx.live, own) { share(&mut l.limits, shared) }
     cx.ledger = Some((ledger(&dir)?, str("wallet_key")?));
     let start = num("sim-start", 0.0)?;
-    let cfg = live::Cfg { owner: get("owner")?, close_delay: spec["close_delay"].as_f64().ok_or("명세 close_delay 없음")?, tick_s: num("tick", 5.0)?, hb_s: num("hb", 10.0)?,
+    let cfg = live::Cfg { owner: get("owner")?, close_delay: spec["close_delay"].as_f64().ok_or("spec has no close_delay")?, tick_s: num("tick", 5.0)?, hb_s: num("hb", 10.0)?,
                           ttl_s: num("ttl", 30.0)?, poll_s: num("poll", 0.1)?, mine: spec["runtime"].as_str().is_none_or(|r| r == "rust"), px_fail_s: if own.is_some() { f64::INFINITY } else { num("px-fail", 60.0)? }, hold: spec["hold"].as_str().map(String::from), window: (spec["window"][0].as_f64(), spec["window"][1].as_f64()), spec: Some((PathBuf::from(get("spec")?), text)), fire_on_start: !sim, status: a.get("status").map(PathBuf::from),
                           end: if sim { Some(num("sim-end", 0.0)?) } else { None },
                           cover: if a.contains_key("cover") { Some(live::Cover { after_s: num("cover", 45.0)?, back: back.clone() }) } else { None } };
     let (name, since) = (str("name")?, str("since")?);
     live::run(eng.as_mut(), &mut cx, if sim { live::Time::Sim(start) } else { live::Time::Wall }, &cfg, &live::STOP, |e, c| {
         let mine = c.restore(&name, &since)?;
-        eprintln!("{name}: 리스 잡음, 복원 {}개", mine.len());
+        eprintln!("{name}: lease taken, {} restored", mine.len());
         e.resume(c.ledger()?)?;
         e.restore(&mine)
     })
@@ -233,11 +233,11 @@ fn keep_specs(config: String, state: String) {
     while !live::STOP.load(Ordering::SeqCst) {
         let now = at_runtime::ledger::now_s();
         if now >= at {
-            let r = std::panic::catch_unwind(|| at_engines::boot::command(&a)).unwrap_or_else(|_| Err("패닉".into()));
+            let r = std::panic::catch_unwind(|| at_engines::boot::command(&a)).unwrap_or_else(|_| Err("panic".into()));
             at = next_spec(now, r.is_ok());
             let e = r.err().unwrap_or_default();
-            if !e.is_empty() { eprintln!("오류: 엔진 명세: {e}") }
-            if e.is_empty() || e == last { last = e } else { match desk::alert(&PathBuf::from(&state), now, "error", &format!("엔진 명세를 다 못 만듦(앞 명세로 계속 돈다, 10분마다 다시): {e}")) { Ok(()) => last = e, Err(x) => eprintln!("오류: {x}") } }      // 못 남긴 알림은 다음 번에 다시
+            if !e.is_empty() { eprintln!("error: engine specs: {e}") }
+            if e.is_empty() || e == last { last = e } else { match desk::alert(&PathBuf::from(&state), now, "error", &format!("not every engine spec could be made (going on with the previous ones, trying again every 10 minutes): {e}")) { Ok(()) => last = e, Err(x) => eprintln!("error: {x}") } }      // an alert that could not be left is tried again next time
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
@@ -251,7 +251,7 @@ fn wait_files(l: &[PathBuf], s: f64) {
 
 /// 데스크(at_runtime::desk): 매매 밖의 일.
 fn desk(a: &HashMap<String, String>) -> Result<(), String> {
-    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} 필요"));
+    let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     let list = |k: &str| -> Result<Vec<String>, String> { Ok(get(k)?.split(',').filter(|x| !x.is_empty()).map(String::from).collect()) };
     live::catch_signals();
     if let Some(c) = a.get("config").cloned() { let s = get("state")?; std::thread::spawn(move || keep_specs(c, s)); }
@@ -267,8 +267,8 @@ fn desk(a: &HashMap<String, String>) -> Result<(), String> {
 }
 
 fn main() {
-    let r = args().and_then(|(mode, a)| match mode.as_str() { "replay" => replay(&a), "run" => run(&a), "desk" => desk(&a), "spec" => at_engines::boot::command(&a), m => Err(format!("모드 모름 {m}")) });
-    if let Err(e) = r { eprintln!("오류: {e}"); std::process::exit(1) }
+    let r = args().and_then(|(mode, a)| match mode.as_str() { "replay" => replay(&a), "run" => run(&a), "desk" => desk(&a), "spec" => at_engines::boot::command(&a), m => Err(format!("unknown mode {m}")) });
+    if let Err(e) = r { eprintln!("error: {e}"); std::process::exit(1) }
 }
 
 #[cfg(test)]
@@ -303,7 +303,7 @@ mod tests {
         std::fs::remove_file(&p).unwrap();
         let t = std::time::Instant::now();
         wait_files(&[p], 0.3);
-        assert!((0.3..5.0).contains(&t.elapsed().as_secs_f64()), "끝내 없으면 기다리다 말고 간다");
+        assert!((0.3..5.0).contains(&t.elapsed().as_secs_f64()), "goes on after waiting when it never appears");
     }
 
     #[test]
@@ -311,12 +311,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("at_bot_ready_{}", std::process::id()));
         std::fs::create_dir_all(d.join("dir")).unwrap();
         let p = d.join("x.ready.json");
-        assert_eq!(ready_until(&p), Ok(Default::default()), "아직 신호가 없음");
-        for bad in ["", "{\"until\": \"2026-12", "{}", r#"{"until": null}"#, r#"{"until": "내일"}"#] {
+        assert_eq!(ready_until(&p), Ok(Default::default()), "no signal yet");
+        for bad in ["", "{\"until\": \"2026-12", "{}", r#"{"until": null}"#, r#"{"until": "tomorrow"}"#] {
             std::fs::write(&p, bad).unwrap();
             assert!(ready_until(&p).is_err(), "{bad}");
         }
-        assert!(ready_until(&d.join("dir")).is_err(), "있는데 못 읽음");
+        assert!(ready_until(&d.join("dir")).is_err(), "it is there but cannot be read");
         let good = r#"{"until": "2026-12-24"}"#;
         std::fs::write(&p, good).unwrap();
         assert_eq!(ready_until(&p), Ok((good.into(), "2026-12-24".into())));

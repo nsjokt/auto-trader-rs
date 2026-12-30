@@ -1,5 +1,5 @@
 //! 미국 달력 — 답 = 뉴욕증권거래소의 해마다 휴장·조기 마감 공지(2015~2027)와 임시 휴장 공지(2018-12-05·2025-01-09).
-use at_data::calendar::*;
+use at_data::venue::us::*;
 
 fn utc(y: i64, m: i64, d: i64, h: i64, mi: i64) -> i64 { day(y, m, d) * DAY_MS + h * 3_600_000 + mi * 60_000 }
 
@@ -52,15 +52,15 @@ fn session_times_follow_new_york_daylight_saving() {
 #[test]
 fn questions_about_now() {
     let (o, c) = session(day(2026, 12, 23)).unwrap();
-    assert!(!is_open(o - 1) && is_open(o) && is_open(c - 1) && !is_open(c));
-    assert_eq!(next_open(o), session(day(2026, 12, 24)).unwrap().0);
-    assert_eq!(next_open(o - 1), o);
-    assert_eq!(next_open(utc(2026, 12, 24, 19, 0)), utc(2026, 12, 28, 14, 30));                          // 성탄절·주말을 건너뛴다
+    assert!(!NY.is_open(o - 1) && NY.is_open(o) && NY.is_open(c - 1) && !NY.is_open(c));
+    assert_eq!(NY.next_open(o), session(day(2026, 12, 24)).unwrap().0);
+    assert_eq!(NY.next_open(o - 1), o);
+    assert_eq!(NY.next_open(utc(2026, 12, 24, 19, 0)), utc(2026, 12, 28, 14, 30));                          // 성탄절·주말을 건너뛴다
     assert_eq!(last_done(c + CLOSE_DELAY_MS), day(2026, 12, 23));
     assert_eq!(last_done(c + CLOSE_DELAY_MS - 1), day(2026, 12, 22));                                    // 마감 직후 30분은 아직
     assert_eq!(last_done(utc(2026, 12, 27, 0, 0)), day(2026, 12, 24));
-    assert_eq!(opens(o, utc(2026, 12, 28, 14, 30)), [o, utc(2026, 12, 24, 14, 30), utc(2026, 12, 28, 14, 30)]);
-    assert!(opens(o + 1, o + 2).is_empty());
+    assert_eq!(NY.opens(o, utc(2026, 12, 28, 14, 30)), [o, utc(2026, 12, 24, 14, 30), utc(2026, 12, 28, 14, 30)]);
+    assert!(NY.opens(o + 1, o + 2).is_empty());
 }
 
 /// 한 번 대조용(평소엔 안 돈다): AT_OUT 파일에 날마다 `날짜 개장 마감`(쉬는 날은 0 0).

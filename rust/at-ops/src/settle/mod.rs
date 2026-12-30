@@ -28,7 +28,8 @@ pub fn name(k: &str) -> &str {
 }
 /// 결산하는 전략 = 켜진 것만(설정에서 끄면 재생 명세가 거부한다). (코인, 주식), 선언 순서.
 pub fn strategies(cfg: &Value) -> Res<(Vec<&'static str>, Vec<&'static str>)> {
-    let on = at_engines::spec::plans(cfg)?;
+    let (on, lost) = (at_engines::spec::plans(cfg)?, at_engines::spec::lost(cfg));
+    if !lost.is_empty() { return Err(lost.join(" · ")) }      // a settlement without it would look complete
     let ids = |aux: bool| at_engines::registry::strategies().iter().map(|s| &s.decl).filter(|d| d.aux() == aux && on.iter().any(|p| p.decl.id == d.id)).map(|d| d.id).collect();
     Ok((ids(false), ids(true)))
 }

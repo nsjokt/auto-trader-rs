@@ -23,7 +23,7 @@ pub fn csv(text: &str) -> Res<Vec<Row>> {
     if !row.is_empty() { row.push(cell); rows.push(row) }
     let mut it = rows.into_iter();
     let head = it.next().unwrap_or_default();
-    it.filter(|r| r.len() > 1 || !r[0].is_empty()).enumerate().map(|(i, r)| if r.len() == head.len() { Ok(head.iter().cloned().zip(r.into_iter().map(Value::String)).collect()) } else { Err(format!("결산 거래 파일의 {}째 줄이 깨짐", i + 2)) }).collect()
+    it.filter(|r| r.len() > 1 || !r[0].is_empty()).enumerate().map(|(i, r)| if r.len() == head.len() { Ok(head.iter().cloned().zip(r.into_iter().map(Value::String)).collect()) } else { Err(format!("line {} of the settled trades is broken", i + 2)) }).collect()
 }
 fn s<'a>(r: &'a Row, k: &str) -> &'a str { r.get(k).and_then(Value::as_str).unwrap_or("") }
 fn f(r: &Row, k: &str) -> Option<f64> { s(r, k).parse().ok().filter(|v: &f64| v.is_finite()) }
@@ -38,7 +38,7 @@ pub fn detail(rows: &[Row], engine: &str) -> Res<Value> {
     t.sort_by(|a, b| s(a, "closed_at").cmp(s(b, "closed_at")));
     let (mut sum, mut top, mut low, mut low_at, mut curve, mut months) = (0.0, 0.0f64, 0.0, 0, vec![], Map::new());
     for r in &t {
-        let (p, day) = (f(r, "pnl_usd").ok_or("결산 거래에 손익이 없음")?, at(r, "closed_at"));
+        let (p, day) = (f(r, "pnl_usd").ok_or("a settled trade has no P&L")?, at(r, "closed_at"));
         sum += p;
         top = top.max(sum);
         if sum - top < low { low = sum - top; low_at = curve.len() }
@@ -62,19 +62,19 @@ pub fn row(snap: &Value, engine: &str) -> Value {
 /// 그 전략·종목의 엔진 이름. 같은 종목을 두 설정으로 굴리면 이름이 짧은 쪽(기본 설정).
 pub fn engine<'a>(rows: &'a [Row], strategy: &str, coin: &str) -> Res<&'a str> {
     rows.iter().filter(|r| s(r, "symbol") == coin).map(|r| s(r, "engine")).filter(|e| !e.ends_with("_rebalance") && crate::strategy::of(e).is_some_and(|p| p.id == strategy)).min_by_key(|e| (e.len(), *e))
-        .ok_or_else(|| format!("{strategy} {coin}: 결산에 거래가 없음(백테는 운영하는 전략·종목만, 거래별 손익이 없는 주식 전략은 제외)"))
+        .ok_or_else(|| format!("{strategy} {coin}: no trades in the settlement (the backtest covers only strategies and symbols in operation, without stock strategies that have no P&L per trade)"))
 }
 
 const MAX_BARS: usize = 2500;      // 이보다 많은 봉을 한 번에 그리면 브라우저가 멈춘다 — 몇 개씩 묶는다
 /// 차트 위에 겹치는 백테: 거래·자본 곡선·성과·봉·같은 기간의 비교 기준. apr = 예금 이자율.
 pub fn replay(rows: &[Row], snap: &Value, engine: &str, coin: &str, bars: Option<&[Candle]>, apr: f64) -> Res<Value> {
-    let seed = row(snap, engine)["seed_usd"].as_f64().filter(|v| *v > 0.0).ok_or(format!("{engine}: 결산에 시작 자본이 없음"))?;
+    let seed = row(snap, engine)["seed_usd"].as_f64().filter(|v| *v > 0.0).ok_or(format!("{engine}: the settlement has no starting capital"))?;
     let mine: Vec<&Row> = rows.iter().filter(|r| s(r, "engine") == engine).collect();
     let coins = mine.iter().map(|r| s(r, "symbol")).collect::<BTreeSet<_>>().len();
-    let mut t = mine.into_iter().filter(|r| s(r, "symbol") == coin).map(|r| Ok((secs(&at(r, "closed_at"))?, f(r, "pnl_usd").ok_or("결산 거래에 손익이 없음")?, secs(&at(r, "opened_at"))?, r))).collect::<Res<Vec<_>>>()?;
+    let mut t = mine.into_iter().filter(|r| s(r, "symbol") == coin).map(|r| Ok((secs(&at(r, "closed_at"))?, f(r, "pnl_usd").ok_or("a settled trade has no P&L")?, secs(&at(r, "opened_at"))?, r))).collect::<Res<Vec<_>>>()?;
     t.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));      // 같은 시각에 닫힌 것은 손실 먼저
     let mut cap = seed;
-    let mut curve = vec![(t.iter().map(|x| x.2).min_by(f64::total_cmp).ok_or("거래 없음")?, seed)];
+    let mut curve = vec![(t.iter().map(|x| x.2).min_by(f64::total_cmp).ok_or("no trades")?, seed)];
     for x in &t { cap += x.1; curve.push((x.0, cap)) }
     // 결산 표와 같은 기간(첫 거래 ~ 결산 끝)으로 연 수익을 낸다
     if let Some(end) = snap["crypto"]["end"].as_str().map(secs).transpose()?.filter(|e| *e > curve[curve.len() - 1].0) { curve.push((end, cap)) }
@@ -86,7 +86,7 @@ pub fn replay(rows: &[Row], snap: &Value, engine: &str, coin: &str, bars: Option
     let mut out = json!({"engine": engine, "source": snap["date"], "interval": crate::strategy::tf(engine), "initial": seed, "final_capital": cap, "seed_coins": coins, "years": m.as_ref().map(|m| round(m.years, 1)), "stats": stats, "bench": null, "candles": null, "candles_step": 1,
         "equity": curve.iter().map(|x| json!({"t": stamp(x.0), "equity": x.1})).collect::<Vec<_>>(),
         "trades": t.iter().map(|(_, pnl, _, r)| { let m = crate::ledger::meta(&json!(s(r, "metadata"))); json!({"entry_time": at(r, "opened_at"), "exit_time": at(r, "closed_at"), "entry_price": m["entry_price"], "exit_price": m["exit_price"], "pnl_usd": pnl, "pnl_pct": f(r, "pnl_pct"), "is_winner": *pnl > 0.0, "direction": s(r, "side")}) }).collect::<Vec<_>>()});
-    if t.iter().any(|x| crate::ledger::meta(&json!(s(x.3, "metadata"))).get("error").is_some()) { out["trades_error"] = json!("가격 기록을 못 읽은 거래가 있음") }
+    if t.iter().any(|x| crate::ledger::meta(&json!(s(x.3, "metadata"))).get("error").is_some()) { out["trades_error"] = json!("some trades have an unreadable price record") }
     let Some(b) = bars.filter(|b| !b.is_empty()) else { return Ok(out) };
     let step = (b.len() / MAX_BARS).max(1);
     out["candles_step"] = json!(step);

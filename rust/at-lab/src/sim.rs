@@ -2,6 +2,7 @@
 //! 신호는 다 끝난 봉에서, 진입·조건 청산·만기는 다음 봉 시가, 손절·익절만 봉 안에서. 자본 전액 복리라 매매 크기가 아니라 신호의 힘을 재는 값이다.
 use crate::data::{Bars, Sym};
 use crate::Res;
+pub use at_pine::play::Fill;
 
 pub const INIT: f64 = 1000.0;
 const YEAR: f64 = 365.25 * 86400.0;
@@ -30,17 +31,6 @@ pub const PLAIN: Rules = Rules { hold: 0, stop: 0.0, take: 0.0, path: "", open_f
 /// 옮긴 Pine 스크립트처럼 스스로 체결까지 정한 것은 fills 에 거래를 바로 적는다(dir·exit 는 비운다). stop = 신호를 못 만든 까닭.
 #[derive(Clone, Debug, Default)]
 pub struct Signals { pub dir: Vec<i8>, pub exit: Vec<bool>, pub fills: Option<Vec<Fill>>, pub stop: String, /** 봉 안의 선에서 닫은 거래의 수 */ pub inside: usize }
-/// 신호 봉 자리와 값으로 적은 거래 하나. exit 없음 = 아직 들고 있다. 앞 거래와 겹치지 않는다.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Fill { pub side: i8, pub entry: (usize, f64), pub exit: Option<(usize, f64)> }
-impl Fill {
-    /// k 번째 봉까지만 봤을 때의 이 거래. 아직 열려 있으면 진입가는 보지 않는다(더 사면 평균이 바뀐다).
-    pub fn upto(self, k: usize) -> Option<Fill> {
-        let exit = self.exit.filter(|x| x.0 <= k);
-        (self.entry.0 <= k).then(|| Fill { exit, entry: (self.entry.0, if exit.is_some() { self.entry.1 } else { 0.0 }), ..self })
-    }
-}
-
 /// ret = 비용·펀딩을 뺀 수익률, mae = 보유 중 최대 역행(음수), bars = 보유한 체결 봉 수.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trade { pub side: i8, pub entry_t: f64, pub exit_t: f64, pub entry: f64, pub exit: f64, pub reason: &'static str, pub ret: f64, pub bars: usize, pub mae: f64 }

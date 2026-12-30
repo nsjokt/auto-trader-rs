@@ -78,6 +78,8 @@ fn toll(url: &str) -> Res<Toll> {
         }, 1_000, 10.0, 1.0),
         // 공개된 한도가 없는 곳 — 우리가 정한 값(분당)
         ("query1.finance.yahoo.com", p) if p.starts_with("v8/finance/chart/") => t("yahoo", "yahoo", 60_000, 60.0, 1.0),
+        // the check of the daily close: a rest of its own, so that a refusal there does not take the exchange rate away. Two a minute leave (10 × share 0.4 × half)
+        ("api.stock.naver.com", p) if p.starts_with("chart/domestic/item/") && p.ends_with("/minute") => t("naver_minute", "naver_minute", 60_000, 10.0, 1.0),
         ("api.stock.naver.com", "marketindex/exchange/FX_USDKRW") => t("naver", "naver", 60_000, 30.0, 1.0),
         ("api.exchangerate-api.com", "v4/latest/USD") => t("exchangerate", "exchangerate", 60_000, 10.0, 1.0),
         _ => Err(no()),

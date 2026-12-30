@@ -9,8 +9,8 @@ pub const LATE_WAIT_MS: i64 = 20_000;
 
 pub fn tf_ms(tf: &str) -> Res<i64> {
     let (n, u) = tf.split_at(tf.char_indices().last().map_or(0, |x| x.0));
-    let n: i64 = n.parse().map_err(|_| format!("봉 길이 모름: {tf}"))?;
-    Ok(n * match u { "m" => 60_000, "h" => 3_600_000, "d" => 86_400_000, "w" => 604_800_000, _ => return Err(format!("봉 길이 모름: {tf}")) })
+    let n: i64 = n.parse().map_err(|_| format!("unknown bar length: {tf}"))?;
+    Ok(n * match u { "m" => 60_000, "h" => 3_600_000, "d" => 86_400_000, "w" => 604_800_000, _ => return Err(format!("unknown bar length: {tf}")) })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,29 +28,29 @@ impl BarStore {
             let txt = std::fs::read_to_string(&corr).map_err(|e| e.to_string())?;
             for ln in txt.lines().filter(|l| !l.trim().is_empty()) {
                 let v: serde_json::Value = match serde_json::from_str(ln) {
-                    Err(e) if !ln.contains(&key) => { eprintln!("{}: 못 읽는 줄은 건너뜀(다른 시리즈): {e}", corr.display()); continue }      // 쓰다 끊긴 줄 하나로 모든 종목이 멈추지 않게
+                    Err(e) if !ln.contains(&key) => { eprintln!("{}: skipping a line that cannot be read (another series): {e}", corr.display()); continue }      // one line cut off while being written does not stop every symbol
                     r => r.map_err(|e| format!("{}: {e}", corr.display()))?,
                 };
-                if v["series"] == key.as_str() { return Err(format!("정정 기록이 있는 시리즈 {key} — Rust 는 정정 반영 경로가 아직 없다")); }
+                if v["series"] == key.as_str() { return Err(format!("series {key} has a correction record — Rust has no way to apply corrections yet")); }
             }
         }
         let dir = root.join(&key);
         let man: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| format!("{key}: {e}"))?)
-            .map_err(|e| format!("{key} 매니페스트: {e}"))?;
-        let mut files: Vec<_> = man["files"].as_object().ok_or(format!("{key}: files 없음"))?.iter().collect();
+            .map_err(|e| format!("{key} manifest: {e}"))?;
+        let mut files: Vec<_> = man["files"].as_object().ok_or(format!("{key}: no files"))?.iter().collect();
         files.sort_by_key(|f| f.0);
         let mut rows: Vec<(i64, i64, [f64; 5])> = vec![];
         for (f, m) in files {
             let mut c = read_cols(&dir.join(f), &["open_time", "ingested_at", "open", "high", "low", "close", "base_vol"])?.into_iter();
             let (t, ing) = (c.next().unwrap().i()?, c.next().unwrap().i()?);
             let v: Vec<Vec<f64>> = c.map(|x| x.f()).collect::<Res<_>>()?;
-            if m["rows"].as_u64().is_some_and(|n| (t.len() as u64) < n) { return Err(format!("{key} {f}: 목록에는 {}봉인데 파일에는 {}봉", m["rows"], t.len())) }      // 더 많은 것은 방금 쓴 봉(봉 파일이 목록보다 먼저)
-            if let Some(i) = (0..t.len()).find(|&i| v[..4].iter().any(|c| !c[i].is_finite() || c[i] <= 0.0) || !v[4][i].is_finite() || v[4][i] < 0.0) { return Err(format!("{key} {f}: {} 봉의 값 이상 {:?}", t[i], [v[0][i], v[1][i], v[2][i], v[3][i], v[4][i]])) }
+            if m["rows"].as_u64().is_some_and(|n| (t.len() as u64) < n) { return Err(format!("{key} {f}: the list says {} bars, the file has {}", m["rows"], t.len())) }      // more than listed = a bar just written (the bar file comes before the list)
+            if let Some(i) = (0..t.len()).find(|&i| v[..4].iter().any(|c| !c[i].is_finite() || c[i] <= 0.0) || !v[4][i].is_finite() || v[4][i] < 0.0) { return Err(format!("{key} {f}: odd value in bar {} {:?}", t[i], [v[0][i], v[1][i], v[2][i], v[3][i], v[4][i]])) }
             rows.extend((0..t.len()).map(|i| (t[i], ing[i], [v[0][i], v[1][i], v[2][i], v[3][i], v[4][i]])));
         }
         rows.sort_by_key(|r| r.0);
         if let Some(w) = rows.windows(2).find(|w| w[0].0 == w[1].0) {
-            return Err(format!("{key}: 같은 봉 시각 두 번 {} — Python 정렬 순서가 정해지지 않아 거부", w[0].0));
+            return Err(format!("{key}: the same bar time twice {} — not accepted, the Python sort order is undefined", w[0].0));
         }
         let step = tf_ms(tf)?;
         let mut s = BarStore { step, t: vec![], avail: vec![], cols: Default::default() };
@@ -71,7 +71,7 @@ impl BarStore {
 
     /// 표를 직접(시험·라이브 수신 봉). t 는 오름차순이어야 한다.
     pub fn from_rows(step: i64, t: &[i64], ing: &[i64], cols: [&[f64]; 5]) -> Res<Self> {
-        if t.windows(2).any(|w| w[0] >= w[1]) { return Err("봉 시각이 오름차순이 아님".into()) }
+        if t.windows(2).any(|w| w[0] >= w[1]) { return Err("bar times are not ascending".into()) }
         let mut s = BarStore { step, t: vec![], avail: vec![], cols: Default::default() };
         let first = ing.iter().copied().min().unwrap_or(0);
         for i in 0..t.len() { s.push(t[i], ing[i], first, [cols[0][i], cols[1][i], cols[2][i], cols[3][i], cols[4][i]]); }

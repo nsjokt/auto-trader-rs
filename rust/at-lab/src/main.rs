@@ -1,5 +1,8 @@
 //! at-lab — 전략 후보를 거래소·시장·종목·주기 칸으로 한꺼번에 잰다. 측정만 한다(매매·설정은 그대로, data/ 는 `data --fetch` 만 고친다).
 //!   at-lab list
+//!   at-lab plugins [--root 저장소]
+//!     strategies/ 의 전략 파일마다 한 줄: refused(까닭과 줄 번호) · ready · judged(판정과 날) · changed since the judgement · unknown. 거부된 파일이 있거나 빌드한 뒤 폴더가 바뀌었으면 종료 코드 1.
+//!     파일을 넣고 빌드하면 후보가 된다(이름 = 파일 이름). 판정은 results/lab/<이름>/ 에서 읽는다 — judge 에 --out 을 주면 여기 보이지 않는다.
 //!   at-lab <후보|운영 전략> --venues binance --markets spot --targets BTC+ETH,SOL --tfs 2h,1d
 //!          [--sets 이름,…] [--start 날짜] [--end 날짜] [--no-common] [--min-trades 20] [--workers N] [--data 폴더] [--out 폴더] [--trades 파일] [--root 저장소]
 //!   at-lab judge <후보> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets 이름] [--settle 결산 폴더] [--workers N] [--data 폴더] [--out 폴더] [--root 저장소]
@@ -34,7 +37,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 fn go() -> Res<(String, i32)> {
-    let usage = "쓰는 법: at-lab list | at-lab [judge] <이름> --venues … --markets … --targets … --tfs …";
+    let usage = "쓰는 법: at-lab list | at-lab plugins | at-lab [judge] <이름> --venues … --markets … --targets … --tfs …";
     let mut it = std::env::args().skip(1);
     let mut name = it.next().ok_or(usage)?;
     let judge = name == "judge";
@@ -91,6 +94,11 @@ fn go() -> Res<(String, i32)> {
         for c in candidates::all() { println!("{:<22} {} · 매개변수 {}벌", c.id, c.what, c.sets.len()) }
         println!("운영 전략: {}", at_engines::registry::strategies().iter().map(|s| s.decl.id).collect::<Vec<_>>().join(" "));
         return Ok((String::new(), 0));
+    }
+    if name == "plugins" {
+        let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("쓰는 법: at-lab plugins [--root 저장소]".into()) };
+        let (t, ok) = at_lab::plugins::table(at_engines::plugins::BUILT, &at_ops::root(root.as_ref())?)?;
+        return Ok((t, i32::from(!ok)));
     }
     let (mut f, mut common, mut fetch_data) = (HashMap::new(), true, false);
     while let Some(x) = it.next() {

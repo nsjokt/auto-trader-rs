@@ -80,13 +80,13 @@ impl Ctx {
     }
     /// 사람이 알아야 할 일. fault 와 달리 매매를 막지 않는다.
     pub fn tell(&mut self, msg: String) {
-        eprintln!("알림: {msg}");
+        eprintln!("alert: {msg}");
         if self.notes.len() >= 10 { self.notes.remove(0); }
         self.notes.push((self.clock.time(), msg));
     }
     /// 이 엔진의 현물 지갑: 따로 등록됐으면 그것, 아니면 ctx 의 것(엔진 하나).
     pub fn spot(&mut self, engine: &str) -> &mut SpotWallet { match self.spots.get_mut(engine) { Some(w) => &mut w.0, None => &mut self.wallet } }
-    pub fn perp(&mut self, engine: &str) -> Res<&mut PerpWallet> { self.perps.get_mut(engine).map(|w| &mut w.0).ok_or_else(|| format!("{engine}: 선물 지갑 없음")) }
+    pub fn perp(&mut self, engine: &str) -> Res<&mut PerpWallet> { self.perps.get_mut(engine).map(|w| &mut w.0).ok_or_else(|| format!("{engine}: no futures wallet")) }
     /// 진입 등록: 메모리(한도 집계) + 원장.
     pub fn register_open(&mut self, pid: &str, engine: &str, symbol: &str, size: f64, sector: &str, state: &Value) -> Res<()> {
         self.register_open_as("directional", pid, engine, symbol, size, sector, state, &[])
@@ -120,7 +120,7 @@ impl Ctx {
     /// 청산 기록 + 같이 바뀌는 전략 상태 칸을 한 번에.
     pub fn record_close_with(&mut self, engine: &str, pid: &str, pnl: f64, mut row: Value, slots: &[(&str, Value)]) -> Res<()> {
         self.settle()?;
-        row["capital_after"] = self.risk.record_close(pid, pnl).ok_or("원장에 없는 포지션")?.into();
+        row["capital_after"] = self.risk.record_close(pid, pnl).ok_or("a position that is not in the ledger")?.into();
         self.write_row(engine, pid, row, slots)
     }
     /// 포지션 없는 운영 손익(재조정) + 같이 바뀌는 지갑·전략 칸을 한 번에.
@@ -151,13 +151,13 @@ impl Ctx {
     pub fn restore(&mut self, engine: &str, since: &str) -> Res<Vec<RestoredOpen>> {
         let Some((l, k)) = &self.ledger else { return Ok(vec![]) };
         let lost = l.orders_reset(engine)?;
-        if lost > 0 { eprintln!("{engine}: 끝나지 않은 주문 {lost}건 — 지갑에 없으니 '안 보냄'으로 닫음") }
+        if lost > 0 { eprintln!("{engine}: {lost} unfinished orders — not in the wallet, closed as 'not sent'") }
         let r = l.restore(engine, self.also.get(engine).map_or(engine, |a| a.as_str()), since)?;
         // 쓰던 지갑 칸이 사라졌으면 멈춘다 — 아래에서 명세 금액으로 새로 적으면 그동안의 손익·잔고가 말없이 지워지고 다음 기동부터는 흔적도 없다
         let mut keys: Vec<&str> = self.perps.get(engine).into_iter().map(|x| x.1.as_str()).chain([&self.krws, &self.spots].into_iter().filter_map(|m| m.get(engine)).map(|x| x.1.as_str())).collect();
         if keys.is_empty() { keys.push(k) }
         let gone = keys.iter().filter_map(|k| match l.state(k) { Ok(Some(_)) => None, Ok(None) => Some(Ok(*k)), Err(e) => Some(Err(e)) }).collect::<Res<Vec<_>>>()?;
-        if !gone.is_empty() && (gone.len() < keys.len() || l.used(engine, since)?) { return Err(format!("{engine}: 쓰던 지갑 칸이 사라짐 {gone:?} — 새 지갑으로 시작하지 않는다(사본에서 되살린 뒤 다시)")) }
+        if !gone.is_empty() && (gone.len() < keys.len() || l.used(engine, since)?) { return Err(format!("{engine}: a wallet in use has vanished {gone:?} — not starting with a new one (restore it from a copy, then again)")) }
         self.risk.restore(engine, r.total_pnl, r.engine_pnl, &r.open);
         let mut any = false;
         if let Some((w, key)) = self.perps.get_mut(engine) {
@@ -167,12 +167,12 @@ impl Ctx {
         for m in [&mut self.krws, &mut self.spots] {
             let Some((w, key)) = m.get_mut(engine) else { continue };
             any = true;
-            match l.state(key)? { Some(v) => w.load(&v).map_err(|e| format!("지갑 {key}: {e}"))?, None => l.save_state(key, &w.to_json())? }
+            match l.state(key)? { Some(v) => w.load(&v).map_err(|e| format!("wallet {key}: {e}"))?, None => l.save_state(key, &w.to_json())? }
         }
-        if !any { match l.state(k)? { Some(v) => self.wallet.load(&v).map_err(|e| format!("지갑 {k}: {e}"))?, None => l.save_state(k, &self.wallet.to_json())? } }
+        if !any { match l.state(k)? { Some(v) => self.wallet.load(&v).map_err(|e| format!("wallet {k}: {e}"))?, None => l.save_state(k, &self.wallet.to_json())? } }
         let mine: Vec<RestoredOpen> = r.open.into_iter().filter(|o| o.engine == engine).collect();
         self.hold = self.mismatch(engine, &mine);
-        if let Some(w) = self.hold.clone() { self.tell(format!("{engine}: {w} — 새 진입을 막음(청산은 그대로), 확인 필요")) }
+        if let Some(w) = self.hold.clone() { self.tell(format!("{engine}: {w} — new entries blocked (exits go on), needs a check")) }
         Ok(mine)
     }
     /// 기동 대사(M88.1): 원장의 보유와 이 엔진의 선물 지갑이 어긋났나. 지갑에 없다고 장부를 지우지 않는다(보고 없음 ≠ 포지션 없음) — 판단은 사람이.
@@ -189,8 +189,8 @@ impl Ctx {
         let lost: Vec<&String> = want.iter().filter(|x| !held.contains(x) && !gone.contains(x)).collect();
         let odd: Vec<&String> = held.iter().filter(|x| !want.contains(x)).collect();
         let say = |what: &str, v: Vec<&String>| (!v.is_empty()).then(|| format!("{what} {v:?}"));
-        let all: Vec<String> = [say("지갑에 없음", lost), say("지갑에만 있음", odd), say("원장에 지갑 포지션 id 가 없음", blank)].into_iter().flatten().collect();
-        (!all.is_empty()).then(|| format!("기동 대사 불일치: {}", all.join("; ")))
+        let all: Vec<String> = [say("not in the wallet", lost), say("only in the wallet", odd), say("the ledger lacks the wallet's position id", blank)].into_iter().flatten().collect();
+        (!all.is_empty()).then(|| format!("start-up reconciliation does not match: {}", all.join("; ")))
     }
     fn quotes(&self) -> Option<&Quotes> { self.live.as_ref().and_then(|l| l.quotes.as_ref()) }
     /// 지금 호가: 라이브 = 시세 서비스, 리플레이 = 합성(HistoricalMarket.get_orderbook).
@@ -200,14 +200,14 @@ impl Ctx {
             Some(q) => match q.book(inst_id) {
                 Ok(b) if self.still_mine() => b,
                 Ok(_) => (vec![], vec![]),
-                Err(e) => { eprintln!("호가 못 받음: {e}"); (vec![], vec![]) }
+                Err(e) => { eprintln!("order book not received: {e}"); (vec![], vec![]) }
             },
             None => synthetic_book(self.market.price_at(sym, self.clock.time()), self.half_spread, self.depth_usd),
         }
     }
     /// 선물 주문용 호가. None = 지금 주문하면 안 된다(자리를 잃음·확인 실패). 호가를 못 받으면 빈 호가 → 지갑이 현재가로 체결한다(Python paper 는 그 앞에 현물 호가를 한 번 더 본다 — 선물 상장이 확인된 종목만 여기 온다).
     pub fn order_book(&self, inst_id: &str, sym: &str) -> Option<(Vec<Level>, Vec<Level>)> {
-        self.try_book(inst_id, sym).unwrap_or_else(|e| { eprintln!("호가 못 받음 — 현재가로: {e}"); Some((vec![], vec![])) })
+        self.try_book(inst_id, sym).unwrap_or_else(|e| { eprintln!("order book not received — using the last price: {e}"); Some((vec![], vec![])) })
     }
     /// 같은 호가인데 못 받은 이유를 돌려준다 — '지금 못 받음'(Err)과 '받았는데 비어 있음 = 거래할 수 없음'을 갈라야 하는 진입용.
     #[allow(clippy::type_complexity)]
@@ -224,8 +224,8 @@ impl Ctx {
         if lost.get() { return false }
         match self.ledger().and_then(|l| l.lease_renew(e, o, crate::ledger::now_s())) {
             Ok(true) => true,
-            Ok(false) => { lost.set(true); eprintln!("{e}: 주문 직전 확인 — 리스를 잃음, 주문 안 함"); false }
-            Err(x) => { eprintln!("주문 직전 리스 확인 실패, 주문 안 함: {x}"); false }
+            Ok(false) => { lost.set(true); eprintln!("{e}: check just before the order — lease lost, no order sent"); false }
+            Err(x) => { eprintln!("lease check just before the order failed, no order sent: {x}"); false }
         }
     }
     /// 시세 서비스가 끊긴 지 몇 초(재생 = 0).
@@ -244,15 +244,15 @@ impl Ctx {
     }
     /// 달러/원 환율. 재생 = 그 시각에 볼 수 있던 고시, live = the market data service (the same function the old Python engine used).
     pub fn fx(&self) -> Res<f64> {
-        match self.quotes() { Some(q) => q.fx(), None => self.fx.as_ref().and_then(|t| t.at(self.clock.us())).filter(|r| *r > 0.0).ok_or_else(|| "환율 없음".into()) }
+        match self.quotes() { Some(q) => q.fx(), None => self.fx.as_ref().and_then(|t| t.at(self.clock.us())).filter(|r| *r > 0.0).ok_or_else(|| "no exchange rate".into()) }
     }
     /// 틱 감시 가격.
     pub fn price(&self, inst_id: &str, sym: &str) -> Res<f64> {
-        match self.quotes() { Some(q) => q.price(inst_id), None => self.market.price_at(sym, self.clock.time()).filter(|p| *p > 0.0).ok_or_else(|| format!("{sym} 가격 없음")) }
+        match self.quotes() { Some(q) => q.price(inst_id), None => self.market.price_at(sym, self.clock.time()).filter(|p| *p > 0.0).ok_or_else(|| format!("{sym} no price")) }
     }
     /// 펀딩 정산 이력 — 판단 입력용(요율 순위·신호). 못 받으면 빈 목록, 로그에 남긴다. 청산 정산에는 funding_try 를 쓴다.
     pub fn funding(&self, inst_id: &str, sym: &str, start_ms: i64, end_ms: i64) -> Vec<(i64, f64)> {
-        self.funding_try(inst_id, sym, start_ms, end_ms).unwrap_or_else(|e| { eprintln!("펀딩 못 받음: {e}"); vec![] })
+        self.funding_try(inst_id, sym, start_ms, end_ms).unwrap_or_else(|e| { eprintln!("funding not received: {e}"); vec![] })
     }
     /// 청산 정산용: 못 받은 것을 부른 쪽이 알게 그대로 돌려준다. 부른 쪽은 빈 목록(펀딩 0)으로 닫되 — 청산을 미루지 않는다, Python core/exec/venue.funding_pnl 과 같음 —
     /// 체결이 확인되면 funding_lost 로 알린다.
@@ -274,7 +274,7 @@ impl Ctx {
     }
     /// 펀딩 이력을 못 받은 채 정산했으면 사람에게 알린다 — 그 거래의 손익(지갑·원장)에 펀딩이 빠졌다.
     pub fn funding_lost(&mut self, engine: &str, sym: &str, fund: &Res<Vec<(i64, f64)>>) {
-        if let Err(e) = fund { self.tell(format!("{engine}: {sym} 펀딩 이력을 못 받아 펀딩 0 으로 정산함 — 이 거래 손익에 펀딩이 빠졌다({e})")) }
+        if let Err(e) = fund { self.tell(format!("{engine}: {sym} settled with funding 0 because the funding history could not be fetched — funding is missing from this trade's P&L ({e})")) }
     }
     /// 라이브: 한 종목이라도 가격·호가를 지금 받을 수 있나. 하나가 끊겼다고 나머지까지 안 보면 안 된다 — 전부 끊겼을 때만 '못 본다'(오류 = 마지막 까닭)(가격은 WebSocket, 호가는 거래소 요청이라 한쪽만 죽을 수 있다).
     pub fn sees_any(&self, series: &[Series]) -> Res<()> {
@@ -284,11 +284,11 @@ impl Ctx {
     }
     /// 진입 막힘을 Python 과 같은 표에 남긴다(risk_blocks — 화면·일일 보고가 읽는다). 기록 실패는 로그만.
     fn blocked(&self, engine: &str, coin: &str, size: f64, layer: &str, code: &str) {
-        eprintln!("진입 막힘 {coin} {size}: {code}");
+        eprintln!("entry blocked {coin} {size}: {code}");
         let Some((l, _)) = &self.ledger else { return };
-        if let Err(e) = l.record_block(&iso_naive(self.clock.us()), engine, layer, &format!("{coin} ${size:.2}: {code}"), code) { eprintln!("막힘 기록 실패: {e}") }
+        if let Err(e) = l.record_block(&iso_naive(self.clock.us()), engine, layer, &format!("{coin} ${size:.2}: {code}"), code) { eprintln!("recording the block failed: {e}") }
     }
-    pub fn ledger(&self) -> Res<&Ledger> { self.ledger.as_ref().map(|l| &l.0).ok_or_else(|| "원장 없음".into()) }
+    pub fn ledger(&self) -> Res<&Ledger> { self.ledger.as_ref().map(|l| &l.0).ok_or_else(|| "no ledger".into()) }
     pub fn engine_paused(&self, engine: &str) -> Res<bool> { self.ledger()?.engine_paused(engine) }
 
     /// 진입 허가. 리플레이 = 안쪽 위험 관리, 라이브 = 엔진당 포지션 수(안쪽) + 계좌 공유 한도(원장 기준). 반환 = 통과면 예약 번호(라이브).
@@ -343,7 +343,7 @@ impl Ctx {
     /// 라이브에서 파일을 못 연 시리즈 = 봉 없음(그 종목만 판단하지 않는다 — 알림은 live.rs 가 bars_ready 의 오류로). 오류로 돌리면 한 종목 때문에 엔진 전체가 재시작까지 새 진입을 멈춘다. 재생에서는 자료 빠짐이라 멈춘다.
     pub fn store(&self, inst_id: &str, tf: &str) -> Res<Option<&BarStore>> {
         match self.stores.get(&(inst_id.to_string(), tf.to_string())) {
-            None if self.live.is_none() => Err(format!("시세 저장소 시리즈 없음: {inst_id} {tf}")),
+            None if self.live.is_none() => Err(format!("no such series in the price store: {inst_id} {tf}")),
             st => Ok(st),
         }
     }
@@ -366,7 +366,7 @@ pub const CONTROL_S: f64 = 10.0;        // coordinator control_poll_interval
 const HOLE_S: f64 = 300.0;               // 재생: 진입 직후·보유 끝에 1분봉이 이보다 오래 비면 멈춘다(at-engines inputs::gap 의 '빠진 분 5개'와 같게 — 1시간이던 때는 30분 뒤 가격으로 들어갔다)
 pub const MARGIN_S: f64 = 60.0;         // coordinator margin_check_interval_s
 pub const TRANSFER_POLL_S: f64 = 5.0;   // the old Python engine's _wait_for_deposit
-pub const UNSAVED: &str = "체결을 저장하지 못함 — 원장에서 다시 시작";
+pub const UNSAVED: &str = "could not save a fill — starting again from the ledger";
 /// 예약부터 원장 등록까지의 최악(한 다리: 가격·호가 24초 + 원장 쓰기 세 번 × 30초 = 114초)보다 길게. two legs with a transfer can take longer — 그때는 한도가 잠깐 느슨할 뿐. 끝나면 바로 놓으므로(end_reservation) 이 값은 안전망이다.
 const RESERVE_S: f64 = 120.0;
 
@@ -472,7 +472,7 @@ impl Driver {
 
     /// Engines that judge on every tick (a pair): 가격 경로의 모든 시각 → 엔진 차례로 on_tick → 코디네이터 주기 작업(증거금 점검 → 재조정).
     fn run_ticks(&mut self, engines: &mut [Box<dyn Engine>], cx: &mut Ctx, start: f64, end: f64) -> Res<()> {
-        if engines.iter().any(|e| !e.continuous()) { return Err("틱 엔진과 봉 엔진을 한 재생에 섞을 수 없다".into()) }
+        if engines.iter().any(|e| !e.continuous()) { return Err("tick engines and bar engines cannot be mixed in one replay".into()) }
         let (mut control, mut margin) = (start, 0.0);
         for t in cx.market.path_times().into_iter().filter(|t| start <= *t && *t <= end) {
             let t = t.max(cx.clock.time());                         // 이체를 기다리며 지나간 시각 — 시계는 되돌리지 않는다
@@ -504,7 +504,7 @@ impl Driver {
             for g in e.guard_targets() {
                 let key = (k, g.pid.clone());
                 let Some(&ent) = self.gopen.get(&key) else { continue };
-                let m = cx.minutes.get(&g.symbol).ok_or_else(|| format!("1분봉 없음: {} — 1분 감시 리플레이는 데이터 없는 구간을 돌지 않는다", g.symbol))?;
+                let m = cx.minutes.get(&g.symbol).ok_or_else(|| format!("no 1-minute bars: {} — a replay with minute watching does not run over a span without data", g.symbol))?;
                 let t0 = &m.t;
                 let mut p = g.pos;
                 p.entered_at = Some(ent);
@@ -512,13 +512,13 @@ impl Driver {
                     Some(&i) => i,
                     None => {
                         let i = t0.partition_point(|&x| x < (ent / 60.0).floor() * 60.0);
-                        if i >= t0.len() || t0[i] - ent > HOLE_S { return Err(format!("1분봉 범위 밖: {} 진입 {ent}", g.symbol)) }
+                        if i >= t0.len() || t0[i] - ent > HOLE_S { return Err(format!("outside the 1-minute bars: {} entry {ent}", g.symbol)) }
                         i
                     }
                 };
                 let i1 = t0.partition_point(|&x| x <= t - 60.0);
                 if i1 >= t0.len() && t - (t0[t0.len() - 1] + 60.0) > HOLE_S {
-                    return Err(format!("1분봉 끝남: {} 보유 중 데이터 {} 뒤 이벤트 {t}", g.symbol, t0[t0.len() - 1]));
+                    return Err(format!("1-minute bars ended: {} held, data ends {}, event at {t}", g.symbol, t0[t0.len() - 1]));
                 }
                 for j in i..i1 {
                     if j > i && t0[j] - t0[j - 1] > 3600.0 { self.guard_gaps.push((e.name().into(), g.pid.clone(), t0[j - 1], t0[j])) }
@@ -550,7 +550,7 @@ pub fn iso_utc(us: i64) -> String { format!("{}+00:00", iso_naive(us)) }
 
 /// isoformat 되읽기(naive = UTC, "+00:00" 만 허용).
 pub fn parse_iso(s: &str) -> Res<i64> {
-    let bad = || format!("시각 모양 아님: {s}");
+    let bad = || format!("not a time: {s}");
     let b = s.strip_suffix("+00:00").unwrap_or(s);
     let (b, frac) = b.split_once('.').unwrap_or((b, ""));
     if b.len() != 19 || !b.is_ascii() || frac.len() > 6 { return Err(bad()) }

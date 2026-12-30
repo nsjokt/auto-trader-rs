@@ -10,6 +10,9 @@ at-pine = { path = "../at-pine" }
 at-runtime = { path = "../at-runtime" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
+[build-dependencies]
+at-pine = { path = "../at-pine" }
+
 [dev-dependencies]
 arrow-array = "53"
 parquet = { version = "53", default-features = false, features = ["arrow", "snap"] }

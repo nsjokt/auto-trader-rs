@@ -36,7 +36,7 @@ pub struct Manual { name: String, insts: HashMap<String, Inst>, dropped: Vec<Str
 
 impl Manual {
     pub fn from_spec(v: &Value) -> Res<Self> {
-        if v["strategy"] != "manual" { return Err("manual 명세 아님".into()) }
+        if v["strategy"] != "manual" { return Err("not a manual spec".into()) }
         Ok(Manual { name: s(v, "name")?, insts: insts(v)?, dropped: vec![], pos: vec![], again: Redo::new() })
     }
     fn has(&self, pid: &str) -> bool { self.pos.iter().any(|p| p.pid == pid) }
@@ -50,8 +50,8 @@ impl Manual {
             if r["kind"] == "close" {
                 let pid = text("position_id");
                 if cx.waiting_pid(&pid) { continue }                                   // 청산 결과를 묻는 중 — redo 가 잇는다
-                if !self.has(&pid) { end(cx, "done", "이미 닫혔거나 없는 보유")?; continue }
-                if old { end(cx, "rejected", "오래된 요청 — 다시 눌러 주세요")?; continue }
+                if !self.has(&pid) { end(cx, "done", "already closed, or no such holding")?; continue }
+                if old { end(cx, "rejected", "an old request — press again")?; continue }
                 self.close(cx, &pid, "manual_close")?;
                 if !self.has(&pid) { end(cx, "done", "")? }                            // 못 닫았으면(호가 없음) 다음 틱에 다시
                 continue;
@@ -60,17 +60,17 @@ impl Manual {
             if cx.waiting_pid(&q.pid) { continue }
             match cx.ledger()?.order_state(&q.pid, "open")?.as_deref() {               // 이 요청으로 이미 보낸 주문이 있나(요청 줄을 못 적고 끊겼을 때)
                 Some("filled") => { end(cx, "done", "")?; continue }
-                Some(x) => { end(cx, "rejected", &format!("앞선 시도가 체결되지 않고 끝남({x}) — 지갑은 그대로, 다시 넣어 주세요"))?; continue }
+                Some(x) => { end(cx, "rejected", &format!("the previous attempt ended without a fill ({x}) — the wallet is unchanged, enter it again"))?; continue }
                 None => {}
             }
             let free = cx.perp(&self.name)?.usdt();
-            let no = if r["kind"] != "open" { "모르는 요청" } else if old { "오래된 요청 — 다시 넣어 주세요" } else if cx.entry_block.is_some() { "엔진 오류로 새 주문이 막혀 있음" }
-                else if !self.insts.contains_key(&q.coin) || self.dropped.contains(&q.coin) { "주문할 수 없는 종목" } else if r["side"] != "long" && r["side"] != "short" { "방향은 long·short" }
-                else if !(STOP.0..=STOP.1).contains(&q.stop) { "손절 폭이 필요함(0.1%~50%)" } else if !(q.usd >= MIN_USD) { "금액이 너무 작음" }
-                else if q.usd > free * 0.995 { "잔고 부족" } else { "" };                  // 0.5% = 수수료 몫
-            if !no.is_empty() { end(cx, "rejected", &if no == "잔고 부족" { format!("잔고 부족 — 쓸 수 있는 돈 ${free:.2}") } else { no.to_string() })?; continue }
+            let no = if r["kind"] != "open" { "unknown request" } else if old { "an old request — enter it again" } else if cx.entry_block.is_some() { "new orders are blocked by an engine error" }
+                else if !self.insts.contains_key(&q.coin) || self.dropped.contains(&q.coin) { "this symbol cannot be ordered" } else if r["side"] != "long" && r["side"] != "short" { "the direction is long or short" }
+                else if !(STOP.0..=STOP.1).contains(&q.stop) { "a stop distance is needed (0.1%~50%)" } else if !(q.usd >= MIN_USD) { "the amount is too small" }
+                else if q.usd > free * 0.995 { "not enough cash" } else { "" };                  // 0.5% = share for the fee
+            if !no.is_empty() { end(cx, "rejected", &if no == "not enough cash" { format!("not enough cash — ${free:.2} can be used") } else { no.to_string() })?; continue }
             if cx.waiting(&self.name) { continue }                                     // 다른 주문의 결과를 모르는 동안은 새로 보내지 않는다(요청은 남는다 → 60초 뒤 오래된 요청)
-            let Some(lease) = cx.allow(&self.name, &q.coin, q.usd)? else { end(cx, "rejected", "한도에 막힘(보유 수·분당 주문 수·종목당 금액)")?; continue };
+            let Some(lease) = cx.allow(&self.name, &q.coin, q.usd)? else { end(cx, "rejected", "blocked by a limit (number of holdings, orders per minute or amount per symbol)")?; continue };
             let r = self.try_open(cx, &q);
             cx.end_reservation(lease);
             r?;
@@ -89,18 +89,18 @@ impl Manual {
 
     /// 반환 = 거절 이유. None = 체결됐거나 아직 모름.
     fn open(&mut self, cx: &mut Ctx, q: &Req) -> Res<Option<String>> {
-        let i = self.insts.get(&q.coin).ok_or("종목 없음")?.clone();
+        let i = self.insts.get(&q.coin).ok_or("no such symbol")?.clone();
         let Some((bids, asks)) = cx.order_book(&i.id, &i.symbol) else { return Ok(None) };       // 자리를 잃음
-        if bids.is_empty() || asks.is_empty() || !(asks[0].price > 0.0 && bids[0].price > 0.0) { return Ok((!cx.waiting_pid(&q.pid)).then(|| "호가를 못 받음".into())) }
+        if bids.is_empty() || asks.is_empty() || !(asks[0].price > 0.0 && bids[0].price > 0.0) { return Ok((!cx.waiting_pid(&q.pid)).then(|| "order book not received".into())) }
         let (last, us, dir) = (last_px(cx, &i), cx.clock.us(), if q.long { Side::Long } else { Side::Short });
         let wallet_pid = format!("paper_{}_{}", dir_str(dir), q.id);
         let o = Order { engine: &self.name, pid: &q.pid, inst: &i.id, symbol: &i.symbol, buy: q.long, why: "open", want: q.usd, unit: "quote" };
         let Some(r) = cx.send(o, |cx| Ok(cx.perp(&self.name)?.open(&wallet_pid, &i.symbol, dir, q.usd, (&bids, &asks), last, us)))? else { self.again.add(&q.pid, Again::Open(q.clone())); return Ok(None) };
         let x = match r {
             Ok(x) => x,
-            Err(PerpError::MinNotional | PerpError::ZeroQty) => return Ok(Some("이 종목의 최소 주문 크기보다 작음 — 금액을 늘려 주세요".into())),
-            Err(PerpError::Insufficient) => return Ok(Some("증거금 부족".into())),
-            Err(e) => return Ok(Some(format!("체결 안 됨: {e:?}"))),
+            Err(PerpError::MinNotional | PerpError::ZeroQty) => return Ok(Some("smaller than this symbol's minimum order — raise the amount".into())),
+            Err(PerpError::Insufficient) => return Ok(Some("not enough margin".into())),
+            Err(e) => return Ok(Some(format!("the fill did not work: {e:?}"))),
         };
         let sl = x.price * if q.long { 1.0 - q.stop } else { 1.0 + q.stop };
         let p = Position { pid: q.pid.clone(), coin: q.coin.clone(), dir, entry_us: us, opened_us: us, entry: x.price, qty: x.qty, fee: x.fee, size_usd: x.qty * x.price, sl, wallet_pid };      // 산 만큼만 적는다(주문 단위로 내린 나머지는 쓰지 않은 돈)
@@ -113,8 +113,8 @@ impl Manual {
     }
 
     fn close(&mut self, cx: &mut Ctx, pid: &str, reason: &str) -> Res<()> {
-        let k = self.pos.iter().position(|p| p.pid == pid).ok_or("포지션 없음")?;
-        let i = self.insts.get(&self.pos[k].coin).ok_or("종목 없음")?.clone();
+        let k = self.pos.iter().position(|p| p.pid == pid).ok_or("no such position")?;
+        let i = self.insts.get(&self.pos[k].coin).ok_or("no such symbol")?.clone();
         let last = last_px(cx, &i);
         let fund = cx.funding_try(&i.id, &i.symbol, self.pos[k].entry_us.div_euclid(1000), cx.clock.us().div_euclid(1000));
         let Some((bids, asks)) = cx.order_book(&i.id, &i.symbol) else { self.again.later(cx, pid, reason.into()); return Ok(()) };
@@ -123,8 +123,8 @@ impl Manual {
         let Some(r) = cx.send(o, |cx| Ok(cx.perp(&self.name)?.close(&self.pos[k].wallet_pid, (&bids, &asks), last, fund.as_deref().unwrap_or(&[]), us)))? else { self.again.add(pid, Again::Close(reason.into())); return Ok(()) };
         let x = match r {
             Ok(x) => x,
-            Err(PerpError::NotFound) => return Err(format!("{pid}: 원장에는 있는데 선물 지갑에 없는 보유 — 사람이 확인해야 한다")),
-            Err(e) => { eprintln!("{}: {pid} 청산 실패 {e:?} — 다시", self.name); self.again.later(cx, pid, reason.into()); return Ok(()) }
+            Err(PerpError::NotFound) => return Err(format!("{pid}: held in the ledger but not in the futures wallet — a person has to check")),
+            Err(e) => { eprintln!("{}: {pid} closing failed {e:?} — again", self.name); self.again.later(cx, pid, reason.into()); return Ok(()) }
         };
         cx.funding_lost(&self.name, &i.symbol, &fund);
         let fund = fund.unwrap_or_default();
@@ -154,10 +154,10 @@ impl Engine for Manual {
             pos: Pos { side: p.dir, entry: p.entry, stop: Some(p.sl), take_profit: None, liq_price: None, trail_pct: None, trail_peak: None, entered_at: None, leverage: 1.0 } })).collect()
     }
     fn guard_close(&mut self, cx: &mut Ctx, pid: &str, reason: Reason) -> Res<()> {
-        match reason { Reason::Stop => self.close(cx, pid, "stop_loss"), o => Err(format!("manual 감시 사유 아님: {o:?}")) }
+        match reason { Reason::Stop => self.close(cx, pid, "stop_loss"), o => Err(format!("not a watch reason of manual: {o:?}")) }
     }
     fn margin(&mut self, cx: &mut Ctx) -> Res<Option<Value>> {
-        let held = self.pos.iter().map(|p| Ok((p.wallet_pid.clone(), self.insts.get(&p.coin).ok_or("종목 없음")?.clone()))).collect::<Res<Vec<_>>>()?;
+        let held = self.pos.iter().map(|p| Ok((p.wallet_pid.clone(), self.insts.get(&p.coin).ok_or("no such symbol")?.clone()))).collect::<Res<Vec<_>>>()?;
         let v = margin_status(cx, &self.name, &held)?;
         let gone = cx.perp(&self.name)?.liquidated_ids();
         let dead = self.pos.iter().filter(|p| gone.contains(&p.wallet_pid)).map(|p| p.pid.clone()).collect::<Vec<_>>();
@@ -168,11 +168,11 @@ impl Engine for Manual {
     fn resume(&mut self, l: &Ledger) -> Res<()> { l.manual_init() }
     fn restore(&mut self, rows: &[RestoredOpen]) -> Res<()> {
         for o in rows {
-            let v: Value = serde_json::from_str(o.state.as_deref().ok_or_else(|| format!("{}: engine_state 없음", o.pid))?).map_err(|e| format!("{}: {e}", o.pid))?;
+            let v: Value = serde_json::from_str(o.state.as_deref().ok_or_else(|| format!("{}: no engine_state", o.pid))?).map_err(|e| format!("{}: {e}", o.pid))?;
             let coin = s(&v, "coin")?;
             if revive(&mut self.insts, &coin, &v) { self.dropped.push(coin.clone()) }
-            if !self.insts.contains_key(&coin) { return Err(format!("{}: 명세에 없는 종목 {coin} — 감시할 수 없다", o.pid)) }
-            let dir = match v["side"].as_str() { Some("long") => Side::Long, Some("short") => Side::Short, x => return Err(format!("{}: 방향 {x:?}", o.pid)) };
+            if !self.insts.contains_key(&coin) { return Err(format!("{}: symbol {coin} is not in the spec — it cannot be watched", o.pid)) }
+            let dir = match v["side"].as_str() { Some("long") => Side::Long, Some("short") => Side::Short, x => return Err(format!("{}: direction {x:?}", o.pid)) };
             self.pos.push(Position { pid: o.pid.clone(), coin, dir, entry_us: parse_iso(&s(&v, "entry_time")?)?, opened_us: parse_iso(&o.opened_at)?, entry: f(&v, "entry_price")?, qty: f(&v, "quantity")?,
                                      fee: f(&v, "entry_fee_usd")?, size_usd: o.size_usd, sl: f(&v, "sl_price")?, wallet_pid: s(&v, "futures_position_id")? });
         }

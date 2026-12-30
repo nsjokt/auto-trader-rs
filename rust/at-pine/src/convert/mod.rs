@@ -29,3 +29,30 @@ pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
     let l = lower::lower(tree, version).map_err(|e| vec![e])?;
     emit::emit(l, origin)
 }
+/// Symbols the text names, one Fail each: a text in the symbol place of `request.*(…)` or `input.symbol(…)`, or one shaped like a ticker ("EXCHANGE:SYMBOL", "ABCUSDT").
+/// It does not see a symbol put together while running or passed through a variable — a symbol asked for that way stops the run, because only the chart's own bars are given.
+pub fn symbols(src: &str) -> Vec<Fail> {
+    use lex::T;
+    let Ok((_, t)) = lex::lex(src) else { return vec![] };      // convert refuses the same text and says why
+    let word = |k: Option<usize>| match k.and_then(|k| t.get(k)).map(|x| &x.t) { Some(T::Name(n)) => n.as_str(), _ => "" };
+    let (mut open, mut out): (Vec<(String, usize, &str)>, Vec<Fail>) = (vec![], vec![]);      // the brackets we stand in: called name, argument number, argument name
+    for (i, x) in t.iter().enumerate() {
+        match &x.t {
+            T::Op("(" | "[") => open.push((format!("{}.{}", word(i.checked_sub(3)), word(i.checked_sub(1))), 0, "")),
+            T::Op(")" | "]") => { open.pop(); }
+            T::Op(",") => if let Some(c) = open.last_mut() { (c.1, c.2) = (c.1 + 1, "") },
+            T::Op("=") => if let Some(c) = open.last_mut() { c.2 = word(i.checked_sub(1)) },
+            T::Str(s) => {
+                let place = open.iter().any(|(f, n, key)| (f.starts_with("request.") || f == "input.symbol") && if key.is_empty() { *n == 0 } else { ["symbol", "defval"].contains(key) });
+                if place && !s.is_empty() || ticker(s) { out.push(Fail::new(x.line, format!("종목 {s:?} 을 적음 — 전략 파일은 종목을 적지 않는다(종목은 설정에서)"))) }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+fn ticker(s: &str) -> bool {
+    let caps = |s: &str| s.len() > 1 && s.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || b"._!".contains(&c));
+    let name = |s: &str| caps(s) && s.bytes().any(|c| c.is_ascii_uppercase());
+    match s.split_once(':') { Some((a, b)) => name(a) && (name(b) || caps(b) && b.len() > 4), None => name(s) && ["USDT", "USDC", "USD", "KRW", "USDT.P"].iter().any(|q| s.strip_suffix(q).is_some_and(|b| b.len() > 1)) }
+}

@@ -25,8 +25,8 @@ pub fn bars(snapshots: &[Value]) -> Bars {
     out
 }
 
-/// 꼭 있어야 하는 숫자. 빠진 채 세면 $0, 그리면 1970년이 된다.
-fn num(x: &Value, k: &str) -> Res<f64> { x[k].as_f64().ok_or_else(|| format!("장부의 {}기록에 {k} 이 없음", x["coin"].as_str().map(|c| format!("{c} ")).unwrap_or_default())) }
+/// A number that must be there. Counted without it, it is $0; drawn, it is the year 1970.
+fn num(x: &Value, k: &str) -> Res<f64> { x[k].as_f64().ok_or_else(|| format!("{} record of the ledger has no {k}", x["coin"].as_str().unwrap_or("a"))) }
 /// 90일 안에 청산한 것의 (수, 손익, 승률). now = 초.
 pub fn ninety(ev: &[Value], now: f64) -> Res<(usize, f64, Option<f64>)> {
     let mut p = vec![];
@@ -83,7 +83,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
         json!({"coin": p["coin"], "status": "open", "side": side(&p["direction"]), "mode": p["mode"], "confidence": p["confidence"], "reason": why(p), "entry": {"t": sec(&p["entry_ms"]), "px": p["entry_px"]}, "pct": pct(p, b.last().and_then(|x| x[4].as_f64())), "bars": b})
     }).collect();
     for (coin, d) in &waiting {
-        if let Some(c) = cards.iter_mut().find(|c| c["status"] == "open" && c["coin"] == *coin && c["side"] == d["direction"]) { c["next"] = json!("유지"); continue }      // 같은 방향이면 새로 여는 것이 아니다
+        if let Some(c) = cards.iter_mut().find(|c| c["status"] == "open" && c["coin"] == *coin && c["side"] == d["direction"]) { c["next"] = json!("hold"); continue }      // the same direction is not a new position
         cards.push(json!({"coin": coin, "status": "pending", "side": d["direction"], "mode": d["mode"], "for": pend["for"], "confidence": d["confidence"], "reason": d["reason"].as_str().unwrap_or(""), "bars": around(&json!(coin), None)}));
     }
     cards.extend(exits.iter().take(6).map(|e| json!({"coin": e["coin"], "status": "exit", "side": side(&e["direction"]), "mode": e["mode"], "confidence": e["confidence"], "reason": why(e), "bars": around(&e["coin"], Some((sec(&e["entry_ms"]), Some(sec(&e["exit_ms"]))))),
@@ -112,15 +112,15 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
 fn frame(tf: &str, rows: &Value, step: f64) -> Value {
     let read = || -> Res<Vec<[f64; 5]>> {
         let mut out: Vec<[f64; 5]> = vec![];
-        for (i, r) in rows.as_array().filter(|l| !l.is_empty()).ok_or("이 회차에 받은 봉이 없음")?.iter().enumerate() {
+        for (i, r) in rows.as_array().filter(|l| !l.is_empty()).ok_or("no bars came in this round")?.iter().enumerate() {
             let x: Vec<f64> = (0..5).filter_map(|k| r[k].as_f64()).collect();
             let b = <[f64; 5]>::try_from(x).ok().map(|[ms, o, h, l, c]| [(ms / 1000.0).floor(), o, h, l, c]);
-            out.push(b.filter(|b| b[1..].iter().all(|x| *x > 0.0) && b[2] >= b[3] && out.last().is_none_or(|p| p[0] < b[0])).ok_or_else(|| format!("{}째 봉이 이상함", i + 1))?);
+            out.push(b.filter(|b| b[1..].iter().all(|x| *x > 0.0) && b[2] >= b[3] && out.last().is_none_or(|p| p[0] < b[0])).ok_or_else(|| format!("bar {} is odd", i + 1))?);
         }
         Ok(out)
     };
     let b = match read() { Ok(b) => b, Err(e) => return json!({"tf": tf, "bars": [], "error": e}) };
-    let ind = if step > 0.0 && b.windows(2).any(|w| w[1][0] - w[0][0] != step) { Err("봉 사이가 비어 있어 계산하지 않음".into()) } else { chart::last_values(&b) };
+    let ind = if step > 0.0 && b.windows(2).any(|w| w[1][0] - w[0][0] != step) { Err("there is a hole between the bars, so it is not calculated".into()) } else { chart::last_values(&b) };
     let mut out = json!({"tf": tf, "bars": b.iter().map(|b| json!([b[0] as i64, b[1], b[2], b[3], b[4]])).collect::<Vec<_>>()});
     match ind { Ok(v) => out["ind"] = v, Err(e) => out["ind_error"] = json!(e) }
     out
@@ -131,13 +131,13 @@ pub fn seen(snap: &Value, judged: &Value, coin: &str, us: bool) -> Option<Value>
     let m = snap["market"].get(coin).filter(|m| m.is_object())?;
     let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
     let d = Some(&judged["decisions"][coin]).filter(|d| d.is_object());
-    let failure = d.is_none().then(|| if judged.is_null() { "판단 기록이 없음".into() } else { [&judged["failures"][coin], &judged["error"]].into_iter().find(|v| !v.is_null()).map_or("까닭이 적혀 있지 않음".into(), text) });
+    let failure = d.is_none().then(|| if judged.is_null() { "no record of the decision".into() } else { [&judged["failures"][coin], &judged["error"]].into_iter().find(|v| !v.is_null()).map_or("no reason is written".into(), text) });
     let mut also = vec![];
     if let Some(b) = snap.get("bluesky") {
         let n = |k: &str| b[coin][k].as_array().map(Vec::len);
-        also.push(match (n("top_engaged"), n("latest")) { (Some(a), Some(b)) => format!("Bluesky 글(반응 많은 것 {a}개 · 최신 {b}개)"), _ => "Bluesky 글은 못 찾았다는 것".into() });
+        also.push(match (n("top_engaged"), n("latest")) { (Some(a), Some(b)) => format!("Bluesky posts ({a} with the most reactions · {b} newest)"), _ => "that no Bluesky posts were found".into() });
     }
-    if judged["positions_shown"].is_object() { also.push("그때 들고 있던 보유".into()) }
+    if judged["positions_shown"].is_object() { also.push("the position held then".into()) }
     let mut out = json!({"coin": coin, "shown": snap["bars_missing"].is_null(),      // 미국 장부는 봉이 모자란 종목이 하나라도 있으면 모델을 부르지 않는다(at-jobs us.rs)
         "asof": snap["asof"].as_str(), "failure": failure, "also": also,
         "decision": d.map(|d| json!({"direction": d["direction"], "mode": d["mode"], "confidence": d["confidence"], "reason": d["reason"].as_str()})),

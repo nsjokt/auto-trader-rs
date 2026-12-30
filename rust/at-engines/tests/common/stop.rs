@@ -3,6 +3,6 @@ use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 pub fn stop() -> Arc<AtomicBool> {
     let s = Arc::new(AtomicBool::new(false));
     let late = s.clone();
-    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(120)); eprintln!("시험이 2분 안에 안 끝나 실행 고리를 세움"); late.store(true, Ordering::SeqCst) });
+    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(120)); eprintln!("the test did not finish within 2 min, the loop was stopped"); late.store(true, Ordering::SeqCst) });
     s
 }

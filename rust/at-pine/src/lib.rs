@@ -4,6 +4,8 @@
 pub mod broker;
 pub mod convert;
 pub mod drive;
+pub mod play;
+pub mod plugins;
 /// Code generated from a private strategy's Pine spec (M107.2) — present in the operating repository only; build.rs sets `cfg(private)` when the folder is there.
 #[cfg(private)]
 #[path = "private/mod.rs"]

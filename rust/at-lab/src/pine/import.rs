@@ -1,6 +1,7 @@
 //! at-lab import — Pine 파일 하나를 후보로: 변환 → 생성물(pine/<이름>.rs) + 얇은 후보(candidates/<이름>.rs) → 등록 → 빌드. 빌드가 안 되면 전부 되돌린다.
 use crate::Res;
 use at_pine::convert::convert;
+use at_pine::plugins::Pick;
 use std::path::{Path, PathBuf};
 
 /// long·short·exit = indicator() 의 신호로 볼 plot 조건(columns). hold = 봉 수.
@@ -16,15 +17,9 @@ pub fn name(p: &Path) -> String {
 /// 쓴 글 두 개 → (생성물, 얇은 후보).
 pub fn texts(a: &Ask, src: &str) -> Res<(String, String)> {
     let o = convert(src, &a.from.file_name().unwrap_or_default().to_string_lossy()).map_err(|v| format!("거부 {}곳\n{}", v.len(), v.iter().map(|f| format!("  {f}")).collect::<Vec<_>>().join("\n")))?;
-    let picked = !(a.long.is_empty() && a.short.is_empty() && a.exit.is_empty()) || a.hold > 0;
-    if o.strategy && picked { return Err("strategy() 스크립트는 자기 진입·청산을 쓴다 — --long·--short·--exit·--hold 를 뺄 것".into()) }
+    Pick { long: a.long.clone(), short: a.short.clone(), exit: a.exit.clone(), hold: a.hold }.check(&o, "--")?;
     let make = "|s, tf, f| it::Pine::new(s, tf, f, it::Inputs::default())";
     let body = if o.strategy { format!("pine::fills(b, {make})") } else {
-        let have = format!("고를 수 있는 plot: {}", o.plots.join(" · "));
-        if a.long.is_empty() && a.short.is_empty() { return Err(format!("indicator() 다 — 어느 값을 신호로 볼지 --long·--short 로(예: --long 'RSI<30'). {have}")) }
-        if a.exit.is_empty() && a.hold == 0 && (a.long.is_empty() || a.short.is_empty()) { return Err("한쪽만 들어가면 닫을 때가 없다 — --exit 나 --hold 를 줄 것".into()) }
-        let names: Vec<&str> = o.plots.iter().map(|x| x.as_str()).collect();
-        for t in [&a.long, &a.short, &a.exit] { if !t.is_empty() { super::read(&names, t)?; } }
         format!("pine::columns(b, {make}, {:?}, {:?}, {:?}, {})", a.long, a.short, a.exit, a.hold)
     };
     let what = if o.strategy { "옮긴 Pine 전략(자기 진입·청산)" } else { "옮긴 Pine 지표(고른 조건)" };

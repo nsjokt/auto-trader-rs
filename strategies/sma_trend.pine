@@ -1,0 +1,16 @@
+//@version=6
+// name: sma_trend
+// what: holds the coin while its daily close is above the average of the last 100 closes
+// market: spot
+// interval: 1d
+
+// The sample plug-in: the moving-average rule of `directional`, written as a file. Long only.
+// The order size below is for TradingView's own tester; at-lab always measures with the whole capital.
+strategy("Moving-average trend", overlay = true, default_qty_type = strategy.percent_of_equity, default_qty_value = 10)
+length = input.int(100, "Average length (bars)", minval = 2)
+average = ta.sma(close, length)
+if close > average
+    strategy.entry("Long", strategy.long)
+if close < average
+    strategy.close("Long")
+plot(average, "Average")

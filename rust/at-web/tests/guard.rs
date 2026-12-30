@@ -12,7 +12,7 @@ fn hi(_: &Ctx, _: &Req, a: &[&str]) -> Resp { Resp::json(200, &json!(a)) }
 static OPEN: AtomicBool = AtomicBool::new(false);
 static IN: AtomicUsize = AtomicUsize::new(0);
 fn wait(_: &Ctx, _: &Req, _: &[&str]) -> Resp { IN.fetch_add(1, SeqCst); while !OPEN.load(SeqCst) { std::thread::sleep(std::time::Duration::from_millis(2)) } Resp::json(200, &json!(1)) }
-fn boom(_: &Ctx, q: &Req, _: &[&str]) -> Resp { if q.arg("ok").is_none() { panic!("시험용 패닉") } Resp::json(200, &json!(1)) }
+fn boom(_: &Ctx, q: &Req, _: &[&str]) -> Resp { if q.arg("ok").is_none() { panic!("panic for the test") } Resp::json(200, &json!(1)) }
 const fn r(method: &'static str, path: &'static str, grade: Grade, weight: Weight, call: fn(&Ctx, &Req, &[&str]) -> Resp) -> Route { Route { method, path, grade, weight, call } }
 const T: &[Route] = &[
     r("GET", "/read", Grade::Read, Weight::Light, hi), r("GET", "/x/{a}/y/{b}", Grade::Read, Weight::Light, hi), r("GET", "/x/{a}/y/fixed", Grade::Read, Weight::Light, boom), r("GET", "/tail/{*}", Grade::Read, Weight::Light, hi),
@@ -106,7 +106,7 @@ fn every_write_route_has_grade() {
     let mut seen = std::collections::HashSet::new();
     for x in all().into_iter().flatten() {
         assert!(x.method == "GET" || x.grade != Grade::Read || x.path == "/api/indicators/compute", "{} {}", x.method, x.path);
-        assert!(seen.insert((x.method, x.path)), "두 번: {}", x.path);
+        assert!(seen.insert((x.method, x.path)), "twice: {}", x.path);
     }
     assert!(seen.len() > 5);
 }

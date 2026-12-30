@@ -201,6 +201,7 @@ name = "at-ops"
 version = "0.1.0"
 dependencies = [
  "arrow-array",
+ "at-data",
  "at-engines",
  "at-jobs",
  "at-runtime",

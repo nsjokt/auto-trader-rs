@@ -6,6 +6,14 @@ use crate::rt::{eq, intern, na, Bar, NA_S, S};
 const N: f64 = f64::NAN;
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum Size { Fixed, Cash, Equity }
 #[derive(Clone, Copy, Debug, PartialEq)] pub enum Fee { Percent, Contract, Order }
+/// Where inside a bar something was filled: a market order at the open, a price line on the way, the close (process_orders_on_close, immediately).
+#[derive(Clone, Copy, Debug, PartialEq)] pub enum At { Open, Line, Close }
+/// What the paper engine cannot do (it holds one whole position): seen while running, with the first bar.
+pub const ADDS: &str = "들고 있는 것에 더 산다";
+pub const PART: &str = "일부만 닫는다";
+pub const PRICED: &str = "지정가·손절가로 들어간다";
+pub const TRAIL: &str = "봉 안에서 따라가는 손절을 쓴다";
+pub const MARGIN: &str = "증거금이 모자라 강제로 줄었다(default_qty_value 를 줄이거나 margin_long·margin_short 를 0 으로)";
 #[derive(Clone, Debug)]
 pub struct Conf {
     pub capital: f64, pub size: Size, pub qty: f64, pub pyramid: f64, pub fee: Fee, pub fee_value: f64, pub slip: f64, pub on_close: bool,
@@ -23,7 +31,7 @@ struct Exit { seq: u64, id: S, from: S, qty: f64, pct: f64, limit: f64, stop: f6
 #[derive(Clone, Debug)]
 struct Lot { seq: u64, id: S, price: f64, qty: f64, left: f64, done: Vec<(S, S)>, trail: Vec<((S, S), f64)> }
 #[derive(Clone, Debug)]
-pub struct Trade { pub id: S, pub dir: f64, pub qty: f64, pub entry: f64, pub entry_bar: f64, pub entry_t: f64, pub fee: f64, pub exit: f64, pub exit_bar: f64, pub exit_t: f64, pub exit_id: S, pub profit: f64, pub best: f64, pub worst: f64, lot: u64, /** 0 에서 0 까지 한 포지션의 번호 */ pub pos: u64 }
+pub struct Trade { pub id: S, pub dir: f64, pub qty: f64, pub entry: f64, pub entry_bar: f64, pub entry_t: f64, pub fee: f64, pub exit: f64, pub exit_bar: f64, pub exit_t: f64, pub exit_id: S, pub profit: f64, pub best: f64, pub worst: f64, pub entry_at: At, pub exit_at: At, lot: u64, /** 0 에서 0 까지 한 포지션의 번호 */ pub pos: u64 }
 /// 봉 시가에 한꺼번에 채우는 시장가 주문들: 채우기 앞의 양·평가액, 그 사이 닫은 주문이 있었나, 그 사이 연 쪽.
 #[derive(Clone, Copy, Debug)] struct Batch { size: f64, equity: f64, closed: bool, opened: f64 }
 #[derive(Clone, Copy, PartialEq, Debug)] enum Who { Order(u64), Exit(u64, u64) }
@@ -31,10 +39,12 @@ pub struct Trade { pub id: S, pub dir: f64, pub qty: f64, pub entry: f64, pub en
 
 pub struct Broker {
     pub c: Conf, pub open: Vec<Trade>, pub closed: Vec<Trade>, orders: Vec<Order>, exits: Vec<Exit>, lots: Vec<Lot>, seq: u64, pos: u64, b: Bar, bar: f64, now: f64,
-    pub net: f64, pub gross: [f64; 2], pub count: [f64; 3], pub allow: f64, pub margin_calls: usize, batch: Option<Batch>, soon: Vec<Order>,
+    pub net: f64, pub gross: [f64; 2], pub count: [f64; 3], pub allow: f64, pub margin_calls: usize, batch: Option<Batch>, soon: Vec<Order>, at: At,
+    /// Things the paper engine cannot do, each with the first bar it happened on.
+    pub odd: Vec<(&'static str, f64)>,
 }
 impl Broker {
-    pub fn new(c: Conf) -> Broker { Broker { c, open: vec![], closed: vec![], orders: vec![], exits: vec![], lots: vec![], seq: 0, pos: 0, b: Bar::default(), bar: -1.0, now: N, net: 0.0, gross: [0.0; 2], count: [0.0; 3], allow: 0.0, margin_calls: 0, batch: None, soon: vec![] } }
+    pub fn new(c: Conf) -> Broker { Broker { c, open: vec![], closed: vec![], orders: vec![], exits: vec![], lots: vec![], seq: 0, pos: 0, b: Bar::default(), bar: -1.0, now: N, net: 0.0, gross: [0.0; 2], count: [0.0; 3], allow: 0.0, margin_calls: 0, batch: None, soon: vec![], at: At::Open, odd: vec![] } }
     pub fn size(&self) -> f64 { let q: f64 = self.open.iter().map(|t| t.qty).sum(); if self.open.is_empty() { 0.0 } else { self.grid(q) * self.open[0].dir } }
     pub fn avg(&self) -> f64 { if self.open.is_empty() { return N } self.open.iter().map(|t| t.qty * t.entry).sum::<f64>() / self.open.iter().map(|t| t.qty).sum::<f64>() }
     pub fn open_profit(&self) -> f64 { self.open.iter().map(|t| (self.now - t.entry) * t.qty * t.dir * self.c.point).sum() }
@@ -66,6 +76,32 @@ impl Broker {
     fn floor_money(&self, q: f64) -> f64 { if q.is_finite() { (q / self.c.lot * (1.0 + 1e-11)).floor() * self.c.lot } else { 0.0 } }
     fn margin_of(&self, dir: f64) -> f64 { self.c.margin[usize::from(dir < 0.0)] / 100.0 }
     fn next(&mut self) -> u64 { self.seq += 1; self.seq }
+
+    fn note(&mut self, what: &'static str) { if !self.odd.iter().any(|o| o.0 == what) { self.odd.push((what, self.bar)) } }
+
+    // ── what the paper engine asks (M107.4b) ──
+    /// This book after one more bar that opens and stays at p — the position the waiting orders lead to. Its finished trades are left out.
+    pub fn next_open(&self, p: f64) -> Broker {
+        let mut k = Broker { c: self.c.clone(), open: self.open.clone(), closed: vec![], orders: self.orders.clone(), exits: self.exits.clone(), lots: self.lots.clone(), soon: self.soon.clone(), odd: self.odd.clone(), ..*self };
+        k.on_bar(Bar { t: self.b.t, o: p, h: p, l: p, c: p, v: 0.0 }, self.bar + 1.0);
+        k
+    }
+    /// (limit, stop) that close the whole position, NaN = none. Err = the lines are for a part of it or follow the price.
+    pub fn guard_lines(&self) -> Result<(f64, f64), &'static str> {
+        let Some(d) = self.open.first().map(|t| t.dir) else { return Ok((N, N)) };
+        let mut out = None;
+        for e in self.exits.iter().filter(|e| !e.off) {
+            for l in self.lots.iter().filter(|l| l.left > 0.0 && e.lots.contains(&l.seq) && !l.done.contains(&(e.id, e.from))) {
+                let Some(q) = self.share(e.seq, l.seq) else { continue };
+                let (limit, stop, arm, _) = self.lines(e, l, d);
+                if !na(arm) || l.trail.iter().any(|t| t.0 == (e.id, e.from)) { return Err(TRAIL) }
+                if na(limit) && na(stop) { continue }
+                if self.lots.len() > 1 || q < l.left - self.c.lot * 0.5 { return Err(PART) }      // `share` never gives one lot whole to two exits
+                out = Some((limit, stop));
+            }
+        }
+        Ok(out.unwrap_or((N, N)))
+    }
 
     // ── 스크립트가 부르는 것 ──
     fn drop_order(&mut self, id: S) { self.orders.retain(|o| !(matches!(o.kind, Kind::Entry | Kind::Raw) && o.id == id)) }
@@ -185,7 +221,7 @@ impl Broker {
             t.qty = self.grid(part);
             t.fee = share + fee;
             t.profit = (p - t.entry) * t.qty * t.dir * self.c.point - t.fee;
-            (t.exit, t.exit_bar, t.exit_t, t.exit_id) = (p, self.bar, self.b.t, id);
+            (t.exit, t.exit_bar, t.exit_t, t.exit_id, t.exit_at) = (p, self.bar, self.b.t, id, self.at);
             self.net += t.profit + share;      // 들어갈 때의 수수료는 연 날 이미 뺐다
             self.gross[usize::from(t.profit < 0.0)] += t.profit.abs();
             self.count[if t.profit > 0.0 { 0 } else if t.profit < 0.0 { 1 } else { 2 }] += 1.0;
@@ -193,6 +229,7 @@ impl Broker {
             q = self.grid(q - part);
             if have - part > self.c.lot * 0.5 { self.open[k].qty = self.grid(have - part); self.open[k].fee -= share; k += 1 } else { self.open.remove(k); }
         }
+        if !self.open.is_empty() { self.note(PART) }
     }
     /// 진입 몫의 장부에서 q 를 앞에서부터 뺀다.
     fn spend(&mut self, mut q: f64, pick: impl Fn(&Lot) -> bool) { for l in self.lots.iter_mut().filter(|l| pick(l)) { let x = q.min(l.left); l.left -= x; q -= x } }
@@ -200,8 +237,9 @@ impl Broker {
         if q < self.c.lot * 0.5 { return }
         let fee = self.fee(q, p);
         self.net -= fee;
-        if self.open.is_empty() { self.pos += 1 }
-        self.open.push(Trade { id: o.id, dir: o.dir, qty: self.grid(q), entry: p, entry_bar: self.bar, entry_t: self.b.t, fee, exit: N, exit_bar: N, exit_t: N, exit_id: "", profit: N, best: p, worst: p, lot: o.seq, pos: self.pos });
+        if self.open.is_empty() { self.pos += 1 } else { self.note(ADDS) }
+        if !(na(o.limit) && na(o.stop)) { self.note(PRICED) }
+        self.open.push(Trade { id: o.id, dir: o.dir, qty: self.grid(q), entry: p, entry_bar: self.bar, entry_t: self.b.t, fee, exit: N, exit_bar: N, exit_t: N, exit_id: "", profit: N, best: p, worst: p, entry_at: self.at, exit_at: self.at, lot: o.seq, pos: self.pos });
         for e in &mut self.exits { if e.from.is_empty() || e.from == o.id { let alive = self.lots.iter().any(|l| l.left > 0.0 && e.lots.contains(&l.seq)); if e.wait.contains(&o.seq) || alive { e.lots.push(o.seq) } } }
         self.lots.push(Lot { seq: o.seq, id: o.id, price: p, qty: q, left: q, done: vec![], trail: vec![] });
     }
@@ -378,6 +416,7 @@ impl Broker {
         let cover = (free.abs() / m / (p * self.c.point) / self.c.lot).floor() * self.c.lot;
         let q = (if cover == 0.0 { 1.0 } else { 4.0 * cover }).min(pos.abs());
         self.margin_calls += 1;
+        self.note(MARGIN);
         let at = self.snap(p + self.slip(-pos.signum()));
         if self.c.any { for l in self.lots.iter().map(|l| (l.seq, l.left)).collect::<Vec<_>>() { let x = q.min(l.1); self.reduce(x, at, "Margin call", Some(l.0)); self.spend(x, |y| y.seq == l.0) } }
         else { self.reduce(q, at, "Margin call", None); self.spend(q, |_| true) }
@@ -386,10 +425,10 @@ impl Broker {
     }
     /// 새 봉이 끝났다 — 쌓인 주문을 이 봉의 길을 따라 채운다. 스크립트는 그 뒤에 돈다.
     pub fn on_bar(&mut self, b: Bar, bar: f64) {
-        (self.b, self.bar) = (b, bar);
+        (self.b, self.bar, self.at) = (b, bar, At::Open);
         if self.open.is_empty() && self.orders.is_empty() { self.now = b.c; return }
         self.market(b.o);      // 받칠 수 있는지는 앞 봉 종가로 평가한 돈으로 본다 — 시가까지 벌어진 이익은 아직 없다
-        self.now = b.o;
+        (self.now, self.at) = (b.o, At::Line);
         self.leg(b.o, b.o);
         self.margin_call(b.o);
         let up = b.h - b.o < b.o - b.l;      // 시가에 가까운 극값부터
@@ -405,6 +444,7 @@ impl Broker {
     }
     /// 스크립트가 끝난 뒤. process_orders_on_close 면 종가에 한 번 더.
     pub fn after(&mut self) {
+        self.at = At::Close;
         // immediately = true 는 스크립트가 끝난 뒤 이 봉 종가에 — 그 봉의 position_size 는 닫기 전 값이다
         for o in std::mem::take(&mut self.soon) { self.fill(&o, self.b.c + self.slip(o.dir)); self.tidy() }
         if self.c.on_close { let c = self.b.c; self.market(c); self.leg(c, c); self.now = c; }

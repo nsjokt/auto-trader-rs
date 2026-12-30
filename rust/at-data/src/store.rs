@@ -1,7 +1,7 @@
 //! 시세 저장소 — core/marketdata/store.py 와 같은 폴더·같은 형식을 번갈아 쓸 수 있다.
 //! <거래소>/<시장>/<종목>/<봉>/ 아래 day/날.parquet(그날 확정 봉) → 지난달은 month/달.parquet 하나로. manifest.json 에 적힌 파일만 읽는다.
 //! 규칙: 확정 봉은 더하기만(같은 시각에 다른 값 = conflicts.jsonl 에 값마다 한 번 적기만) · 잠긴 파일은 다시 쓰지 않는다 · 봉 파일 먼저, manifest 는 마지막 · 쓰는 프로세스는 하나(.writer.lock).
-use crate::{calendar as cal, gate, query, sha::sha256};
+use crate::{calendar as cal, gate, query, sha::sha256, venue::{Place, Stocks}};
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray, UInt16Array, UInt32Array};
 use at_core::fill::py_naive_str;
 use at_runtime::{data::Res, store::tf_ms};
@@ -23,21 +23,24 @@ const RETIRE_GRACE_MS: i64 = 7 * cal::DAY_MS;
 pub struct Row { pub open_time: i64, pub open: f64, pub high: f64, pub low: f64, pub close: f64, pub base_vol: f64, pub quote_vol: Option<f64>, pub source: String, pub ingested_at: i64, pub gate_version: u16, pub flag: u32 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Series { pub key: String, pub step: i64, equity: bool }
+pub struct Series { pub key: String, pub step: i64, stocks: Option<Place> }
 
 impl Series {
     pub fn new(venue: &str, market: &str, base: &str, tf: &str) -> Res<Self> {
         let key = format!("{venue}/{market}/{base}/{tf}");
         if [venue, market, base, tf].iter().any(|x| !x.starts_with(|c: char| c.is_ascii_alphanumeric()) || !x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')) { return Err(format!("시리즈 이름 이상: {key}")) }
         if !["1m", "5m", "15m", "1h", "2h", "4h", "8h", "1d"].contains(&tf) { return Err(format!("모르는 봉 길이: {key}")) }
-        let equity = market == "equity";
-        if equity && (venue, tf) != ("us", "1d") { return Err(format!("{key}: 주식은 미국 일봉만")) }
-        Ok(Series { key, step: tf_ms(tf)?, equity })
+        let stocks = Place::ALL.iter().copied().find(|p| p.stocks().is_some() && p.folder() == (venue, market));
+        if market == "equity" && !stocks.is_some_and(|p| p.bar_name(tf).is_some()) { return Err(format!("{key}: 주식은 {} 일봉만", Place::ALL.iter().filter_map(|p| Some(p.stocks()?.country())).collect::<Vec<_>>().join("·"))) }
+        Ok(Series { key, step: tf_ms(tf)?, stocks })
     }
+    /// None = not a stock series: a bar every `step`, around the clock.
+    pub(crate) fn stocks(&self) -> Option<&'static dyn Stocks> { self.stocks.and_then(Place::stocks) }
+    pub(crate) fn calendar(&self) -> Option<&'static dyn cal::Calendar> { self.stocks().map(|s| s.calendar()) }
     /// 이 시각에 시작한 봉을 확정으로 보는 시각. None = 봉이 시작하는 시각이 아님.
     pub fn closed_at(&self, t: i64) -> Option<i64> {
         if !(0..4_102_444_800_000).contains(&t) { return None }      // 2100년 밖은 달력 계산이 넘친다
-        if self.equity { cal::session(cal::ny_day(t)).filter(|x| x.0 == t).map(|x| x.1 + cal::CLOSE_DELAY_MS) } else { (t % self.step == 0).then_some(t + self.step + GRACE_MS) }
+        match self.calendar() { Some(c) => c.session(c.day_of(t)).filter(|x| x.0 == t).map(|x| x.1 + c.final_after()), None => (t % self.step == 0).then_some(t + self.step + GRACE_MS) }
     }
 }
 

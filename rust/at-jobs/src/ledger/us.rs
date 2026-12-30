@@ -6,7 +6,7 @@ use super::js::{self, J};
 use super::judge::{judge, pick, sources, Run};
 use super::{commit, done, enter, exit_row, failed_why, price, said, status, void, State, JUDGE_MAX};
 use crate::{obj, Res};
-use at_data::calendar::{self as cal, DAY_MS};
+use at_data::venue::us::{self as cal, DAY_MS};
 use at_runtime::replay::{iso_naive, iso_utc};
 use std::path::Path;
 

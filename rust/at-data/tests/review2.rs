@@ -139,7 +139,7 @@ fn a_panic_outside_the_door_also_frees_the_work() {
     fill(&d.join("market"), &[(BTC, "1h")], T0, 30);
     let door = Door::new(0.4, Box::new(|urls, each| for (i, u) in urls.iter().enumerate() { each(i, good(u)) }), trip);
     let s = Svc::open(Cfg { root: d.join("market"), registry: registry(&d, &[(BTC, "1h")]), ..Default::default() }, Arc::new(door)).unwrap();
-    let go = |bad: bool| s.plan(now()).into_iter().map(|j| { let n = match j { Job::Clock(_) => "시계", Job::Bars(..) => "봉", Job::Again(..) => "재확인", Job::Stock(..) => "주식" }; TRIP.set(bad); s.work(j); assert!(!TRIP.replace(false), "패닉이 나지 않았다"); n }).collect::<Vec<_>>();
+    let go = |bad: bool| s.plan(now()).into_iter().map(|j| { let n = match j { Job::Clock(_) => "시계", Job::Bars(..) => "봉", Job::Again(..) => "재확인", Job::Stock(..) => "주식", Job::Second(..) => unreachable!("no stock here") }; TRIP.set(bad); s.work(j); assert!(!TRIP.replace(false), "패닉이 나지 않았다"); n }).collect::<Vec<_>>();
     at(T0 + 61_000);
     assert_eq!(go(true), ["시계"]);
     at(T0 + 122_000);

@@ -37,24 +37,24 @@ pub fn replay_specs_equal_golden(specs: &[&str], name: &str) {
     let specs: Vec<Value> = specs.iter().flat_map(|n| match serde_json::from_str(&std::fs::read_to_string(root().join(format!("tests/golden/m89/{n}_spec.json"))).unwrap()).unwrap() { Value::Array(v) => v, one => vec![one] }).collect();
     let mut want: Vec<Value> = std::fs::read_to_string(root().join(format!("tests/golden/m89/{name}.jsonl"))).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let left = want.pop().unwrap()["open_rows"].clone();
-    let (mut engines, mut cx) = build_replay(&specs, &root().join("data/snapshots/m89_20261221")).expect("리플레이 조립");
+    let (mut engines, mut cx) = build_replay(&specs, &root().join("data/snapshots/m89_20261221")).expect("replay setup");
     let t = std::time::Instant::now();
-    Driver::new(specs[0]["close_delay"].as_f64().unwrap()).run(&mut engines, &mut cx, 1_577_836_800.0, 1_797_724_800.0).expect("리플레이");      // 2020-01-01, 2026-12-20 UTC
-    println!("재생 {:.2}초 · 거래 {}", t.elapsed().as_secs_f64(), cx.trades.len());
+    Driver::new(specs[0]["close_delay"].as_f64().unwrap()).run(&mut engines, &mut cx, 1_577_836_800.0, 1_797_724_800.0).expect("replay");      // 2020-01-01, 2026-12-20 UTC
+    println!("replay {:.2} s · {} trades", t.elapsed().as_secs_f64(), cx.trades.len());
     let mut got = cx.trades.clone();
     got.iter_mut().for_each(mask_ids);
     got.sort_by_key(|r| (r["closed_at"].to_string(), r["opened_at"].to_string(), r["engine"].to_string(), r["symbol"].to_string()));
     let mut bad = vec![];
-    if got.len() != want.len() { bad.push(format!("행 수 {} vs 기대 {}", got.len(), want.len())) }
-    for (i, (g, w)) in got.iter().zip(&want).enumerate() { if let Some(d) = walk(g, w, "") { bad.push(format!("행 {} {d}", i + 1)) } }
+    if got.len() != want.len() { bad.push(format!("rows {} vs expected {}", got.len(), want.len())) }
+    for (i, (g, w)) in got.iter().zip(&want).enumerate() { if let Some(d) = walk(g, w, "") { bad.push(format!("row {} {d}", i + 1)) } }
     let mut open: Vec<Value> = engines.iter().flat_map(|e| e.open_rows()).collect();
     open.sort_by_key(|r| ["opened_at", "engine", "symbol"].map(|k| r[k].to_string()));
-    if let Some(d) = (open.len() != left.as_array().unwrap().len()).then(|| format!("{open:?} vs {left}")).or_else(|| open.iter().zip(left.as_array().unwrap()).find_map(|(a, b)| walk(a, b, "미청산 "))) { bad.push(d) }
+    if let Some(d) = (open.len() != left.as_array().unwrap().len()).then(|| format!("{open:?} vs {left}")).or_else(|| open.iter().zip(left.as_array().unwrap()).find_map(|(a, b)| walk(a, b, "not closed: "))) { bad.push(d) }
     // 거래를 일부러 바꿨을 때(사용자 결정): GOLDEN_OUT=<폴더> 로 새 거래표를 적고, 달라진 거래가 까닭과 맞는지 본 뒤 골든에 덮는다
     if let Ok(d) = std::env::var("GOLDEN_OUT") {
         let held: serde_json::Map<String, Value> = open.iter().map(|r| (r["symbol"].as_str().unwrap().into(), r["engine"].clone())).collect();
         let end = serde_json::json!({"open": held, "open_rows": open});
         std::fs::write(PathBuf::from(d).join(format!("{name}.jsonl")), got.iter().chain([&end]).map(|r| format!("{r}\n")).collect::<String>()).unwrap();
     }
-    assert!(bad.is_empty(), "불일치 {}:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(bad.is_empty(), "does not match {}:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
 }

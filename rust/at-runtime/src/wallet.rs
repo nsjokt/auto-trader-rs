@@ -48,12 +48,12 @@ impl SpotWallet {
     }
     /// 저장된 상태로 바꾼다. 모양이 이상하면 오류 — 반쯤 읽은 지갑으로 돌지 않는다.
     pub fn load(&mut self, v: &Value) -> Res<()> {
-        let num = |x: &Value, k: &str| x.as_f64().ok_or_else(|| format!("현물 지갑 {k}: 수 아님"));
-        let txt = |x: &Value, k: &str| x[k].as_str().map(String::from).ok_or_else(|| format!("현물 지갑 이체 {k} 없음"));
-        let bal = v["balances"].as_object().ok_or("현물 지갑 balances 없음")?.iter().map(|(k, x)| Ok((k.clone(), num(x, k)?))).collect::<Res<_>>()?;
+        let num = |x: &Value, k: &str| x.as_f64().ok_or_else(|| format!("spot wallet {k}: not a number"));
+        let txt = |x: &Value, k: &str| x[k].as_str().map(String::from).ok_or_else(|| format!("spot wallet transfer has no {k}"));
+        let bal = v["balances"].as_object().ok_or("spot wallet has no balances")?.iter().map(|(k, x)| Ok((k.clone(), num(x, k)?))).collect::<Res<_>>()?;
         let none = Map::new();
-        let moving = match &v["pending_transfers"] { Value::Null => &none, x => x.as_object().ok_or("현물 지갑 pending_transfers: 모양 이상")? }.iter().map(|(k, x)| Ok((k.clone(), Transfer {
-            coin: txt(x, "coin")?, amount: num(&x["amount"], "이체 amount")?, ready_us: parse_iso(&txt(x, "ready_at")?)?, to: txt(x, "to_address")?, out: x["outgoing"] == true }))).collect::<Res<_>>()?;
+        let moving = match &v["pending_transfers"] { Value::Null => &none, x => x.as_object().ok_or("spot wallet pending_transfers: odd shape")? }.iter().map(|(k, x)| Ok((k.clone(), Transfer {
+            coin: txt(x, "coin")?, amount: num(&x["amount"], "transfer amount")?, ready_us: parse_iso(&txt(x, "ready_at")?)?, to: txt(x, "to_address")?, out: x["outgoing"] == true }))).collect::<Res<_>>()?;
         (self.bal, self.moving) = (bal, moving);
         Ok(())
     }

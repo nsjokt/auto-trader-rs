@@ -50,14 +50,14 @@ const BLIND: [&str; 2] = ["waiting for quotes", "save failed"];
 const MD_DOWN_S: f64 = 60.0;
 const LATE_POLL_S: f64 = 5.0;            // 늦은 봉을 다시 보는 간격 — 볼 때마다 파일을 새로 읽는다(하나 12ms)
 
-/// 설정에서 꺼진 엔진(명세 window 끝 = 0)의 진입 막음 글자 — nor does it start work that prepares the next entry, such as rebalancing.
-pub const CLOSED: &str = "설정에서 꺼짐 — 청산만";
-const COVER_ONLY: &str = "매매 프로그램이 멈춤 — 둘째 프로그램이 청산만 대신 감시(새 진입 없음)";
-const MD_DOWN: &str = "시세 서비스 끊김 — 청산만";
+/// Why an engine switched off in the config (spec window ends at 0) may not enter — nor does it start work that prepares the next entry, such as rebalancing.
+pub const CLOSED: &str = "switched off in the config — exits only";
+const COVER_ONLY: &str = "the trading program is stopped — the second program covers exits only (no new entries)";
+const MD_DOWN: &str = "market data service down — exits only";
 /// 청산·마무리만 할 때인가. 사용자의 정지·기간 밖은 아니다(진입만 막고 재조정은 한다).
 pub fn wind_down(block: Option<&str>) -> bool { matches!(block, Some(CLOSED | COVER_ONLY | MD_DOWN)) }
-/// 이 말로 끝나면 바로 되잡지 않는다(at-bot 이 90초 쉼).
-pub const HANDOVER: &str = "감시를 둘째 프로그램에 넘김";
+/// A run that ends with these words does not take the seat back at once (at-bot rests 90 seconds).
+pub const HANDOVER: &str = "handing the watch over to the second program";
 
 pub static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: i32) { STOP.store(true, Ordering::SeqCst) }
@@ -66,22 +66,22 @@ extern "C" { fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize; }
 /// SIGTERM(15)·SIGINT(2) → STOP. 처리기는 원자 변수 하나만 쓴다(신호 안전).
 pub fn catch_signals() { unsafe { signal(15, on_signal); signal(2, on_signal); } }
 
-/// 못 읽으면 바뀌지 않은 것으로 — 읽어 둔 명세로 계속 돈다(보유 감시를 멈추지 않는다).
-fn respec(cfg: &Cfg) -> bool { cfg.spec.as_ref().is_some_and(|(p, old)| match std::fs::read_to_string(p) { Ok(s) => s != *old, Err(e) => { eprintln!("명세를 다시 못 읽음 {}: {e}", p.display()); false } }) }
+/// When it cannot be read it counts as unchanged — go on with the spec already read (the watch over holdings does not stop).
+fn respec(cfg: &Cfg) -> bool { cfg.spec.as_ref().is_some_and(|(p, old)| match std::fs::read_to_string(p) { Ok(s) => s != *old, Err(e) => { eprintln!("could not read the spec again {}: {e}", p.display()); false } }) }
 
 /// 상태 파일에 지금 적힌 것(없음 = null, 깨짐 = 로그에 남기고 null — 화면용 파일이라 매매를 막지 않는다).
 fn written(cfg: &Cfg) -> serde_json::Value {
     let Some(p) = &cfg.status else { return serde_json::Value::Null };
     match std::fs::read_to_string(p).map_err(|e| (e.kind() == std::io::ErrorKind::NotFound, e.to_string())).and_then(|s| serde_json::from_str(&s).map_err(|e| (false, e.to_string()))) {
         Ok(v) => v,
-        Err((none, e)) => { if !none { eprintln!("상태 파일을 못 읽음(남긴 알림·마지막 판단을 잇지 못함) {}: {e}", p.display()) } serde_json::Value::Null }
+        Err((none, e)) => { if !none { eprintln!("could not read the status file (kept alerts and the last decision are not carried over) {}: {e}", p.display()) } serde_json::Value::Null }
     }
 }
 /// 다른 매매 프로그램이 자리를 쥔 동안 기다리는 쪽의 상태를 적는 파일 — 상태 파일은 자리 주인만 쓴다(둘이 번갈아 쓰면 봇·화면에 오류가 떴다 풀렸다 한다).
 fn want(cfg: &Cfg) -> Option<PathBuf> { cfg.status.as_ref().map(|p| p.with_extension("want.json")) }
 fn put(cfg: &Cfg, p: &std::path::Path, v: &serde_json::Value) {
     let tmp = p.with_extension(format!("{}.tmp", cfg.owner));                  // 두 프로그램이 같은 임시 파일을 쓰지 않게
-    if let Err(e) = std::fs::write(&tmp, format!("{v}\n")).and_then(|_| std::fs::rename(&tmp, p)) { eprintln!("상태 파일: {e}") }
+    if let Err(e) = std::fs::write(&tmp, format!("{v}\n")).and_then(|_| std::fs::rename(&tmp, p)) { eprintln!("state file: {e}") }
 }
 /// 본 프로그램이 after 뒤에 적은 상태(내가 쓴 것은 없음). 없음·깨짐 = 말한 적 없음 — 자리는 원장의 하트비트로 판단한다.
 fn said(cfg: &Cfg, p: Option<PathBuf>, after: f64) -> Option<String> {
@@ -102,7 +102,8 @@ impl Loop<'_> {
         notes.dedup();
         let cut = notes.len().saturating_sub(10);
         notes.drain(..cut);
-        let v = json!({"engine": eng.name(), "owner": self.cfg.owner, "state": self.state, "now": now, "last_bar": self.last_bar, "open": eng.open_ids(),
+        let exits: serde_json::Map<_, _> = eng.guard_targets().into_iter().map(|g| (g.pid, json!({"stop": g.pos.stop, "tp": g.pos.take_profit}))).collect();      // for the screens: not every position record holds its lines
+        let v = json!({"exits": exits, "engine": eng.name(), "owner": self.cfg.owner, "state": self.state, "now": now, "last_bar": self.last_bar, "open": eng.open_ids(),
                        "engine_capital": cx.risk.engine_capital(eng.name()), "errors": self.errors, "fault": self.fault, "entry_block": cx.entry_block, "margin": self.margin, "notes": *notes, "px_bad": self.px_bad, "px": self.px,
                        "why": self.why, "judged_at": self.judged_at, "judged_s": self.judged_s});
         put(self.cfg, p, &v);
@@ -111,15 +112,15 @@ impl Loop<'_> {
     /// 원장·명세 오류 = 돈과 기록이 어긋났을 수 있다 → 새 진입을 막고(재시작까지) 청산 감시는 계속한다.
     fn failed(&mut self, what: &str, e: String) {
         self.errors += 1;
-        eprintln!("오류 {what}: {e} — 재시작까지 새 진입 막음");
+        eprintln!("error {what}: {e} — new entries blocked until a restart");
         self.fault.get_or_insert(format!("{what}: {e}"));
     }
 
     /// 리스 하트비트(hb_s 마다) + 명세가 바뀌었나. 오류 = 자리를 잃음·다시 시작. (따로 재면 틱 쪽 하트비트가 시각을 먼저 밀어 영영 안 본다)
     fn beat(&mut self, eng: &dyn Engine, cx: &Ctx, now: f64) -> Res<()> {
         if now - self.hb < self.cfg.hb_s { return Ok(()) }
-        if !cx.ledger()?.lease_renew(eng.name(), &self.cfg.owner, now)? { return Err(format!("{}: 리스를 잃음 — 판단을 멈춤", eng.name())) }
-        if respec(self.cfg) { return Err("명세가 바뀜 — 다시 시작".into()) }
+        if !cx.ledger()?.lease_renew(eng.name(), &self.cfg.owner, now)? { return Err(format!("{}: lease lost — decisions stopped", eng.name())) }
+        if respec(self.cfg) { return Err("spec changed — starting again".into()) }
         self.hb = now;
         if eng.open_ids().is_empty() { cx.md_pulse() }                         // 보유가 있으면 가격 조회로 안다 — 여기서 또 기다리면 손절 도중에 자리가 만료된다
         self.status(eng, cx, now);
@@ -129,18 +130,18 @@ impl Loop<'_> {
     fn check_margin(&mut self, eng: &mut dyn Engine, cx: &mut Ctx, time: &Time) {
         self.margin_at = time.now();
         cx.clock.set(self.margin_at);
-        match eng.margin(cx) { Ok(m) => self.margin = m, Err(e) => return self.failed("증거금 점검", e) }
+        match eng.margin(cx) { Ok(m) => self.margin = m, Err(e) => return self.failed("margin check", e) }
         if self.margin.as_ref().is_some_and(|m| m["ok"] == false) { self.margin_at = f64::NEG_INFINITY }      // 값을 못 받아 아무것도 못 봤다 → 60초 뒤가 아니라 다음 틱에 다시
     }
 
     fn ticks(&mut self, eng: &mut dyn Engine, cx: &mut Ctx, time: &Time) -> Res<()> {
         if !hold(eng, cx, false) { return Ok(()) }                                  // 막힌 거래소에는 30초에 한 번만 묻는다 → 그 사이에는 판단도 하지 않는다. 가격 못 받음(px_bad)도 도는 바퀴가 정한다
         let (mut bad, mut miss, mut px_now, had) = (false, vec![], serde_json::Map::new(), self.px.keys().cloned().collect::<Vec<_>>());      // 보유(포지션 id 또는 종목) → 이번 틱의 가격. 못 받은 것은 없다 — 데스크가 평가손익을 낸다(desk/account.rs)
-        if cx.waiting(eng.name()) || !cx.unsold.is_empty() { cx.clock.set(time.now()); if let Err(e) = eng.redo(cx) { self.failed("주문 확인", e) } }
+        if cx.waiting(eng.name()) || !cx.unsold.is_empty() { cx.clock.set(time.now()); if let Err(e) = eng.redo(cx) { self.failed("order check", e) } }
         for mut g in eng.guard_targets() {
             self.beat(eng, cx, time.now())?;                                  // 가격 하나가 12초까지 걸릴 수 있다 — 보유가 여럿이면 만료를 넘긴다
             cx.clock.set(time.now());
-            let px = match cx.price(&g.inst_id, &g.symbol) { Ok(p) => p, Err(e) => { eprintln!("틱 가격 건너뜀 {}: {e}", g.pid); bad = true; self.px.remove(&g.pid); miss.push(g.pid); continue } };
+            let px = match cx.price(&g.inst_id, &g.symbol) { Ok(p) => p, Err(e) => { eprintln!("tick price skipped {}: {e}", g.pid); bad = true; self.px.remove(&g.pid); miss.push(g.pid); continue } };
             px_now.insert(g.pid.clone(), px.into());
             let Some(ex) = evaluate_tick(&mut g.pos, px) else { continue };
             if !eng.waiting() { self.check_margin(eng, cx, time) }                       // 강제 청산이 먼저다 — 손절선과 청산가를 한 번에 넘은 가격(급등·재시작 뒤 첫 틱)을 손절로 적지 않는다
@@ -148,26 +149,26 @@ impl Loop<'_> {
             cx.clock.set(time.now());
             match eng.guard_close(cx, &g.pid, ex.reason) {
                 Ok(()) if cx.waiting_pid(&g.pid) => {}                                 // 청산 주문의 결과를 묻는 중
-                Ok(()) if eng.open_ids().contains(&g.pid) => { eprintln!("틱 청산 안 됨 {} {} @ {px} — 다시", g.pid, ex.reason.as_str()); bad = true; miss.push(g.pid) }     // 호가가 안 온다
-                Ok(()) => eprintln!("틱 청산 {} {} @ {px}", g.pid, ex.reason.as_str()),
-                Err(e) => self.failed("틱 청산", e),
+                Ok(()) if eng.open_ids().contains(&g.pid) => { eprintln!("tick close did not work {} {} @ {px} — again", g.pid, ex.reason.as_str()); bad = true; miss.push(g.pid) }     // no order book comes
+                Ok(()) => eprintln!("tick close {} {} @ {px}", g.pid, ex.reason.as_str()),
+                Err(e) => self.failed("tick close", e),
             }
         }
         for (id, sym) in eng.held() {
             self.beat(eng, cx, time.now())?;
-            match cx.price(&id, &sym) { Ok(p) => { px_now.insert(sym, p.into()); } Err(e) => { eprintln!("보유 종목 가격 없음 {sym}: {e}"); bad = true; self.px.remove(&sym); miss.push(sym) } }
+            match cx.price(&id, &sym) { Ok(p) => { px_now.insert(sym, p.into()); } Err(e) => { eprintln!("no price for a held symbol {sym}: {e}"); bad = true; self.px.remove(&sym); miss.push(sym) } }
         }
         self.px = px_now;
         if !self.px.keys().eq(&had) { self.status(eng, cx, time.now()) }                          // 끊긴 가격·새로 받은 가격이 다음 하트비트를 기다리지 않게
         if !eng.waiting() && time.now() - self.margin_at >= MARGIN_S { self.check_margin(eng, cx, time) }
         cx.clock.set(time.now());
         if eng.continuous() { self.set_block(eng, cx) }
-        if let Err(e) = eng.on_tick(cx) { self.failed("틱", e) }
+        if let Err(e) = eng.on_tick(cx) { self.failed("tick", e) }
         if !cx.why.borrow().is_empty() { (self.why, self.judged_at) = (cx.why.take().into(), Some(time.now())) }      // an engine that judges on every tick
         if cx.broken.is_none() && !eng.waiting() && time.now() - self.control_at >= CONTROL_S {      // 대신 감시할 때도 이미 보낸 코인은 마무리한다. 새 재조정은 엔진이 막는다(wind_down)
             self.control_at = time.now();
             cx.clock.set(self.control_at);
-            if let Err(e) = eng.control(cx, self.control_at) { self.failed("재조정", e) }
+            if let Err(e) = eng.control(cx, self.control_at) { self.failed("rebalancing", e) }
         }
         let now = time.now();
         let open = eng.open_ids();
@@ -176,12 +177,12 @@ impl Loop<'_> {
         self.px_bad = if bad { self.px_bad.or(Some(now)) } else { None };
         if let Some(t) = self.px_bad.filter(|t| now - t >= self.cfg.px_fail_s && now - self.px_look >= self.cfg.px_fail_s) {
             self.px_look = now;
-            if self.px.is_empty() && cx.sees_any(&eng.probe(&cx.ledger()?.open_symbols(eng.name())?)).is_err() { return Err(format!("{}초째 보유 종목 가격·호가를 못 받음 — {HANDOVER}", self.cfg.px_fail_s)) }
+            if self.px.is_empty() && cx.sees_any(&eng.probe(&cx.ledger()?.open_symbols(eng.name())?)).is_err() { return Err(format!("{} s without a price or order book not received for what is held — {HANDOVER}", self.cfg.px_fail_s)) }
             if now - self.px_told >= 3600.0 {                                      // 넘겨도 나아질 것이 없다 → 쥔 채로 보이는 것을 계속 본다
                 self.px_told = now;
                 miss.extend(cx.unsold.iter().cloned());
                 miss.dedup();
-                cx.tell(format!("{:.0}초째 가격이나 호가를 못 받아 보거나 닫지 못하는 보유가 있음 — {}. 나머지는 계속 본다", now - t, if miss.is_empty() { "청산 대기".into() } else { miss.join(", ") }));
+                cx.tell(format!("for {:.0} s some holdings cannot be watched or closed because a price or order book is missing — {}. The rest is still watched", now - t, if miss.is_empty() { "waiting to close".into() } else { miss.join(", ") }));
             }
         }
         Ok(())
@@ -196,10 +197,10 @@ impl Loop<'_> {
             _ if cx.md_down_s() >= MD_DOWN_S => Some(MD_DOWN.into()),
             (Some(f), _) => Some(f.clone()),
             (None, _) if self.cfg.hold.is_some() || cx.hold.is_some() => self.cfg.hold.clone().or_else(|| cx.hold.clone()),
-            (None, _) if a.is_some_and(|t| now < t) || b.is_some_and(|t| now >= t) => Some("전략 기간 밖(start_date·end_date)".into()),
-            (None, Ok(true)) => Some("정지됨(engine_control)".into()),
+            (None, _) if a.is_some_and(|t| now < t) || b.is_some_and(|t| now >= t) => Some("outside the strategy's period (start_date, end_date)".into()),
+            (None, Ok(true)) => Some("paused (engine_control)".into()),
             (None, Ok(false)) => None,
-            (None, Err(e)) => Some(format!("정지 스위치를 못 읽음: {e}")),
+            (None, Err(e)) => Some(format!("could not read the pause switch: {e}")),
         };
     }
 
@@ -208,8 +209,8 @@ impl Loop<'_> {
         if cx.md_down_s() >= MD_DOWN_S { cx.md_look() }
         cx.clock.set(time.now());
         self.set_block(eng, cx);
-        if let Some(b) = &cx.entry_block { eprintln!("{}: 새 진입 안 함: {b}", eng.name()) }
-        if let Err(e) = eng.on_bar_close(cx) { self.failed("봉 판단", e) }
+        if let Some(b) = &cx.entry_block { eprintln!("{}: no new entries: {b}", eng.name()) }
+        if let Err(e) = eng.on_bar_close(cx) { self.failed("bar decision", e) }
         if eng.continuous() || (close.is_none() && cx.why.borrow().is_empty()) { return }      // 기동 직후 다시 본 봉에서 비교한 것이 없으면 재시작 전 판단을 그대로 둔다(contra 는 마감 1시간 안에만 비교)
         let now = time.now();
         let mut why = cx.why.take();
@@ -229,8 +230,8 @@ fn hold(eng: &dyn Engine, cx: &Ctx, must: bool) -> bool { cx.hold(eng.guard_targ
 /// 어떻게 끝나든(오류·패닉) 자리를 내놓는다. 안 그러면 같은 이름으로 계속 재시작하며 하트비트만 새로 써서 둘째 프로그램이 대신 감시를 못 한다.
 pub fn run(eng: &mut dyn Engine, cx: &mut Ctx, time: Time, cfg: &Cfg, stop: &AtomicBool, restore: impl FnOnce(&mut dyn Engine, &mut Ctx) -> Res<()>) -> Res<()> {
     let name = eng.name().to_string();
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| seat(eng, cx, time, cfg, stop, restore))).unwrap_or_else(|_| Err("패닉".into()));
-    if r.is_err() { if let Err(e) = cx.ledger().and_then(|l| l.lease_release(&name, &cfg.owner)) { eprintln!("자리 반납 실패(만료를 기다림): {e}") } }
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| seat(eng, cx, time, cfg, stop, restore))).unwrap_or_else(|_| Err("panic".into()));
+    if r.is_err() { if let Err(e) = cx.ledger().and_then(|l| l.lease_release(&name, &cfg.owner)) { eprintln!("releasing the seat failed (it will expire): {e}") } }
     r
 }
 
@@ -240,12 +241,12 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
     let old = written(cfg);
     cx.notes = serde_json::from_value(old["notes"].clone()).unwrap_or_default();      // 죽기 직전에 남긴 알림을 재시작이 지우지 않게(봇은 5초마다 읽는다)
     let mut gone = None::<f64>;
-    let mut ready = Err("아직 안 물음".to_string());                           // 시세가 보이나 — 거래소가 막아 쉬는 바퀴에는 앞 답 그대로: '시작 중'이라 말해 돌려받은 자리를 다음 바퀴에 못 잡으면 둘째 프로그램이 10분을 쥔다
+    let mut ready = Err("not asked yet".to_string());                           // are quotes visible — in a round that rests because the exchange blocks us, the previous answer stays: saying 'starting' and then not taking the returned seat in the next round would leave it with the second program for 10 minutes
     let mut l = Loop { cfg, late: vec![], unread: false, notes: Default::default(), state: "starting", last_bar: None, errors: 0, fault: None, hb: time.now(), px_bad: None, px_look: f64::NEG_INFINITY, px_told: f64::NEG_INFINITY, px: Default::default(), margin: None, margin_at: f64::NEG_INFINITY, control_at: f64::NEG_INFINITY,
                        why: old["why"].clone(), judged_at: old["judged_at"].as_f64(), judged_s: old["judged_s"].as_f64() };      // 일봉 엔진은 다음 판단이 하루 뒤 — 마지막 판단을 시각과 함께 이어 보인다
     loop {
         if stop.load(Ordering::SeqCst) { return Ok(()) }
-        if respec(cfg) { return Err("명세가 바뀜 — 다시 시작".into()) }
+        if respec(cfg) { return Err("spec changed — starting again".into()) }
         l.hb = time.now();
         if let Some(c) = &cfg.cover {                                          // 자리를 잡기 전에는 상태 파일에 쓰지 않는다 — 본 프로그램의 '시작 중' 이 돌려 달라는 신호다
             let (now, at) = (l.hb, said(cfg, cfg.status.clone(), l.hb - 30.0));
@@ -257,7 +258,7 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
             ready = cx.sees_before(eng, &held).unwrap_or(ready);
             l.hb = time.now();                                                 // 가격을 묻는 데 30초가 넘기도 한다 — 묻기 전 시각으로 잡으면 잡자마자 만료다
             if let Err(e) = &ready {                    // 나도 아무것도 못 보면 잡지 않는다 — 자리만 쥐면 먼저 보게 된 쪽이 못 잡는다
-                if l.state != "waiting for quotes" { eprintln!("{name}: 자리가 비었는데 시세를 못 받음: {e}"); l.state = "waiting for quotes" }
+                if l.state != "waiting for quotes" { eprintln!("{name}: the seat is free but quotes not received: {e}"); l.state = "waiting for quotes" }
                 time.sleep(3.0);
                 continue;
             }
@@ -277,7 +278,7 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
         l.hb = time.now();
         match &ready {                                                         // 아무 가격도 못 받으면 자리를 잡지 않는다('시작 중' = 둘째 프로그램이 돌려줘도 된다)
             Ok(()) => { l.state = "starting"; if cx.ledger()?.lease_acquire(&name, &cfg.owner, l.hb, cfg.ttl_s)? { break } }
-            Err(e) => { if l.state != "waiting for quotes" { eprintln!("{}: 시세 기다림: {e}", eng.name()) } l.state = "waiting for quotes" }
+            Err(e) => { if l.state != "waiting for quotes" { eprintln!("{}: waiting for quotes: {e}", eng.name()) } l.state = "waiting for quotes" }
         }
         if cx.ledger()?.lease_row(&name)?.is_some_and(|r| r.0 != cfg.owner && r.1 == "rust" && l.hb - r.2 < cfg.ttl_s) {      // 둘째 프로그램이 쥐고 있다 — 돌려 달라는 말만 따로 남긴다
             if let Some(p) = want(cfg) { put(cfg, &p, &json!({"owner": cfg.owner, "state": l.state, "now": l.hb})) }
@@ -295,7 +296,7 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
         l.state = COVERING;
         let old = written(cfg);                                                // 기다리는 동안 매매 프로그램이 새로 판단했다
         (l.why, l.judged_at, l.judged_s) = (old["why"].clone(), old["judged_at"].as_f64(), old["judged_s"].as_f64());
-        l.fault = Some(format!("{COVER_ONLY}{}", if keep { " · 매매 프로그램이 자리를 받고도 시작하지 못함" } else { "" }));
+        l.fault = Some(format!("{COVER_ONLY}{}", if keep { " · the trading program got the seat but could not start" } else { "" }));
         eprintln!("{name}: {}", l.fault.as_deref().unwrap_or(""));
     }
     let bs = eng.bar_seconds();
@@ -319,12 +320,12 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
         }
         if let Some(c) = cfg.cover.as_ref().filter(|c| now - c.back.load(Ordering::SeqCst) as f64 >= BACK_S && !eng.waiting() && !cx.waiting(&name) && said(cfg, want(cfg), taken.max(now - 30.0)).as_deref() == Some("starting")) {      // 본 프로그램이 돌아왔다
             c.back.store(now as u64, Ordering::SeqCst);
-            eprintln!("{name}: 매매 프로그램이 돌아옴 — 자리를 돌려준다");
+            eprintln!("{name}: the trading program is back — returning the seat");
             l.status(eng, cx, now);                                             // 마지막 하트비트 뒤에 생긴 알림
             cx.ledger()?.lease_release(&name, &cfg.owner)?;
             return Ok(());
         }
-        if cx.live.as_ref().is_some_and(|v| v.lost.get()) { return Err(format!("{name}: 리스를 잃음 — 판단을 멈춤")) }
+        if cx.live.as_ref().is_some_and(|v| v.lost.get()) { return Err(format!("{name}: lease lost — decisions stopped")) }
         l.beat(eng, cx, now)?;
         if now - tick >= cfg.tick_s {
             tick = now;                                                       // 밀린 틱은 건너뛴다
@@ -344,7 +345,7 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
             let mut told = false;
             let ready = match cx.bars_ready(&eng.series(), (b * bs) as i64 * 1000, now) {
                 Ok(x) => x,
-                Err(e) => { if now >= until { told = true; cx.tell(format!("{}: 봉 파일을 못 읽음 — 읽히는 대로 청산·진입을 판단함: {}", eng.name(), e.chars().take(300).collect::<String>())) } false }
+                Err(e) => { if now >= until { told = true; cx.tell(format!("{}: could not read a bar file — deciding exits and entries as far as it can be read: {}", eng.name(), e.chars().take(300).collect::<String>())) } false }
             };
             if ready || now >= until {
                 let late = if ready { vec![] } else { cx.late(&eng.series(), (b * bs) as i64 * 1000, now) };
@@ -355,13 +356,13 @@ fn seat(eng: &mut dyn Engine, cx: &mut Ctx, mut time: Time, cfg: &Cfg, stop: &At
                 let first = l.last_bar.replace(b).is_none();                          // 기동 직후 다시 본 지난 봉은 걸린 시간이 아니다(몇 시간으로 찍힌다)
                 cx.stale = ((b * bs) as f64) < taken;
                 l.bar(eng, cx, &time, (!first).then_some((b * bs) as f64));
-                eprintln!("봉 판단 끝 {}: 마감부터 {:.1}초", eng.name(), time.now() - (b * bs) as f64);
+                eprintln!("bar decision done {}: {:.1} s after the close", eng.name(), time.now() - (b * bs) as f64);
                 l.status(eng, cx, time.now());
             }
         } else if let Some((b, miss)) = missing.take_if(|_| now - looked >= LATE_POLL_S) {      // 기한을 넘긴 봉: 오는 대로 같은 마감의 청산·진입을 판단한다(12-28 사용자)
             looked = now;
             let (close, ser) = (b * bs, eng.series().into_iter().filter(|s| miss.contains(&format!("{} {}", s.id, s.tf))).collect::<Vec<_>>());
-            if let Err(e) = cx.bars_ready(&ser, close * 1000, now) { if !l.unread { eprintln!("{}: 늦은 봉 파일을 못 읽음 — 계속 다시 봄: {e}", eng.name()) } l.unread = true } else { l.unread = false }      // 못 읽은 시리즈는 아래 still 에 남는다
+            if let Err(e) = cx.bars_ready(&ser, close * 1000, now) { if !l.unread { eprintln!("{}: could not read a late bar file — still looking: {e}", eng.name()) } l.unread = true } else { l.unread = false }      // a series that could not be read stays in `still` below
             let still = cx.late(&ser, close * 1000, now);
             let came: Vec<String> = miss.into_iter().filter(|m| !still.contains(m)).collect();
             if !came.is_empty() {

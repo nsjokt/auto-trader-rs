@@ -9,13 +9,17 @@ const QUARANTINE_PCT: f64 = 0.80;
 #[derive(Debug, Default)]
 pub struct Verdict { pub bad: Vec<String>, pub jumps: Vec<i64>, pub warn: Vec<i64> }
 
-/// 봉 하나의 형식 결함(없으면 None). now_ms = 거래소 시각.
-fn defect(s: &Series, r: &Row, now_ms: i64) -> Option<&'static str> {
-    let px = [r.open, r.high, r.low, r.close];
-    if px.iter().any(|x| !x.is_finite()) || !r.base_vol.is_finite() { return Some("빈 값") }
+/// What is wrong with the values themselves. px = open, high, low, close.
+pub(crate) fn malformed(px: [f64; 4], vol: f64) -> Option<&'static str> {
+    let [open, high, low, close] = px;
+    if px.iter().any(|x| !x.is_finite()) || !vol.is_finite() { return Some("빈 값") }
     if px.iter().any(|x| *x <= 0.0) { return Some("가격 0 이하") }
-    if r.low > r.open.min(r.close) + 1e-12 || r.high < r.open.max(r.close) - 1e-12 { return Some("고가·저가 어긋남") }
-    if r.base_vol < 0.0 { return Some("거래량 음수") }
+    if low > open.min(close) + 1e-12 || high < open.max(close) - 1e-12 { return Some("고가·저가 어긋남") }
+    (vol < 0.0).then_some("거래량 음수")
+}
+/// 봉 하나의 형식 결함(없으면 None). now_ms = 거래소 시각.
+pub(crate) fn defect(s: &Series, r: &Row, now_ms: i64) -> Option<&'static str> {
+    if let Some(d) = malformed([r.open, r.high, r.low, r.close], r.base_vol) { return Some(d) }
     match s.closed_at(r.open_time) { None => Some("봉 시작 시각이 아님"), Some(c) if c > now_ms => Some("아직 안 닫힘"), _ => None }
 }
 

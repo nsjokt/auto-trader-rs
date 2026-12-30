@@ -9,6 +9,7 @@ pub mod ledger;
 pub mod matrix;
 pub mod sim;
 pub mod pine;
+pub mod plugins;
 pub mod survey;
 
 pub type Res<T> = Result<T, String>;

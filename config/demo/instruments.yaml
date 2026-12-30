@@ -1,0 +1,70 @@
+# The instruments of compose.demo.yml: what the example strategy and manual orders need. Same format as config/instruments.yaml.
+instruments:
+- inst_id: BINANCE:BTCUSDT.SPOT
+  venue: binance
+  market: spot
+  base: BTC
+  venue_symbol: BTCUSDT
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.01
+  calendar_id: 24x7
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''
+- inst_id: BINANCE:ETHUSDT.SPOT
+  venue: binance
+  market: spot
+  base: ETH
+  venue_symbol: ETHUSDT
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.01
+  calendar_id: 24x7
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''
+- inst_id: BINANCE:BTCUSDT.PERP
+  venue: binance
+  market: perp
+  base: BTC
+  venue_symbol: BTCUSDT
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.1
+  calendar_id: 24x7
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''
+- inst_id: BINANCE:ETHUSDT.PERP
+  venue: binance
+  market: perp
+  base: ETH
+  venue_symbol: ETHUSDT
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.01
+  calendar_id: 24x7
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''

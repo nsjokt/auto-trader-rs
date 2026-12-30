@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+at-data = { path = "../at-data" }
 at-jobs = { path = "../at-jobs" }
 at-engines = { path = "../at-engines" }
 at-runtime = { path = "../at-runtime" }

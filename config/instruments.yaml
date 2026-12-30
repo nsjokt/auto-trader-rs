@@ -851,3 +851,37 @@ instruments:
   active_to: ''
   effective_from: ''
   effective_to: ''
+- inst_id: KR:005930.EQ
+  venue: kr
+  market: equity
+  base: '005930'
+  venue_symbol: '005930.KS'
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.01
+  calendar_id: XKRX
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''
+- inst_id: KR:069500.EQ
+  venue: kr
+  market: equity
+  base: '069500'
+  venue_symbol: '069500.KS'
+  tfs:
+  - 1d
+  ct_val: 1.0
+  tick_size: 0.01
+  calendar_id: XKRX
+  zero_vol_policy: native_zero
+  ref_inst_id: ''
+  pinned: true
+  active_from: ''
+  active_to: ''
+  effective_from: ''
+  effective_to: ''

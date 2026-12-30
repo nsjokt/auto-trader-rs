@@ -42,9 +42,9 @@ impl Ctx {
 
     pub fn md(&self, path: &str, secs: u32, q: &[(&str, &str)]) -> Res<Value> {
         let q: Vec<String> = q.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
-        (self.web)(&format!("{}{path}?{}", self.md, q.join("&")), secs).map_err(|e| format!("시세 서비스: {e}"))
+        (self.web)(&format!("{}{path}?{}", self.md, q.join("&")), secs).map_err(|e| format!("market data service: {e}"))
     }
-    pub fn price(&self, inst: &str) -> Res<f64> { self.md("/price", 5, &[("inst_id", inst)])?["px"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| format!("시세 서비스: {inst} 가격이 이상함")) }
+    pub fn price(&self, inst: &str) -> Res<f64> { self.md("/price", 5, &[("inst_id", inst)])?["px"].as_f64().filter(|p| *p > 0.0).ok_or_else(|| format!("market data service: {inst} has an odd price")) }
 }
 
 /// 초 → 2026-12-26T01:02:03
@@ -54,19 +54,19 @@ pub fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() |
 
 /// 주소를 인자가 아니라 표준 입력으로 준다 — FRED 주소에는 키가 들어 있고 인자는 프로세스 목록에 보인다.
 fn curl(url: &str, secs: u32) -> Res<Value> {
-    if url.contains(['"', '\\', '\n']) { return Err("주소에 못 쓰는 글자".into()) }
+    if url.contains(['"', '\\', '\n']) { return Err("a character that cannot go into an address".into()) }
     let mut p = Command::new("curl").args(["-sS", "-g", "--fail", "--connect-timeout", "3", "-m", &secs.to_string(), "--max-filesize", "8388608", "-A", "generic-client", "-K", "-"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| "curl 을 못 띄움")?;
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| "could not start curl")?;
     let sent = p.stdin.take().map(|mut i| i.write_all(format!("url = \"{url}\"\n").as_bytes()));
-    let o = p.wait_with_output().map_err(|_| "curl 이 끝나지 않음")?;
+    let o = p.wait_with_output().map_err(|_| "curl did not end")?;
     if !o.status.success() || !matches!(sent, Some(Ok(()))) {
-        eprintln!("받지 못함: {}", String::from_utf8_lossy(&o.stderr).trim());
-        return Err(match o.status.code() { Some(22) => "거절하거나 실패로 답함".into(), Some(28) => "시간 초과".into(), c => format!("응답 없음(curl {})", c.unwrap_or(-1)) });
+        eprintln!("no answer: {}", String::from_utf8_lossy(&o.stderr).trim());
+        return Err(match o.status.code() { Some(22) => "rejected or failed".into(), Some(28) => "no answer in time".into(), c => format!("no answer (curl {})", c.unwrap_or(-1)) });
     }
-    serde_json::from_slice(&o.stdout).map_err(|_| "답이 JSON 이 아님".into())
+    serde_json::from_slice(&o.stdout).map_err(|_| "the answer is not JSON".into())
 }
 
-fn lost(p: &Path, e: impl std::fmt::Display) -> String { eprintln!("{}: {e}", p.display()); format!("{} 을 못 읽음", name(p)) }      // 화면에는 이름만
+fn lost(p: &Path, e: impl std::fmt::Display) -> String { eprintln!("{}: {e}", p.display()); format!("could not read {}", name(p)) }      // the screen gets the name only
 /// 없으면 None. 있는데 못 읽거나 깨졌으면 오류 — '없음'이 아니다.
 pub fn json_file(p: &Path) -> Res<Option<Value>> {
     match std::fs::read(p) { Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| lost(p, e)), Err(e) if e.kind() == NotFound => Ok(None), Err(e) => Err(lost(p, e)) }
@@ -74,8 +74,8 @@ pub fn json_file(p: &Path) -> Res<Option<Value>> {
 /// 못 읽은 칸은 비우고 까닭을 out[key] 에 적는다 — 한 칸의 실패가 나머지를 끄지 않게.
 pub fn told<T>(out: &mut Value, key: &str, r: Res<T>) -> Option<T> { r.map_err(|e| out[key] = json!(e)).ok() }
 
-/// 운영 설정. 원문 오류에는 경로가 섞인다.
-pub fn config(cx: &Ctx) -> Res<Value> { at_runtime::yaml::config(&cx.root.join("config.yaml")).map_err(|e| { eprintln!("설정: {e}"); "설정(config.yaml)을 못 읽음".into() }) }
+/// Operating config. The raw error holds a path.
+pub fn config(cx: &Ctx) -> Res<Value> { at_runtime::yaml::config(&cx.root.join("config.yaml")).map_err(|e| { eprintln!("config: {e}"); "could not read the config (config.yaml)".into() }) }
 
 /// 폴더에서 이름이 suffix 로 끝나는 파일, 이름순. 아직 없는 폴더만 빈 목록이다.
 pub fn files(dir: &Path, suffix: &str) -> Res<Vec<PathBuf>> {

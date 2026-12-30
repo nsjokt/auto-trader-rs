@@ -1,6 +1,6 @@
 //! 결과값 검증 — 실패·빈 답·짧은 답·이상한 값을 넣어, 조용히 지나가지 않고 오류·알림으로 보이는지.
 mod common;
-use at_data::{calendar as cal, collect::Cfg, day::Days, door::Raw, equity::{self, Daily, Day}, httpd, price::No, snapshot, store::{Series, Store}, venue::{read_listed, Place}};
+use at_data::{collect::Cfg, day::Days, door::Raw, equity::{self, Daily, Day}, httpd, price::No, snapshot, store::{Series, Store}, venue::{us as cal, Place}};
 use common::*;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -113,7 +113,7 @@ fn a_stock_that_keeps_failing_is_told() {
             "indicators": {"quote": [{"open": [9, 9], "high": [9, 9], "low": [9, 9], "close": [9, 9], "volume": [1, 1]}], "adjclose": [{"adjclose": [9, 9]}]}}]}}))
     });
     std::fs::create_dir_all(w.d.join("ohlcv")).unwrap();
-    equity::write_files(&w.d.join("ohlcv"), "XLE", &Daily { days: vec![day(21), day(22)], ..Default::default() }, T0).unwrap();      // 옛 파일에 21일이 있는데 답에는 없다 → 쓰지 않고 오류
+    equity::write_files(cal::NY, &w.d.join("ohlcv"), "XLE", &Daily { days: vec![day(21), day(22)], ..Default::default() }, T0).unwrap();      // 옛 파일에 21일이 있는데 답에는 없다 → 쓰지 않고 오류
     for _ in 0..60 { at(now() + 1_000); w.step(); }
     let s = w.stat(&key(id, "1d"));
     assert!(s["errors_run"].as_u64() >= Some(3), "{s}");
@@ -165,7 +165,7 @@ fn an_exchange_rate_that_is_old_or_in_another_unit_is_not_used() {
 
 #[test]
 fn an_empty_list_of_symbols_is_not_a_delisting() {
-    for (p, v) in [(Place::BnPerp, json!({"symbols": []})), (Place::BnSpot, json!({})), (Place::OkxPerp, json!({"code": "0", "data": []}))] { assert!(read_listed(p, &v).is_err(), "{p:?} {v}") }
+    for (p, v) in [(Place::BnPerp, json!({"symbols": []})), (Place::BnSpot, json!({})), (Place::OkxPerp, json!({"code": "0", "data": []}))] { assert!((p.exchange().unwrap().listing("X").unwrap().1)(&v).is_err(), "{p:?} {v}") }
     let w = world("nolist", &[(BTC, "1h")], Some(T0), same, |u| if u.contains("exchangeInfo") { ok(json!({"symbols": [], "timezone": "UTC"})) } else { good(u) });
     assert!(w.s.ensure(ETH, "1h").is_err_and(|e| e.contains("확인 실패")));
 }
@@ -192,7 +192,7 @@ fn a_registry_value_of_the_wrong_kind_does_not_start() {
 fn a_stock_day_without_a_price_is_not_adjusted_into_infinity() {
     let day = |d: i64, close: f64| Day { day: cal::day(2026, 12, d), open: 9.0, high: 9.0, low: 9.0, close, adj: 9.0, volume: Some(1) };
     let d = dir("zero");
-    assert_eq!(equity::write_files(&d, "XLE", &Daily { days: vec![day(21, 9.0), day(22, 0.0), day(23, f64::NAN)], ..Default::default() }, T0), Ok(1));
+    assert_eq!(equity::write_files(cal::NY, &d, "XLE", &Daily { days: vec![day(21, 9.0), day(22, 0.0), day(23, f64::NAN)], ..Default::default() }, T0), Ok(1));
 }
 
 #[test]

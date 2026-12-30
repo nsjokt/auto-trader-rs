@@ -6,6 +6,7 @@ import ConfirmBox from '../components/ConfirmBox';
 import Lost from '../components/Lost';
 import { groupForView, type OpsItem } from '../lib/ops';
 import { signed } from '../lib/format';
+import { named } from '../lib/strategy';
 import { kst } from '../lib/time';
 import { ko } from '../board/lib';
 import { msg, t } from '../i18n';
@@ -102,7 +103,7 @@ export default function OpsPage() {
           <table><thead><tr><th>{t('Engine')}</th><th>{t('State')}</th><th className="hide-sm"><Term k="parity">{t('Parity')}</Term></th><th /></tr></thead><tbody>
             {(engs.data?.engines ?? []).map(e => (
               <tr key={e.engine}>
-                <td>{e.label}<div className="muted hide-sm" style={{ fontSize: 11 }}>{e.engine}</div></td>
+                <td>{named(e.label, e)}<div className="muted hide-sm" style={{ fontSize: 11 }}>{e.engine}</div></td>
                 <td className={e.status === 'paused' || e.error ? 'down' : ''}>{e.error ? `${t('unreadable')} — ${e.error}` : e.status === 'paused' ? reason(e.engine) : ko(e.status)}</td>
                 <td className="hide-sm">{ko(e.parity_badge)}</td>
                 <td>{e.controllable && e.status !== 'off' &&

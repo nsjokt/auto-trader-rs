@@ -11,6 +11,8 @@ FROM rust:1.100-slim-bookworm AS rust
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY rust/ ./
+# strategy files, converted while at-engines builds (its build.rs reads ../../strategies); the pattern lets a tree without the folder build
+COPY strategie[s]/ /strategies/
 RUN cargo build --release --locked --bins
 
 # curl = 바깥 통신(거래소·야후·디스코드) 전부, tar·gzip(기본 포함) = 백업

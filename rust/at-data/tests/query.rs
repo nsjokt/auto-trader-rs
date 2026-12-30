@@ -1,7 +1,7 @@
 //! 조회 창·빈 칸·분할과 배당 조정.
-use at_data::calendar as cal;
 use at_data::query::*;
 use at_data::store::Row;
+use at_data::venue::us as cal;
 
 const H: i64 = 3_600_000;
 fn row(t: i64, close: f64) -> Row { Row { open_time: t, open: close, high: close, low: close, close, base_vol: 10.0, quote_vol: None, source: "rest".into(), ingested_at: t, gate_version: 1, flag: 0 } }
@@ -32,9 +32,9 @@ fn windows_count_missing_bars_and_report_them() {
 fn stock_gaps_follow_the_exchange_calendar() {
     let day = |m, d| cal::session(cal::day(2026, m, d)).unwrap().0;
     let d: Vec<Row> = [day(12, 21), day(12, 22), day(12, 24), day(12, 28)].map(|t| row(t, 100.0)).to_vec();      // 23일이 없다. 25~27일은 휴장·주말
-    let b = bars(&d, cal::DAY_MS, Some(cal::opens), Ask { n: Some(4), ..Default::default() }, 0);
+    let b = bars(&d, cal::DAY_MS, Some(cal::NY), Ask { n: Some(4), ..Default::default() }, 0);
     assert_eq!((b.rows.len(), b.gaps), (3, vec![(day(12, 23), day(12, 23))]));
-    let b = bars(&d, cal::DAY_MS, Some(cal::opens), Ask { since: Some(day(12, 24)), ..Default::default() }, 0);
+    let b = bars(&d, cal::DAY_MS, Some(cal::NY), Ask { since: Some(day(12, 24)), ..Default::default() }, 0);
     assert_eq!((b.rows.len(), b.gaps), (1, vec![]));
 }
 

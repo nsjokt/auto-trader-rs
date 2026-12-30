@@ -193,7 +193,7 @@ impl Ops<'_> {
             (self.sleep)(5.0);
         }
         let log = self.log(&container("rustdesk"), &self.state("rustdesk")?.started)?;
-        log.lines().find(|l| l.contains("오류")).map_or(Ok(()), |l| Err(l.into()))
+        log.lines().find(|l| l.contains("오류") || l.contains("error")).map_or(Ok(()), |l| Err(l.into()))
     }
     /// 배선에 없는 이 프로젝트의 컨테이너(한 번 쓰고 버리는 것은 뺀다).
     fn strangers(&self) -> Res<Vec<String>> {

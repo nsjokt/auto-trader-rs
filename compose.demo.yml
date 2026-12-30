@@ -1,0 +1,70 @@
+# The whole program on paper with the example strategy, without keys or accounts:
+#   docker compose -f compose.demo.yml up --build      then http://127.0.0.1:8000/app/
+# The first build takes several minutes. Stop: Ctrl+C. Start over from nothing: docker compose -f compose.demo.yml down -v
+# Left out: the other scheduled jobs, messenger, collectors, the guard program — the screens call what they feed missing.
+name: auto-trader-demo
+
+x-common: &common
+  build: {context: ., target: run}
+  image: auto-trader-demo
+  restart: unless-stopped
+  volumes:
+    - data:/app/data
+    - logs:/app/logs
+    - reports:/app/reports
+    - ./config/demo/maint_tiers.json:/app/data/maint_tiers.json:ro      # Binance's margin steps for manual orders
+
+services:
+  # market data: the only writer of the price store, asks the exchanges' public addresses
+  marketdata:
+    <<: *common
+    command: ["at-data", "serve", "--root", "/app/data/market", "--registry", "config/demo/instruments.yaml", "--bind", "0.0.0.0:8090"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # makes the engine specs from config.yaml, keeps the account
+  desk:
+    <<: *common
+    environment:
+      TRADING_MODE: paper
+    command: ["at-bot", "desk", "--specs", &specs "/app/data/rust/directional_binance_btc_1d.spec.json,/app/data/rust/directional_binance_eth_1d.spec.json,/app/data/manual/manual.spec.json", "--state", "/app/data", "--logs", "/app/logs", "--owner", "desk", "--md", "http://marketdata:8090", "--duties", "tell,account,alive", "--config", "/app/config.yaml"]
+    depends_on:
+      marketdata: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "find /app/data/desk.status.json -mmin -2 | grep -q ."]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # trades
+  bot:
+    <<: *common
+    stop_grace_period: 120s
+    command: ["at-bot", "run", "--specs", *specs, "--state", "/app/data", "--owner", "rust", "--store", "/app/data/market", "--md", "http://marketdata:8090", "--direct", "true"]
+    depends_on:
+      desk: {condition: service_healthy}
+
+  # screens. Paper orders from the screen need a password of your choice: CONTROL_TOKEN=... in .env
+  dashboard:
+    <<: *common
+    environment:
+      CONTROL_TOKEN: ${CONTROL_TOKEN:-}
+      DASHBOARD_BASE: "http://dashboard:8000"
+      MARKETDATA_BASE: "http://marketdata:8090"
+    command: ["at-web", "serve", "--root", "/app", "--bind", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:${DASH_PORT:-8000}:8000"]
+
+  # a copy of the ledger once a day; a failed one is tried again a minute later
+  backup:
+    <<: *common
+    command: ["sh", "-c", "at-jobs backup && exec sleep 86400"]
+    depends_on:
+      desk: {condition: service_healthy}
+
+volumes:
+  data:
+  logs:
+  reports:

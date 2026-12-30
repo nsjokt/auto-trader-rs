@@ -37,7 +37,7 @@ fn a_wallet_with_a_missing_number_is_never_saved() {
     assert!(l.save_state("w", &broken()).is_err());
     assert!(l.register_open("p", "e", "BTC", "directional", 10.0, "2024-01-01T00:00:03", "x", &json!({}), vec![("w", broken())], &[]).is_err());
     assert!(l.save_all(vec![("w", broken())], &[], None).is_err());
-    assert_eq!((l.state("w").unwrap(), l.used("e", "").unwrap()), (Some(json!({"balances": {"USDT": 5.0}})), false), "보유도 같이 안 적힌다");
+    assert_eq!((l.state("w").unwrap(), l.used("e", "").unwrap()), (Some(json!({"balances": {"USDT": 5.0}})), false), "the holding is not written either");
     l.save_all(vec![], &[("slot", json!({"last": null}))], None).unwrap();      // 전략 칸의 null 은 뜻이 있는 값이다
     std::fs::remove_dir_all(d).ok();
 }
@@ -70,11 +70,11 @@ fn a_liquidated_position_leaves_the_same_money_in_the_wallet_and_the_ledger() {
             let f = w.close(pid, (&at(px), &at(px)), px, &ev, 20 * H).unwrap();
             assert_eq!(f.until_us, 15 * H);
             led += (p.entry - f.price) * f.qty - f.fee + p.entry * p.qty * rate + f.waived;
-            assert!(f.waived == 0.0 || px > 160.0 || rate < 0.0, "떠안지 않은 손실이 없는데 {f:?}");
+            assert!(f.waived == 0.0 || px > 160.0 || rate < 0.0, "no loss was waived, yet {f:?}");
         }
-        assert!(w.usdt() >= 0.0 && (w.usdt() - 100.0 - led).abs() < 1e-9, "가격 {px} 요율 {rate}: 지갑 {} · 원장 {led}", w.usdt() - 100.0);
-        if (px, rate) == (170.0, 0.01) { assert!(w.usdt().abs() < 1e-9, "받은 펀딩은 못 떠안은 손실부터 메운다: {}", w.usdt()) }
-        if (px, rate) == (152.0, 0.01) { assert!(w.usdt() > 1.0, "받은 펀딩이 지갑에 들어온다: {}", w.usdt()) }
+        assert!(w.usdt() >= 0.0 && (w.usdt() - 100.0 - led).abs() < 1e-9, "price {px} rate {rate}: wallet {} · ledger {led}", w.usdt() - 100.0);
+        if (px, rate) == (170.0, 0.01) { assert!(w.usdt().abs() < 1e-9, "funding received first fills the loss that was not borne: {}", w.usdt()) }
+        if (px, rate) == (152.0, 0.01) { assert!(w.usdt() > 1.0, "funding received comes into the wallet: {}", w.usdt()) }
     }
 }
 
@@ -97,7 +97,7 @@ fn a_wallet_field_of_the_wrong_kind_is_not_read_as_empty() {
     let pos = |k: &str, v: Value| { let mut p = json!({"symbol": "BTCUSDT", "entry_price": 1.0, "quantity": 1.0, "margin_used": 1.0, "leverage": 1, "entry_fee": 0.1, "opened_at": "2026-12-26 00:00:00"}); p[k] = v; json!({"balances": {"USDT": 1.0}, "short_positions": {"p": p}}) };
     assert_eq!(w.load(&pos("entry_fee", json!(0.1))), Ok(()));
     for bad in [pos("leverage", json!("2")), pos("entry_fee", json!("0.1")), json!({"balances": {}, "short_positions": []}), json!({"balances": {}, "liquidated": "x"})] { assert!(w.load(&bad).is_err(), "{bad}") }
-    assert_eq!((w.ids(), w.load(&json!({"balances": {"USDT": 1.0}}))), (vec!["p".to_string()], Ok(())), "못 읽으면 앞의 지갑 그대로, 보유한 적 없는 지갑은 읽힌다");
+    assert_eq!((w.ids(), w.load(&json!({"balances": {"USDT": 1.0}}))), (vec!["p".to_string()], Ok(())), "unreadable: the previous wallet stays, and a wallet that never held anything is read");
     let mut s = SpotWallet::new(Default::default(), 0.0, 0.0, 0.0);
     assert!(s.load(&json!({"balances": {}, "pending_transfers": [1]})).is_err());
     assert_eq!(s.load(&json!({"balances": {}})), Ok(()));
@@ -112,16 +112,16 @@ fn limits_block_what_they_cannot_read() {
     c.execute_batch("CREATE TABLE risk_state (id INTEGER PRIMARY KEY, trading_state TEXT); INSERT INTO risk_state VALUES (1, 'ACTIVE')").unwrap();
     let ask = |n: usize| Limits::new(db.clone(), L0 { max_orders_per_minute: n, max_notional_per_coin_usd: 100.0 }).handle(r#"{"op": "reserve", "engine": "e", "coin": "BTC", "notional": 10.0, "now": 1798200000.0}"#);
     assert_eq!(ask(1)["ok"], true);
-    c.execute("INSERT INTO open_positions VALUES ('p', 'e', 'ETH', 'x', 1.0, '9999-모르는 시각', '', '')", []).unwrap();
-    assert_eq!(ask(1)["code"], "RATE_LIMIT_EXCEEDED", "읽지 못한 진입 시각도 진입 하나로 센다");
+    c.execute("INSERT INTO open_positions VALUES ('p', 'e', 'ETH', 'x', 1.0, '9999-unknown time', '', '')", []).unwrap();
+    assert_eq!(ask(1)["code"], "RATE_LIMIT_EXCEEDED", "an entry time that cannot be read still counts as one entry");
     assert_eq!(ask(2)["ok"], true);
     c.execute("UPDATE risk_state SET trading_state = 'halted!'", []).unwrap();
-    assert_eq!(ask(2)["code"], "LEDGER_ERROR", "모르는 계좌 상태를 정상으로 읽지 않는다");
+    assert_eq!(ask(2)["code"], "LEDGER_ERROR", "an unknown account state is not read as a normal one");
     c.execute("UPDATE risk_state SET trading_state = 'ACTIVE'", []).unwrap();
     c.execute("INSERT INTO strategy_state VALUES ('account_trading_state', '{\"x\":1}', '')", []).unwrap();
     assert_eq!(ask(2)["code"], "LEDGER_ERROR");
     let lim = L0 { max_orders_per_minute: 5, max_notional_per_coin_usd: 100.0 };
-    assert_eq!((check_l0("ACTIVE", &mut vec![], &lim, 0.0, f64::NAN, 0.0), check_l0("ACTIVE", &mut vec![], &lim, f64::NAN, 1.0, 0.0)), (Some("SIZE_INVALID"), Some("SIZE_INVALID")), "모르는 크기는 어떤 한도도 넘지 않는 것처럼 보인다");
+    assert_eq!((check_l0("ACTIVE", &mut vec![], &lim, 0.0, f64::NAN, 0.0), check_l0("ACTIVE", &mut vec![], &lim, f64::NAN, 1.0, 0.0)), (Some("SIZE_INVALID"), Some("SIZE_INVALID")), "an unknown size looks as if it passes no limit");
     std::fs::remove_dir_all(d).ok();
 }
 
@@ -136,7 +136,7 @@ type Get = fn(&str) -> Res<Value>;
 fn a_200_that_carries_an_error_or_nothing_is_an_error() {
     let refused: Get = |_| Ok(json!({"code": "50026", "msg": "System busy", "data": []}));
     for r in [direct::price(refused, X).map(|_| ()), direct::book(refused, X).map(|_| ()), direct::funding(refused, X, 0, 1).map(|_| ())] { assert!(r.as_ref().is_err_and(|e| e.contains("50026")), "{r:?}") }
-    for empty in [(|_| Ok(json!([]))) as Get, |_| Ok(json!({"code": "0", "data": []})), |_| Ok(Value::Null), |_| Ok(json!("점검 중"))] {
+    for empty in [(|_| Ok(json!([]))) as Get, |_| Ok(json!({"code": "0", "data": []})), |_| Ok(Value::Null), |_| Ok(json!("maintenance"))] {
         for id in [X, U, B] { assert!(direct::price(empty, id).is_err() && direct::book(empty, id).is_err(), "{id}: {:?}", empty("")) }
     }
 }
@@ -148,17 +148,17 @@ fn another_symbols_answer_is_not_used() {
     for id in [X, U, B] { assert!(direct::price(other, id).is_err(), "{id}") }
     for id in [X, U] { assert!(direct::book(other, id).is_err(), "{id}") }
     let paid: Get = |u| { let r = json!([{"symbol": "BTCUSDT", "instId": "BTC-USDT-SWAP", "fundingTime": S.to_string(), "fundingRate": "0.0001", "realizedRate": "0.0001"}]); Ok(if u.contains("okx") { json!({"code": "0", "data": r}) } else { r }) };
-    for id in [X, B] { assert!(direct::funding(paid, id, S, S + H).is_err(), "{id}: 다른 종목의 정산") }
+    for id in [X, B] { assert!(direct::funding(paid, id, S, S + H).is_err(), "{id}: a settlement of another symbol") }
 }
 
 #[test]
 fn an_impossible_book_or_rate_is_an_error() {
     let crossed: Get = |_| Ok(json!({"bids": [["2.1", "1"]], "asks": [["2.0", "1"]]}));
-    assert!(direct::book(crossed, B).is_err(), "사는 값이 파는 값보다 비쌈");
+    assert!(direct::book(crossed, B).is_err(), "the bid is above the ask");
     let one: Get = |_| Ok(json!({"bids": [["2.1", "1"]], "asks": []}));
-    assert!(direct::book(one, B).is_ok(), "한쪽이 빈 것은 엔진이 판단한다");
+    assert!(direct::book(one, B).is_ok(), "the engine judges a one-sided book");
     let won: Get = |_| Ok(json!({"reutersCode": "FX_USDKRW", "closePrice": "1.39"}));
-    assert!(direct::fx(won).is_err(), "단위가 바뀐 환율");
+    assert!(direct::fx(won).is_err(), "an exchange rate in another unit");
 }
 
 const H: i64 = 3_600_000;
@@ -167,14 +167,14 @@ const S: i64 = 1_797_580_800_000;
 fn a_funding_answer_must_reach_the_end() {
     let none: Get = |u| Ok(if u.contains("okx") { json!({"code": "0", "data": []}) } else { json!([]) });
     for id in [X, B] {
-        assert_eq!(direct::funding(none, id, S, S + 5 * H), Ok(vec![]), "정산이 없었을 수 있는 구간");
-        assert!(direct::funding(none, id, S, S + 10 * H).is_err(), "{id}: 열 시간 동안 정산이 하나도 없다");
+        assert_eq!(direct::funding(none, id, S, S + 5 * H), Ok(vec![]), "a span that may have had no settlement");
+        assert!(direct::funding(none, id, S, S + 10 * H).is_err(), "{id}: no settlement at all for ten hours");
     }
     let old: Get = |_| Ok(json!([{"symbol": "XRPUSDT", "fundingTime": S, "fundingRate": "0.0001"}]));
     assert!(direct::funding(old, B, S, S + 8 * H).is_ok_and(|v| v.len() == 1));
-    assert!(direct::funding(old, B, S, S + 20 * H).is_err(), "뒤쪽 정산이 빠졌다");
+    assert!(direct::funding(old, B, S, S + 20 * H).is_err(), "the later settlements are missing");
     let odd: Get = |_| Ok(json!([{"symbol": "XRPUSDT", "fundingTime": S, "fundingRate": "1.5"}]));
-    assert!(direct::funding(odd, B, S, S + H).is_err(), "한 번에 150%");
+    assert!(direct::funding(odd, B, S, S + H).is_err(), "150% at once");
 }
 
 /// 재생도 라이브처럼 이력을 다 주거나 오류를 낸다 — 앞 1,000건만 말없이 주지 않는다.
@@ -200,11 +200,11 @@ fn md(body: &'static str) -> Quotes {
 
 #[test]
 fn the_market_data_service_is_checked_too() {
-    assert!(md(r#"{"bids": [[2.1, 1]], "asks": [[2.0, 1]]}"#).book(B).is_err(), "뒤집힌 호가");
+    assert!(md(r#"{"bids": [[2.1, 1]], "asks": [[2.0, 1]]}"#).book(B).is_err(), "crossed book");
     assert!(md(r#"{"rate": 1.39, "source": "naver"}"#).fx().is_err() && md(r#"{"rate": 1390, "source": "naver"}"#).fx() == Ok(1390.0));
     assert!(md(r#"{"events": []}"#).funding(B, S, S + 30 * H).is_err());
     assert!(md(r#"{"events": [[1797580800000, 1.5]]}"#).funding(B, S, S + H).is_err());
-    assert!(md(r#"{"events": [[5, 0.0001]]}"#).funding(B, S, S + H).is_err(), "묻지 않은 때의 정산");
+    assert!(md(r#"{"events": [[5, 0.0001]]}"#).funding(B, S, S + H).is_err(), "a settlement outside the time asked for");
     assert_eq!(md(r#"{"events": [[1797580800000, 0.0001]]}"#).funding(B, S, S + H), Ok(vec![(S, 0.0001)]));
 }
 
@@ -222,12 +222,12 @@ fn an_empty_cell_is_not_zero() {
     let d = dir("cells");
     let p = d.join("a.parquet");
     write(&p, vec![("timestamp", Arc::new(TimestampNanosecondArray::from(vec![Some(1), None]))), ("rate", Arc::new(Float64Array::from(vec![Some(0.1), None]))), ("volume", Arc::new(Int64Array::from(vec![Some(5), None])))]);
-    assert!(read_cols(&p, &["timestamp"]).unwrap().remove(0).i().is_err(), "빈 시각은 1970년이 아니다");
+    assert!(read_cols(&p, &["timestamp"]).unwrap().remove(0).i().is_err(), "an empty time is not the year 1970");
     let v = read_cols(&p, &["volume"]).unwrap().remove(0).f().unwrap();
     assert!(v[0] == 5.0 && v[1].is_nan(), "{v:?}");
     let q = d.join("b.parquet");
     write(&q, vec![("timestamp", Arc::new(TimestampNanosecondArray::from(vec![1, 2]))), ("rate", Arc::new(Float64Array::from(vec![Some(0.1), None])))]);
-    assert!(read_funding(&d.join("없음"), &q).is_err_and(|e| e.contains("b.parquet")), "빈 요율이 섞이면 손익이 모두 NaN 이 된다");
+    assert!(read_funding(&d.join("none"), &q).is_err_and(|e| e.contains("b.parquet")), "one empty rate among them makes every P&L NaN");
     std::fs::remove_dir_all(d).ok();
 }
 
@@ -247,13 +247,13 @@ fn stored_bars_are_counted_and_looked_at() {
     series(&d, 2, 1.0);
     assert_eq!(open(), Ok(2));
     series(&d, 3, 1.0);
-    assert!(open().is_err_and(|e| e.contains("day/a.parquet")), "목록에는 3봉인데 파일에는 2봉");
+    assert!(open().is_err_and(|e| e.contains("day/a.parquet")), "the list says 3 bars, the file has 2");
     series(&d, 1, 1.0);
-    assert_eq!(open(), Ok(2), "봉 파일이 먼저 쓰인다 — 목록보다 많은 것은 방금 온 봉");
-    for bad in [f64::NAN, 0.0, f64::INFINITY] { series(&d, 2, bad); assert!(open().is_err(), "종가 {bad}") }
+    assert_eq!(open(), Ok(2), "the bar file is written first — more than listed is a bar that just came");
+    for bad in [f64::NAN, 0.0, f64::INFINITY] { series(&d, 2, bad); assert!(open().is_err(), "close {bad}") }
     series(&d, 2, 1.0);
     std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"okx/perp/ET").unwrap();
-    assert_eq!(open(), Ok(2), "쓰다 끊긴 남의 줄 하나로 모든 종목이 멈추지 않는다");
+    assert_eq!(open(), Ok(2), "one line of another series cut off in writing does not stop every symbol");
     std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"binance/perp/BTC/1h\"}\n").unwrap();
     assert!(open().is_err());
     std::fs::remove_dir_all(d).ok();
@@ -290,5 +290,5 @@ fn a_bar_that_never_comes_is_told_once() {
     run(&mut Waits(vec![one("BTC"), one("ETH")]), &mut cx, Time::Sim(t0 + 100.0), &cfg, &stop::stop(), |_, _| Ok(())).unwrap();
     std::fs::remove_dir_all(&d).ok();
     let n: Vec<&String> = cx.notes.iter().map(|x| &x.1).collect();
-    assert!(n.len() == 1 && n[0].contains("ETHUSDT") && !n[0].contains("BTCUSDT"), "안 온 종목만, 같은 말은 한 번: {n:?}");
+    assert!(n.len() == 1 && n[0].contains("ETHUSDT") && !n[0].contains("BTCUSDT"), "only the symbols that did not come, and the same words once: {n:?}");
 }

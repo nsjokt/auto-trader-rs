@@ -28,7 +28,7 @@ Market data and the ledger are not in the repository. Without them the stack sta
 | Does a test really bite? | `at-ops mutate tests/mutations/<list>.yaml --tests <names>` |
 | Deploy and verify | `at-ops lock --first at-ops release all` → `at-ops status` → `at-ops screen` |
 | What is running, what is wrong | `at-ops status` · `at-ops logs 15m` |
-| Rehearse a bar close | `at-ops lock at-ops clock daily` |
+| Rehearse a bar close | `at-ops lock at-ops clock daily` · stock sessions, one rehearsal per market with a registered symbol or an engine: `at-ops lock at-ops clock stocks` · everything: `clock all` |
 | A separate working copy | `at-ops tree add <folder>` · remove with `at-ops tree rm <folder>` |
 
 Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops mutate` takes its own turns and is not wrapped in `lock`.
@@ -38,7 +38,8 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops muta
 | Task | Where | Also required |
 |---|---|---|
 | Try a new strategy idea | A candidate file in `rust/at-lab/src/candidates/` (signals only) | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
-| Import a Pine script | `at-pine convert`, `at-lab import` | Same verdict path as any candidate |
+| Put in or take out a strategy as a file | `strategies/<name>.pine`, see below | `at-lab plugins`, then the same verdict path as any candidate |
+| Try someone else's Pine script without committing it | `at-lab import` | Same verdict path as any candidate |
 | Fix a bug in a live strategy | `rust/at-engines/src/<strategy>.rs` | Failing test first · settlement diff before and after · mutation check |
 | Add a config key | `config.yaml` and its reader in `rust/at-engines/src/spec.rs` | `house_rules.rs` fails if the code does not read the key |
 | Change shared entry, exit or guard behaviour | `rust/at-runtime/src/` | Trade-by-trade equality for every engine (`at-ops gate`) |
@@ -46,9 +47,135 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops muta
 | Add a web route | The `ROUTES` table of the right file in `rust/at-web/src/` | Write routes only set switches or queue requests |
 | Add a screen or widget | `webapp/src/` | A vitest test; `at-ops screen` after deploying |
 | Register an indicator for LLM research | `config/llm_trials.yaml` | `at-lab llm check` |
+| Add a market (exchange or country) | A file in `rust/at-data/src/venue/` and one line in the list in `rust/at-data/src/venue.rs`; a new address also needs its limit in `door.rs`. A country answers what is listed below | The compiler asks for every answer; `rust/at-data/tests/markets.rs` checks the contract and wants a sample answer. Two stock markets of one source share its door and quota. Then register symbols in `config/instruments.yaml`: that alone gets them collected, listed in the stock chart and rehearsed by `at-ops clock stocks` |
+| Extend a stock market's holiday table | The table in the market's file (Korea: `rust/at-data/src/venue/kr.rs`), see below | Before the last known day. `marketdata` alerts from 30 days ahead; after that day nothing new is stored and the series counts as late |
+| Add a provider of daily bars, or a second source for the closes | One file in `rust/at-data/src/source/`, its line in `rust/at-data/src/source.rs`, its limit in `door.rs`; a market chooses it | No other file names a provider or a country (`rust/at-data/tests/markets.rs` lists the few exceptions with the reason). `at-ops clock stocks` fills only answers in Yahoo's shape: another source needs its shape there |
+| Correct a wrong daily bar of the source | `config/corrected_bars.txt`, see below | A second source; the series that is already stored has to be rebuilt |
 | Add an outbound request | Through `rust/at-data/src/door.rs` | Tests for an error answer, an empty 200 and a short answer |
 
 The strategy is separate from the symbol: symbols, reference symbols and exclusion lists are config, never code.
+
+### A strategy as a file
+
+One file in `strategies/` is one strategy. The file is the registration: no list is edited and no generated code is committed.
+
+```bash
+mkdir -p strategies/private && cp my_rule.pine strategies/private/     # put in (strategies/ itself is public)
+(cd rust && cargo build --release -p at-lab)
+rust/target/release/at-lab plugins                                     # every file and what is known about it; exit code 1 if one is refused
+rust/target/release/at-lab my_rule --venues binance --markets spot --targets BTC,ETH --tfs 1d
+rust/target/release/at-lab judge my_rule --venues binance,upbit --markets spot --targets BTC --tfs 1d
+rm strategies/private/my_rule.pine                                     # take out, then build again
+```
+
+The sample is `strategies/sma_trend.pine`. The file is Pine v5 or v6 as TradingView runs it, with a header: the comment lines at the top, one `key: value` each, ended by the first blank line.
+
+| Key | Value | Needed |
+|---|---|---|
+| `name` | The file name without `.pine`: lower-case letters, digits, `_`; not the name of an engine, a candidate, a config section or an `at-lab` command | always |
+| `what` | One line for a beginner | always |
+| `market` | `spot` or `perp` | always |
+| `interval` | `1h`, `2h`, `4h`, `8h` or `1d` | always |
+| `long`, `short`, `exit` | When an `indicator()` buys, sells and closes: a plot name, `plot>number`, `plot<number` or `plot>plot2` | `indicator()` only: `long` or `short`; with only one of them also `exit` or `hold` |
+| `hold` | Close after this many bars | see above |
+
+A `strategy()` uses its own entries and exits and takes none of the last four keys. Another market or interval than the header's is "not for it", never measured.
+
+States in `at-lab plugins`: `refused` (with line numbers and reasons) · `ready` · `judged <verdict> <day>` · `changed since the judgement` (the file was edited after it was judged) · `unknown` (a result file is there and cannot be read). It reads `results/lab/<name>/`, so a judgement written elsewhere with `--out` is not shown.
+
+- A refused file never breaks the build. Each file is converted in a process of its own and compiled on its own before it joins the crate; `cargo build` shows the refusals as warnings.
+- **A file never names a symbol.** Refused: a text in the symbol place of `request.*` or `input.symbol`, and a text shaped like `EXCHANGE:SYMBOL` or `ABCUSDT`. `house_rules.rs` also looks for the bare coin names of the config. Neither sees a stock ticker elsewhere in the text, nor a name put together while running or passed through a variable; a script that asks for another symbol's bars that way stops with that reason.
+- Being in the folder makes a file a candidate. It trades on paper only after the steps below.
+
+**From the file to paper.** Every usable file is also a registered strategy, switched off. One general engine trades them all (`rust/at-engines/src/plugin.rs`): one engine per coin, spot or perpetual on Binance, leverage 1.
+
+1. `at-lab plugins`: the last column says whether the engine can trade the file, and why not. It cannot when the script calls `strategy.order`, enters at a limit or stop price, closes a part, trails a stop, or adds to a holding (`pyramiding` above 1). Such a file can still be judged.
+2. `at-lab judge <name>` has one more row for a file, "모의매매 엔진과 같음": the engine is replayed over the whole history next to the script. Both must hold the same from and to the same bars; a difference fails the judgement and the first ones are named.
+3. Rehearse it: write the config of step 5 into a file and run `at-ops lock at-ops clock daily with=<file>` (`bar2h` for shorter bars). Only the copy's config changes.
+4. Ask the user. A pass is not a permission.
+5. Switch it on. Nothing here is guessed; what is missing or misspelt stops that engine and is told.
+```yaml
+my_rule:                    # in config/private.yaml for a private file
+  enabled: true
+  coins: [BTC]              # optional: max_position_pct (1.0) · catastrophic_sl_pct (0.20) · emergency_stop (true) · drain_only · start_date · end_date
+isolation:
+  sleeves:
+    my_rule: {deploy_frac: 1, wallets: {binance: {asset: USDT, seed: 1}}}      # a perpetual: futures instead of binance
+strategy_weights:
+  my_rule_btc: 0.05         # share of the capital, one line per coin
+```
+   Market and interval are in the file; writing another one here is an error, and so is any key the engine does not know (inputs of the script are edited in the file).
+6. Two lists are not read from the table: the `--specs` line of `docker-compose.yml` (`/app/data/rust/my_rule_binance_btc_1d.spec.json`) and the bars to collect in `config/instruments.yaml`. `public_strategy.rs` fails and names the missing line.
+7. `at-ops gate`, then deploy.
+
+What the engine does with the script:
+- It runs the script over every stored bar at each bar close and takes the position it would hold after the next open. In only at the open where the script opens; a missed one (no order book, risk limit, pause, restart) is not made up. Out whenever the script is flat or on the other side. On spot a short means flat.
+- **The size is the engine's**, not the script's: its order quantity, compounding and commission are ignored. A script that asks for more than its own margin allows stops trading in the script itself, so give `strategy()` a small `default_qty_value`.
+- The script's stop and limit for the whole position are watched between bars and move only at bar closes. Next to them hangs an emergency stop, 20% from the entry unless the section says otherwise: the default `directional` has. The nearer one counts. `emergency_stop: false` takes it away (`on`/`off` are refused, like for every switch): then only the script's own stop is watched, and a script without one holds until it says otherwise. It applies from the next start, to what is already held too. A perpetual is always watched for liquidation.
+- A script that stops (another symbol, an error) or does something the engine cannot do is a fault of that engine alone. What it holds keeps its stops.
+
+**Back.** `enabled: false` (or `drain_only: true`): no new entries, and the script still closes what is held; the engine rests when it is flat. Take the file and its `--specs` line out only then. If the file goes first, the engine still starts, watches the stop and sells at the next bar close with the reason `script_gone`; a section left on without its file is an error at every start and in the settlement, and the other engines go on.
+
+**Never edit a file that is switched on.** An edited file is another strategy under an old name: give it a new name and judge it again. The settlement notices the edit and runs everything anew, but the ledger keeps the trades of both.
+
+Not seen before it happens: what a script does with bars that have not come yet (a rare branch that adds or trails), and the exchange's own price step, which is guessed from the bars.
+- The public copy carries the sample only: the check of the public export fails on any other file directly in `strategies/`.
+
+### What a country has to answer
+
+A stock market is one file in `rust/at-data/src/venue/`. Besides the names every market has, `Stocks` asks for (nothing has a default, so what is left out does not compile):
+
+| Method | Answer |
+|---|---|
+| `calendar()` | Sessions (open and close of a day), the market's own date, how long after the close a bar is final, the last day the holidays are known for |
+| `country()`, `currency()`, `zone()` | The name in messages, the currency and the time zone the source must report |
+| `late_ms()` | How long the absence of a final bar is still normal |
+| `source()` | Who gives the daily bars: a provider in `rust/at-data/src/source/` (Yahoo serves both countries) |
+| `second_source()` | Who else knows the close, and the largest difference that still is the same price, in the market's currency. `None` is written out when nobody is asked (the US) |
+
+A second source must give the close of the **regular session as traded that day**. Check that before choosing one: Naver's daily bar does not (evening trading of another exchange is in it), its minute bars do.
+
+### A close that differs from the second source
+
+Once a session's bar is final and stored, `marketdata` compares its close with the second source (`rust/at-data/src/compare.rs`). It never changes a bar and nothing waits for it. The last ten sessions are in `/status` under `second_source`, and a difference or a dead check turns the market-data line of the health panel yellow.
+
+| Outcome | Meaning | Alert |
+|---|---|---|
+| `equal` | Within the market's tolerance (Korea: 1 won). A day in `config/corrected_bars.txt` is compared with its corrected close | none |
+| `different` | Both prices are shown | one, with both prices |
+| `not compared` | `why` says the reason: an error, an empty answer, no price at the minute of the close, another unit after a split, no stored bar. It is asked four times that evening (after 10, 40 and 160 more minutes). A day the service slept through is asked for too, but the second source keeps minutes for some days only | none for a day; one when five sessions in a row could not be compared, because then the check itself is dead |
+
+After an alert about a difference:
+
+1. Find the published close of that day (the exchange, or the news of the evening). The second source can be the wrong one.
+2. If the stored close is wrong, add the day to `config/corrected_bars.txt` and rebuild the series as described below. After the next start the day counts as equal.
+3. If the stored close is right, nothing has to be done: the same day is not told again, and it leaves the list after ten sessions.
+
+After an alert that the check is dead: read `why`. If the address or the shape of the answer has changed, correct the provider's file; until then nobody looks for wrong closes.
+
+### Extending the Korean holiday table
+
+US holidays follow rules and need no table. Korean ones do not, so once a year (the exchange publishes the next year's days around the turn of the year):
+
+1. Add one line to `CLOSED` in `rust/at-data/src/venue/kr.rs`: every weekday the exchange is closed. Sources: the holiday notice of the Korea Exchange (global.krx.co.kr or its press releases in the news), and the government calendar for public and substitute holidays. The exchange also closes on the last weekday of the year, which the government calendar does not list.
+2. Add the college-exam day to `EXAM` (the third Thursday of November as a rule; the education ministry announces it). If it is only expected, add it anyway: a normal day taken for a late one costs an hour, a late day taken for a normal one stores an unfinished bar.
+3. A holiday decided at short notice (an election, a temporary holiday) goes into the same line. If it was forgotten, the missing bar is reported as late; a day wrongly listed as closed is reported when the source shows trades on it.
+4. Correct the expected days in `rust/at-data/tests/kr.rs` and add the new `Kr calendar <year>` lines to `rust/at-data/tests/data/markets.golden`; the other lines must not change.
+
+### Correcting a daily bar
+
+The source of the stock bars (Yahoo) has wrong, empty and missing days. New ones are found by the comparison above. `config/corrected_bars.txt` holds the right ones; `marketdata` lays them over every answer before the daily file and the store are written (`rust/at-data/src/corrected.rs`), so both hold the same bar.
+
+1. Add one line, in order of days: `instrument day | open high low close volume | what the source gives now, or - | where the right values are from`. Prices and volume are those **traded on that day**: before a later split multiply today's price by its ratio and divide the volume by it. From 2026-03-27 on a Korean bar needs the address of a published close, because Naver's daily prices contain the evening trading of another exchange since then.
+2. Run `cargo test -p at-data --test corrected`: it checks the format, the sessions, the price steps and the number of entries per year (extend that line). A line that cannot be read stops the collection of all stocks with an alert at the start; coins go on.
+3. The adjusted close follows from the neighbours of the same dividend period. An entry does nothing once the source gives the same bar. If the source gives a third value, the entry stays in force and `marketdata` alerts once: look at the day again.
+4. After the deploy the daily file is corrected at its next writing. **The store is not**: a stored bar is never overwritten. If the day is already stored (or was passed over), rebuild the market's stock series. Example for Korea, outside its trading hours:
+   - `docker compose stop marketdata`
+   - `docker compose run --rm --no-deps --entrypoint sh marketdata -c 'mv /app/data/market/kr/equity /app/data/kr_equity.old && mv /app/snapshot/market/kr/equity /app/snapshot/kr_equity.old'` — the copy outside the volume has to go too: it never replaces a file it has and would keep the old bars.
+   - `docker compose up -d marketdata`. The empty series are filled from 2017 on by the first answers.
+   - Compare a corrected day and the number of days in the chart, then delete the two `kr_equity.old` folders. To go back, stop, move them to where they were, start.
+
+A bar that is malformed in itself (a close outside the day's range, an empty or zero price) and has no entry is left out of the store and the file after 30 days; until then the store waits for it and the file shows it.
 
 ## 4. The change procedure
 

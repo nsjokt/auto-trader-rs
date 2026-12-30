@@ -49,9 +49,11 @@ fn a_lost_price_leaves_the_status_file_at_once() {
         let mut eng = Two { status: status.clone(), lost, seen: vec![] };
         let cfg = Cfg { owner: "rust".into(), close_delay: 3.0, tick_s: 5.0, hb_s: 100.0, ttl_s: 300.0, poll_s: 1.0, mine: true, px_fail_s: 60.0, hold: None, window: (None, None), spec: None, fire_on_start: false, status: Some(status), end: Some(T0 + 11.0), cover: None };
         run(&mut eng, &mut cx, Time::Sim(T0), &cfg, &stop::stop(), |_, _| Ok(())).unwrap();
+        let exits = serde_json::from_str::<Value>(&std::fs::read_to_string(&eng.status).unwrap()).unwrap()["exits"].clone();
         std::fs::remove_dir_all(&d).ok();
-        assert_eq!(eng.seen[1], json!({"p1": 100.0, "ETHUSDT": 10.0}), "끊기기 전에는 둘 다 있다");
+        assert_eq!(eng.seen[1], json!({"p1": 100.0, "ETHUSDT": 10.0}), "both are there before the cut");
         assert_eq!(eng.seen.last(), Some(&left), "{lost}: {:?}", eng.seen);
+        assert_eq!(exits, json!({"p1": {"stop": 50.0, "tp": null}}), "the lines the guard watches");
     }
 }
 
