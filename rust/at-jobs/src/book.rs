@@ -1,5 +1,5 @@
-//! OKX 무기한 호가 요약 → data/orderbook/ob_YYYYMMDD.parquet: 매분 10종목, 종목마다 한 줄. scripts/orderbook_collector.py 에서 옮김. 지나간 호가는 다시 못 받는다.
-//! 열: ts(ms)·symbol·mid·spread_bp · bid_b·ask_b = 중간가 ±b% 안에 걸린 금액(USD, 호가가 거기까지 안 닿으면 빈칸) · b0p·b0q·a0p·a0q … = 가까운 10호가의 가격·코인 수량.
+//! Summary of the OKX perpetual order books → data/orderbook/ob_YYYYMMDD.parquet: 10 symbols every minute, one row each. Brought over from the old Python collector. A past book cannot be had again.
+//! Columns: ts (ms), symbol, mid, spread_bp · bid_b, ask_b = amount resting within ±b% of the mid (USD; empty if the book does not reach that far) · b0p, b0q, a0p, a0q … = price and coins of the nearest 10 levels.
 use crate::daily::{append, mark, Cell, Row};
 use crate::liq::instruments;
 use crate::web::{many, num, Many};
@@ -15,7 +15,7 @@ use std::time::Duration;
 const COINS: [&str; 10] = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "ADA", "LINK", "AVAX", "SUI"];
 const BANDS: [(f64, &str); 4] = [(0.1, "0.1"), (0.5, "0.5"), (1.0, "1.0"), (2.0, "2.0")];      // %
 const TOP: usize = 10;
-const KEEP: usize = 14_400;      // 디스크에 못 적는 동안 들고 있을 줄(하루치)
+const KEEP: usize = 14_400;      // rows held while the disk cannot be written (one day)
 
 pub fn cols() -> Vec<(String, char)> {
     let mut c = vec![("ts".into(), 'i'), ("symbol".into(), 's'), ("mid".into(), 'f'), ("spread_bp".into(), 'f')];
@@ -25,7 +25,7 @@ pub fn cols() -> Vec<(String, char)> {
 }
 pub fn key(r: &Row) -> String { format!("{:?}", &r[..2]) }
 
-/// 호가판 하나 → 한 줄. 수량 = 계약 수 × ct(코인). 값이 말이 안 되면(0원·음수·살 값이 팔 값보다 비쌈) None.
+/// One book → one row. Quantity = contracts × ct (coins). None when the values make no sense (0, negative, bid above ask).
 pub fn summarize(book: &Value, ct: f64, symbol: &str) -> Option<Row> {
     let side = |k: &str| book[k].as_array()?.iter().map(|x| Some((num(&x[0])?, num(&x[1])? * ct))).collect::<Option<Vec<(f64, f64)>>>().filter(|v| !v.is_empty());
     let (bids, asks, ts) = (side("bids")?, side("asks")?, num(&book["ts"])?);
@@ -42,7 +42,7 @@ pub fn summarize(book: &Value, ct: f64, symbol: &str) -> Option<Row> {
     Some(r)
 }
 
-/// 10종목 한 번. 한 종목이 실패해도 나머지는 남는다. (줄, 실패한 까닭들)
+/// All 10 symbols once. One failure does not lose the others. (rows, reasons of the failures)
 pub fn snapshot(ct: &HashMap<String, f64>, get: Many) -> (Vec<Row>, Vec<String>) {
     let (mut rows, mut bad) = (vec![], vec![]);
     let got = get(&COINS.map(|c| format!("https://www.okx.com/api/v5/market/books-full?instId={c}-USDT-SWAP&sz=5000")));
@@ -60,7 +60,7 @@ pub fn snapshot(ct: &HashMap<String, f64>, get: Many) -> (Vec<Row>, Vec<String>)
 #[derive(Default)]
 pub struct Book { ct: HashMap<String, f64>, ct_at: f64, held: Vec<Row>, pub missed: u64 }
 impl Book {
-    /// 한 분의 일. 못 적은 줄은 들고 있다가 다음 분에 함께 적는다.
+    /// The work of one minute. Rows that could not be written are kept and written with the next minute.
     pub fn minute(&mut self, dir: &Path, now: f64, get: Many) -> Res<usize> {
         if self.ct.is_empty() || now - self.ct_at > 86_400.0 { match instruments(get) { Ok(m) => (self.ct, self.ct_at) = (m, now), Err(e) => eprintln!("{e}") } }
         let (rows, bad) = snapshot(&self.ct, get);
@@ -86,7 +86,7 @@ pub fn run(dir: &Path) -> Res<()> {
     while !STOP.load(Ordering::SeqCst) {
         if now_s() < next { std::thread::sleep(Duration::from_millis(200)); continue }
         if let Err(e) = b.minute(dir, now_s(), &|u| many(u, 4, 10)) { eprintln!("this minute failed (again next minute): {e}") }
-        next = ((now_s() / 60.0).floor() + 1.0) * 60.0;      // 매분 정각 — 늦어진 만큼 밀리지 않는다
+        next = ((now_s() / 60.0).floor() + 1.0) * 60.0;      // on the full minute — a delay does not push the next one back
     }
     Ok(())
 }

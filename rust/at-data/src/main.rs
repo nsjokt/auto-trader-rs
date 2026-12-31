@@ -1,5 +1,5 @@
-//! at-data serve --root <시세 저장소> [--registry config/instruments.yaml] [--bind 0.0.0.0:8090] [--snapshot 폴더] [--state 자료 폴더 data/(알림 보관함·주식 엔진 진행·날마다 잇는 자료)] [--files 주식 엔진의 일봉 폴더] [--fx 환율 일봉 파일] [--logs 주식 생존 줄 폴더] [--corrected config/corrected_bars.txt]
-//!              [--share 0.4] [--price-ms 1000]      share = 거래소 한도 가운데 쓸 몫
+//! at-data serve --root <quote store> [--registry config/instruments.yaml] [--bind 0.0.0.0:8090] [--snapshot folder] [--state data folder data/ (alert outbox, stock engine progress, data joined daily)] [--files daily-bar folder of the stock engines] [--fx daily exchange-rate file] [--logs folder of the stock heartbeat lines] [--corrected config/corrected_bars.txt]
+//!              [--share 0.4] [--price-ms 1000]      share = our part of the exchange's limit
 use at_data::{collect::{Cfg, Svc}, door::{curl, Door}, http, httpd};
 use std::collections::HashMap;
 use std::sync::Arc;

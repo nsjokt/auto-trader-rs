@@ -1,9 +1,9 @@
-//! 미국 달력 — 답 = 뉴욕증권거래소의 해마다 휴장·조기 마감 공지(2015~2027)와 임시 휴장 공지(2018-12-05·2025-01-09).
+//! The US calendar — the answers = the yearly holiday and early-close notices of the New York Stock Exchange (2015–2027) and its extra-closure notices (2018-12-05, 2025-01-09).
 use at_data::venue::us::*;
 
 fn utc(y: i64, m: i64, d: i64, h: i64, mi: i64) -> i64 { day(y, m, d) * DAY_MS + h * 3_600_000 + mi * 60_000 }
 
-/// 평일 가운데 쉰 날 전부. 토요일 1/1(2022·2028)은 앞 금요일을 쉬지 않고, 준틴스는 2022년부터다.
+/// Every weekday it was closed. When 1/1 is a Saturday (2022, 2028) the Friday before is not a holiday; Juneteenth starts in 2022.
 const CLOSED: [(i64, &str); 13] = [
     (2015, "01-01 01-19 02-16 04-03 05-25 07-03 09-07 11-26 12-25"),
     (2016, "01-01 01-18 02-15 03-25 05-30 07-04 09-05 11-24 12-26"),
@@ -29,22 +29,22 @@ fn holidays_and_early_closes_match_the_exchange_notices() {
     }
     let got: Vec<String> = (day(2015, 1, 1)..day(2028, 1, 1)).filter(|d| session(*d).is_some_and(|(o, c)| c - o != 13 * 1_800_000)).map(iso).collect();
     assert_eq!(got.join(" "), EARLY);
-    assert!(is_trading_day(day(2027, 12, 31)));                   // 2028-01-01 = 토요일
-    assert!(!is_trading_day(day(2026, 12, 26)));                  // 토요일
+    assert!(is_trading_day(day(2027, 12, 31)));                   // 2028-01-01 = Saturday
+    assert!(!is_trading_day(day(2026, 12, 26)));                  // Saturday
 }
 
 #[test]
 fn session_times_follow_new_york_daylight_saving() {
-    assert_eq!(session(day(2026, 3, 6)), Some((utc(2026, 3, 6, 14, 30), utc(2026, 3, 6, 21, 0))));       // 겨울(금)
-    assert_eq!(session(day(2026, 3, 9)), Some((utc(2026, 3, 9, 13, 30), utc(2026, 3, 9, 20, 0))));       // 3/8 부터 여름
+    assert_eq!(session(day(2026, 3, 6)), Some((utc(2026, 3, 6, 14, 30), utc(2026, 3, 6, 21, 0))));       // winter (Fri)
+    assert_eq!(session(day(2026, 3, 9)), Some((utc(2026, 3, 9, 13, 30), utc(2026, 3, 9, 20, 0))));       // summer time from 3/8
     assert_eq!(session(day(2026, 10, 30)), Some((utc(2026, 10, 30, 13, 30), utc(2026, 10, 30, 20, 0))));
-    assert_eq!(session(day(2026, 11, 2)), Some((utc(2026, 11, 2, 14, 30), utc(2026, 11, 2, 21, 0))));    // 11/1 부터 겨울
+    assert_eq!(session(day(2026, 11, 2)), Some((utc(2026, 11, 2, 14, 30), utc(2026, 11, 2, 21, 0))));    // winter time from 11/1
     assert_eq!(session(day(2026, 12, 24)), Some((utc(2026, 12, 24, 14, 30), utc(2026, 12, 24, 18, 0))));
     assert_eq!(session(day(2026, 12, 25)), None);
-    // 바뀌는 순간: 2026-03-08 07:00 UTC(02:00 겨울 시각) · 2026-11-01 06:00 UTC(02:00 여름 시각)
+    // The moments of change: 2026-03-08 07:00 UTC (02:00 winter time) · 2026-11-01 06:00 UTC (02:00 summer time)
     let mid = |d: i64| (utc(2026, d / 100, d % 100, 4, 30), day(2026, d / 100, d % 100));
-    assert_eq!(ny_day(mid(308).0), mid(308).1 - 1);                // 23:30 겨울 시각
-    assert_eq!(ny_day(mid(309).0), mid(309).1);                    // 00:30 여름 시각
+    assert_eq!(ny_day(mid(308).0), mid(308).1 - 1);                // 23:30 winter time
+    assert_eq!(ny_day(mid(309).0), mid(309).1);                    // 00:30 summer time
     assert_eq!(ny_day(mid(1101).0), mid(1101).1);
     assert_eq!(ny_day(mid(1102).0), mid(1102).1 - 1);
 }
@@ -55,15 +55,15 @@ fn questions_about_now() {
     assert!(!NY.is_open(o - 1) && NY.is_open(o) && NY.is_open(c - 1) && !NY.is_open(c));
     assert_eq!(NY.next_open(o), session(day(2026, 12, 24)).unwrap().0);
     assert_eq!(NY.next_open(o - 1), o);
-    assert_eq!(NY.next_open(utc(2026, 12, 24, 19, 0)), utc(2026, 12, 28, 14, 30));                          // 성탄절·주말을 건너뛴다
+    assert_eq!(NY.next_open(utc(2026, 12, 24, 19, 0)), utc(2026, 12, 28, 14, 30));                          // skips Christmas and the weekend
     assert_eq!(last_done(c + CLOSE_DELAY_MS), day(2026, 12, 23));
-    assert_eq!(last_done(c + CLOSE_DELAY_MS - 1), day(2026, 12, 22));                                    // 마감 직후 30분은 아직
+    assert_eq!(last_done(c + CLOSE_DELAY_MS - 1), day(2026, 12, 22));                                    // not yet during the 30 minutes after the close
     assert_eq!(last_done(utc(2026, 12, 27, 0, 0)), day(2026, 12, 24));
     assert_eq!(NY.opens(o, utc(2026, 12, 28, 14, 30)), [o, utc(2026, 12, 24, 14, 30), utc(2026, 12, 28, 14, 30)]);
     assert!(NY.opens(o + 1, o + 2).is_empty());
 }
 
-/// 한 번 대조용(평소엔 안 돈다): AT_OUT 파일에 날마다 `날짜 개장 마감`(쉬는 날은 0 0).
+/// For a one-time comparison (normally not run): writes `date open close` per day to the file AT_OUT (0 0 on closed days).
 #[test]
 #[ignore]
 fn dump() {

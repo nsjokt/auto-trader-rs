@@ -1,5 +1,5 @@
-//! 관제판 — 칸 하나 = 함수 하나 = GET /api/v2/board/{칸}. 화면은 칸마다 따로 부른다 → 하나가 실패해도 나머지는 나온다.
-//! 값은 원장·시세 서비스·매매 프로그램 상태 파일의 실제 값만. 없는 값은 null 과 까닭. 전부 읽기 전용.
+//! The board — one panel = one function = GET /api/v2/board/{panel}. The screen asks for each panel by itself → when one fails the rest still come.
+//! Only real values, from the ledger, the quote service and the state files of the trading program. A value that is not there is null with a reason. All read only.
 use crate::calc::{board as calc, comma, engine, judge as calc_judge, reasons, round};
 use crate::ctx::{each, files, json_file, name, stamp, told, Ctx};
 use crate::ledger::{self as led, arr, at_z, first, has, one, rows, side, Seat, JUDGES, REAL, SINCE};
@@ -18,15 +18,15 @@ pub const ROUTES: &[Route] = &[get("/api/v2/board/{panel}", Light, board)];
 const WATCH: [&str; 8] = ["BTC", "ETH", "SOL", "XRP", "ZEC", "HYPE", "TRX", "ATOM"];
 const HEAT: [&str; 16] = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX", "LINK", "AVAX", "LTC", "BCH", "ZEC", "XMR", "UNI", "NEAR"];
 const CORR: [&str; 6] = ["BTC", "ETH", "SOL", "XRP", "ADA", "ATOM"];
-const SPOT: [&str; 3] = ["BTC", "ETH", "SOL"];                     // 현물 일봉이 저장된 것, 나머지는 무기한
+const SPOT: [&str; 3] = ["BTC", "ETH", "SOL"];                     // spot daily bars are stored for these, the rest are perpetuals
 const TFS: [&str; 6] = ["5m", "15m", "1h", "2h", "4h", "1d"];
-pub(crate) const ON_WATCH: [&str; 2] = ["running", "covering"];                // 손절·청산을 보고 있는 상태(대신 감시 = 둘째 프로그램, 새 진입 없음)
+pub(crate) const ON_WATCH: [&str; 2] = ["running", "covering"];                // states in which stops and exits are watched (covering = the second program, no new entries)
 const DAY: f64 = 86_400.0;
 
-/// 화면에서 고른 값. 안 고른 것은 기본.
+/// What was chosen on the screen. Not chosen = the default.
 struct Pick { coin: String, tf: String, watch: Option<Vec<String>>, heat: Option<Vec<String>> }
 type Panel = (&'static str, f64, &'static [&'static str], fn(&Ctx, &Pick) -> Res<Value>);
-/// 칸 이름 · 기억하는 초 · 고를 수 있는 값 · 함수.
+/// Name of the panel · seconds it is remembered · what can be chosen · function.
 const PANELS: &[Panel] = &[
     ("top", 5.0, &[], top), ("market", 20.0, &["watch", "heat"], market), ("manual", 3.0, &[], |cx, _| manual(cx)), ("book", 0.8, &["coin"], book), ("tape", 1.8, &["coin"], tape), ("candles", 10.0, &["coin", "tf"], candles), ("marks", 15.0, &["coin"], marks),
     ("universe", 60.0, &[], |cx, _| universe(cx)), ("why", 10.0, &[], why), ("flow", 10.0, &[], flow), ("leadlag", 60.0, &[], leadlag), ("hours", 1800.0, &[], hours), ("positions", 15.0, &[], |cx, _| positions(cx)), ("risk", 15.0, &[], risk),
@@ -49,7 +49,7 @@ fn board(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
             key += &format!(" {v}");
             continue;
         }
-        // 목록 밖 종목을 시세 서비스에 물으면 그 자리에서 등록돼 과거 봉을 받기 시작한다 — 고른 값은 전부 목록으로 거른다
+        // Asking the quote service for a symbol outside the list would register it on the spot and start fetching its history — every choice is checked against the list
         let coins = match universe(cx) { Ok(u) => texts(&u["coins"]), Err(e) => return Resp::error(503, &e) };
         if *k == "coin" {
             if !coins.iter().any(|c| c == v) { return Resp::error(400, "a symbol that cannot be picked — only those the market data service collects") }
@@ -57,7 +57,7 @@ fn board(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
             key += &format!(" {v}");
         } else {
             let mut seen = HashSet::new();
-            let l: Vec<String> = v.split(',').filter(|c| coins.iter().any(|x| x == c) && seen.insert(c.to_string())).map(String::from).collect();      // 목록에서 빠진 종목은 그 줄만 뺀다
+            let l: Vec<String> = v.split(',').filter(|c| coins.iter().any(|x| x == c) && seen.insert(c.to_string())).map(String::from).collect();      // a symbol gone from the list only loses its own row
             key += &format!(" {k}={}", l.join(","));
             if *k == "watch" { pick.watch = Some(l) } else { pick.heat = Some(l) }
         }
@@ -67,16 +67,16 @@ fn board(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
 
 fn z(t: f64) -> String { stamp(t) + "Z" }
 fn texts(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
-fn num(c: &Connection, sql: &str, args: impl rusqlite::Params) -> Res<f64> { Ok(one(c, sql, args)?.as_f64().unwrap_or(0.0)) }      // 합·최대가 NULL = 맞는 줄이 없음. 금액 열은 모두 NOT NULL 이다
+fn num(c: &Connection, sql: &str, args: impl rusqlite::Params) -> Res<f64> { Ok(one(c, sql, args)?.as_f64().unwrap_or(0.0)) }      // a NULL sum or maximum = no matching row. All amount columns are NOT NULL
 fn count(v: &Value) -> usize { v.as_array().map_or(0, Vec::len) }
 fn seats(cx: &Ctx) -> Res<Vec<Seat>> { led::roster(cx, &led::main_db(cx)?) }
 
-// ── 시세 ──
+// ── quotes ──
 fn universe(cx: &Ctx) -> Res<Value> {
     cx.memo.get(cx, "universe", 300.0, || {
         let (mut coins, mut okx) = (BTreeSet::new(), BTreeSet::new());
         for x in cx.md("/status", 5, &[])?.as_array().ok_or("market data service: unknown answer")? {
-            if x["auto"] == true { continue }      // 누가 한 번 물어 자동 등록된 것
+            if x["auto"] == true { continue }      // registered by itself because someone once asked
             let Some((venue, c)) = x["inst_id"].as_str().and_then(|i| i.strip_suffix("USDT.PERP")?.split_once(':')) else { continue };
             if venue == "BINANCE" && x["tf"] == "1d" { coins.insert(c.to_string()); }
             if venue == "OKX" { okx.insert(c.to_string()); }
@@ -86,10 +86,10 @@ fn universe(cx: &Ctx) -> Res<Value> {
         Ok(json!({"watch": of(&WATCH), "heat": of(&HEAT), "okx": okx.intersection(&coins).collect::<Vec<_>>(), "tfs": TFS, "coins": coins}))
     })
 }
-/// 그 종목의 무기한을 볼 거래소: coins whose OKX perps are collected (an engine trades there) → OKX, the rest Binance.
+/// On which exchange to look at a symbol's perpetual: coins whose OKX perps are collected (an engine trades there) → OKX, the rest Binance.
 fn venue(cx: &Ctx, coin: &str) -> Res<&'static str> { Ok(if texts(&universe(cx)?["okx"]).iter().any(|c| c == coin) { "OKX" } else { "BINANCE" }) }
 fn inst(c: &str) -> String { format!("BINANCE:{c}USDT.{}", if SPOT.contains(&c) { "SPOT" } else { "PERP" }) }
-/// 확정 봉의 (시작 ms, 종가). 200 으로 온 답도 확인한다: 시각 차례 · 0 보다 큰 값 · 끝 봉이 지금 것인가(옛 봉으로 센 상관·국면을 지금 것처럼 보이지 않게).
+/// (start ms, close) of closed bars. An answer that came with 200 is checked too: times in order · values above 0 · is the last bar a present one (so that a correlation or regime counted on old bars does not look current).
 fn closes(cx: &Ctx, inst: &str, tf: &str, n: usize) -> Res<Vec<(i64, f64)>> {
     let b: Vec<(i64, f64)> = cx.md("/bars", 15, &[("inst_id", inst), ("tf", tf), ("n", &n.to_string())])?["bars"].as_array().and_then(|b| b.iter().map(|x| Some((x[0].as_i64()?, x[4].as_f64()?))).collect()).ok_or("market data service: unknown answer")?;
     let last = b.last().ok_or_else(|| format!("market data service: no {inst} {tf} bars"))?.0 as f64 / 1000.0;
@@ -106,9 +106,9 @@ fn market(cx: &Ctx, p: &Pick) -> Res<Value> {
     let (watch, heat) = (p.watch.clone().unwrap_or(texts(&u["watch"])), p.heat.clone().unwrap_or(texts(&u["heat"])));
     let all: Vec<&String> = watch.iter().chain(&heat).collect::<BTreeSet<_>>().into_iter().collect();
     let got: BTreeMap<&String, Value> = all.iter().copied().zip(each(&all, |c| {
-        daily(cx, c, 31).and_then(|d| calc::quote(&d, cx.price(&inst(c))?)).unwrap_or_else(|e| json!({"px": null, "chg": null, "line": [], "error": e}))      // 종목 하나 실패 = 그 줄만 비우고 까닭
+        daily(cx, c, 31).and_then(|d| calc::quote(&d, cx.price(&inst(c))?)).unwrap_or_else(|e| json!({"px": null, "chg": null, "line": [], "error": e}))      // one symbol fails = only its row is empty, with the reason
     })).collect();
-    if let Some(e) = got.values().next().filter(|_| got.values().all(|v| v["px"].is_null())) { return Err(e["error"].as_str().unwrap_or("?").into()) }      // 다 지운 목록은 실패가 아니다
+    if let Some(e) = got.values().next().filter(|_| got.values().all(|v| v["px"].is_null())) { return Err(e["error"].as_str().unwrap_or("?").into()) }      // a list with everything taken out is not a failure
     Ok(json!({"watch": watch.iter().map(|c| { let mut v = got[c].clone(); v["coin"] = json!(c); v }).collect::<Vec<_>>(), "heat": heat.iter().map(|c| { let mut v = json!({"coin": c, "chg": got[c]["chg"]}); if !got[c]["error"].is_null() { v["error"] = got[c]["error"].clone() } v }).collect::<Vec<_>>()}))
 }
 fn book(cx: &Ctx, p: &Pick) -> Res<Value> {
@@ -117,14 +117,14 @@ fn book(cx: &Ctx, p: &Pick) -> Res<Value> {
     let top = |k: &str| b[k].as_array().filter(|a| !a.is_empty()).map(|a| a[..a.len().min(7)].to_vec()).ok_or("market data service: the order book is empty");
     Ok(json!({"coin": p.coin, "venue": v, "bids": top("bids")?, "asks": top("asks")?}))
 }
-/// 방금 거래소에서 체결된 것(남의 거래 포함) — 보여 주기만 한다, 쓰는 전략 없음.
+/// What has just traded on the exchange (other people's trades included) — shown only, no strategy uses it.
 fn tape(cx: &Ctx, p: &Pick) -> Res<Value> {
     let v = venue(cx, &p.coin)?;
     let t = cx.md("/trades", 5, &[("inst_id", &format!("{v}:{}USDT.PERP", p.coin)), ("n", "100")])?["trades"].take();
     if !t.is_array() { return Err("market data service: unknown answer".into()) }
     Ok(json!({"coin": p.coin, "venue": v, "trades": t}))
 }
-/// 호가·체결과 같은 거래소의 무기한 봉(현물 봉이면 호가와 값이 어긋나 보인다). 마지막 봉은 아직 안 끝났다.
+/// Perpetual bars of the same exchange as book and trades (with spot bars the values would not agree with the book). The last bar is still running.
 fn candles(cx: &Ctx, p: &Pick) -> Res<Value> {
     let v = venue(cx, &p.coin)?;
     let b = read_bars::bars(cx, if v == "OKX" { "okx_perp" } else { "binance_perp" }, &p.coin, &p.tf, (300, None))?;
@@ -152,7 +152,7 @@ const RELEASES: [(&str, &str, &str); 6] = [("Consumer Price Index", "high", "US 
     ("Personal Income and Outlays", "high", "US personal income and spending"), ("Producer Price Index", "medium", "US producer prices"), ("Advance Monthly Sales for Retail and Food Services", "medium", "US retail sales")];
 /// The answer came, only the dates of the release we look for are not in it yet (12-28: FRED posts the new year's dates late) — not the same as no answer.
 const NOT_YET: &str = "the source has no dates yet";
-/// 앞으로 2주(한국 날짜)의 경제 발표·직접 적어 둔 일정·미국장 휴장. 매매에는 쓰지 않는다.
+/// Economic releases, dates written in by hand and US market holidays of the next 2 weeks (Korean dates). Not used for trading.
 fn calendar(cx: &Ctx, _: &Pick) -> Res<Value> {
     let today = ((cx.now() + 9.0 * 3600.0) / DAY).floor() as i64;
     let (from, to) = (us::iso(today), us::iso(today + 14));
@@ -180,7 +180,7 @@ fn calendar(cx: &Ctx, _: &Pick) -> Res<Value> {
         Some((date.clone(), imp, cat, title.clone(), json!({"date": date, "title": title, "importance": (["high", "medium", "low"][imp])})))
     }).collect();
     let d0 = (cx.now() / DAY).floor() as i64;
-    ev.extend((d0..d0 + 15).filter(|d| (d + 3).rem_euclid(7) < 5).filter_map(|d| {      // 1970-01-01 = 목요일
+    ev.extend((d0..d0 + 15).filter(|d| (d + 3).rem_euclid(7) < 5).filter_map(|d| {      // 1970-01-01 = Thursday
         let title = match us::session(d) { None => "US market closed", Some((o, c)) if c - o < 6 * 3_600_000 => "US market closes early", _ => return None };
         Some((us::iso(d), 9, String::new(), title.into(), json!({"date": us::iso(d), "title": title, "importance": null})))
     }));
@@ -201,12 +201,12 @@ fn top(cx: &Ctx, _: &Pick) -> Res<Value> {
     if let Some(w) = why { bad.push(json!({"engine": "manual", "label": "manual paper orders", "why": w})) }
     let mut unknown = led::unknown_orders(&c, |e| st.get(e).is_some_and(|d| d["stale"] == false))?;
     unknown.extend(lost);
-    // 주식 전략 하나라도 모르면 합도 모른다 — 아는 것만 더한 자본은 돈이 줄어든 것처럼 보인다
+    // With even one stock strategy unknown the sum is unknown too — capital added up from the known ones would look like money lost
     let mut out = json!({});
     let eq = seats.iter().filter(|s| s.aux).map(|s| st.get(&s.engine).and_then(|d| Some((d["engine_capital"].as_f64()?, d["open"].as_array()?.len()))).ok_or_else(|| format!("stock capital unknown: {}", s.label))).collect::<Res<Vec<_>>>();
     let eq = told(&mut out, "equity_error", eq);
     let cap = told(&mut out, "coin_error", led::capital(cx, &c)).map(|v| round(v, 2));
-    let state = if has(&c, "risk_state")? { one(&c, "SELECT trading_state FROM risk_state WHERE id = 1", [])? } else { Value::Null };      // 줄이 없으면 한 번도 멈춘 적이 없다 = ACTIVE
+    let state = if has(&c, "risk_state")? { one(&c, "SELECT trading_state FROM risk_state WHERE id = 1", [])? } else { Value::Null };      // no row = it has never been halted = ACTIVE
     let v = json!({"engines": st.len(), "bad": bad, "coin_usd": cap, "equity_usd": eq.as_ref().filter(|l| !l.is_empty()).map(|l| round(l.iter().map(|x| x.0).sum(), 2)), "open_coin": one(&c, "SELECT COUNT(*) FROM open_positions", [])?,
         "open_equity": eq.map(|l| l.iter().map(|x| x.1).sum::<usize>()), "blocked_24h": one(&c, "SELECT COUNT(*) FROM risk_blocks WHERE blocked_at >= ?", [cx.ago(DAY)])?, "unknown_orders": unknown,
         "trading": {"trading_state": state.as_str().unwrap_or("ACTIVE")}, "at": z(cx.now())});
@@ -217,17 +217,17 @@ fn top(cx: &Ctx, _: &Pick) -> Res<Value> {
 pub(crate) fn manual_file(cx: &Ctx, f: &str) -> PathBuf { cx.root.join("data/manual").join(f) }
 /// The spec the manual order engine starts with (symbols, starting amount, wallet name).
 pub(crate) fn manual_spec(cx: &Ctx) -> Res<Value> { json_file(&manual_file(cx, "manual.spec.json"))?.filter(|s| s["insts"].is_object()).ok_or("no spec for manual orders".into()) }
-/// 상태 파일이 있는데 못 읽으면 error 가 붙는다(state = null, stale = true).
+/// If the state file is there but cannot be read, error is set (state = null, stale = true).
 pub(crate) fn manual_engine(cx: &Ctx) -> Value {
     let mut out = json!({});
     let d = led::aged(cx, told(&mut out, "error", json_file(&manual_file(cx, "manual.status.json"))).flatten().unwrap_or(json!({})));
     out.as_object_mut().unwrap().extend(json!({"state": d["state"], "fault": d["fault"], "stale": d["stale"], "block": d["entry_block"], "no_px_s": first(&d, &["px_bad"]).as_f64().map(|t| (cx.now() - t).round()), "open": count(&d["open"])}).as_object().unwrap().clone());
     out
 }
-/// 보유가 있는데 엔진이 멈췄거나 가격을 못 받으면 그 까닭(멈추면 손절 감시도 멈춘다 — 대신 봐 주는 프로그램이 없다) + 결과를 모르는 주문.
+/// With a position held and the engine stopped or without prices, the reason (stopped means stops are not watched either — no other program covers it) + orders whose result is unknown.
 fn manual_watch(cx: &Ctx) -> (Option<String>, Vec<Value>) {
     let me = manual_engine(cx);
-    // 보유는 원장에서 센다: 마지막 보유의 청산 저장이 실패하면 보유가 남았는데 상태 파일의 목록은 비어 있다
+    // Holdings are counted in the ledger: when saving the exit of the last one fails, a holding remains while the list in the state file is empty
     let book = || -> Res<(f64, Vec<Value>)> {
         let Some(c) = led::open(&manual_file(cx, "trades.db"), 1.0)? else { return Ok((0.0, vec![])) };
         Ok((if has(&c, "open_positions")? { num(&c, "SELECT COUNT(*) FROM open_positions", [])? } else { 0.0 }, led::unknown_orders(&c, |_| me["stale"] == false)?))
@@ -239,7 +239,7 @@ fn manual_watch(cx: &Ctx) -> (Option<String>, Vec<Value>) {
     ((!why.is_empty()).then(|| why.join(" · ")), lost)
 }
 
-/// 그 종목의 최소 주문 금액(달러) = 거래소 하한과 우리 하한 $5 중 큰 쪽. 하한을 모르거나 수량 단위 때문에 더 커야 하는 경우는 엔진이 거절하며 까닭을 적는다.
+/// The smallest order of that symbol (dollars) = the larger of the exchange's minimum and our own $5. Where the minimum is unknown or the lot size demands more, the engine refuses and writes why.
 pub(crate) fn min_usd(spec: &Value, coin: &str) -> f64 { spec["perps"][spec["insts"][coin]["symbol"].as_str().unwrap_or("")]["min_cost"].as_f64().unwrap_or(0.0).max(5.0) }
 pub(crate) fn manual(cx: &Ctx) -> Res<Value> {
     let mut lost = json!({});
@@ -254,8 +254,8 @@ pub(crate) fn manual(cx: &Ctx) -> Res<Value> {
         out["positions"] = each(&l, |r| {
             let s = led::meta(&r["engine_state"]);
             let (entry, qty, long) = (s["entry_price"].as_f64().filter(|x| *x > 0.0), s["quantity"].as_f64(), s["side"] == "long");
-            let usd = entry.zip(qty).map(|(e, q)| e * q).or(r["size_usd"].as_f64()).unwrap_or(0.0);      // size_usd 는 NOT NULL
-            let id = s["coin"].as_str().and_then(|c| insts.get(c)).unwrap_or(&s["inst"])["id"].clone();      // 목록에서 빠진 종목의 보유는 연 때의 것으로
+            let usd = entry.zip(qty).map(|(e, q)| e * q).or(r["size_usd"].as_f64()).unwrap_or(0.0);      // size_usd is NOT NULL
+            let id = s["coin"].as_str().and_then(|c| insts.get(c)).unwrap_or(&s["inst"])["id"].clone();      // a holding of a symbol gone from the list uses what was there when it was opened
             let mut p = json!({});
             let px = told(&mut p, "price_error", id.as_str().ok_or("could not read which symbol it is".into()).and_then(|i| cx.price(i)));
             let pnl = px.zip(entry).map(|(p, e)| round(round((p / e - 1.0) * if long { 100.0 } else { -100.0 }, 2) / 100.0 * usd, 2));
@@ -275,7 +275,7 @@ pub(crate) fn manual(cx: &Ctx) -> Res<Value> {
             Value::Object(q)
         }).collect();
     }
-    // 엔진과 같은 규칙: 지갑 파일과 원장 안 사본 중 더 새것
+    // Same rule as the engine: the newer of the wallet file and the copy in the ledger
     let key = spec["wallet_key"].as_str().unwrap_or("");
     let paper = led::open(&manual_file(cx, "paper_state.db"), 5.0)?;
     let mut newest = None;
@@ -287,15 +287,15 @@ pub(crate) fn manual(cx: &Ctx) -> Res<Value> {
             if at.as_ref().map(|x| &x.0) >= newest.as_ref().map(|x: &(String, Option<f64>)| &x.0) { newest = at }
         }
     }
-    // 잔고를 모르면 그 칸만 비운다 — 보유와 '닫기'까지 사라지면 안 된다. 거래가 있었는데 지갑이 없는 것도 시작 금액이 아니다
+    // With the balance unknown only that field is empty — the holdings and 'close' must not vanish. Trades without a wallet is not the starting amount either
     let used = count(&out["positions"]) + count(&out["trades"]) > 0;
     let cash = match newest { Some((_, usd)) => usd.map(|v| json!(round(v, 2))).ok_or("could not read the balance of the manual order wallet".to_string()), None if used => Err("no record of the manual order wallet".into()), None => Ok(spec["seed_usd"].clone()) };
     out["cash"] = told(&mut out, "cash_error", cash).unwrap_or(Value::Null);
     Ok(out)
 }
 
-// ── 전략 · 주문 · 보유 ──
-/// 그 종목에서 우리가 한 방향 거래·수동 모의 주문과 지금 보유 — 차트 표시용. 헤지 다리(김프)는 방향 거래가 아니라 뺀다.
+// ── strategies, orders, holdings ──
+/// Our directional trades, manual paper orders and present holdings of that symbol — to mark on the chart. Hedge legs (Korea premium) are not directional trades and are left out.
 fn marks_in(c: &Connection, coin: &str) -> Res<(Vec<Value>, Vec<Value>)> {
     let t = rows(c, "SELECT engine, opened_at, closed_at, symbol, size_usd, pnl_usd, metadata FROM trades WHERE symbol = ?1 AND trade_type IN ('directional', 'manual') AND closed_at >= ?2 ORDER BY closed_at DESC LIMIT 200", [coin, SINCE])?;
     let p = rows(c, "SELECT engine, position_id, symbol, size_usd, opened_at, engine_state FROM open_positions WHERE symbol = ? AND trade_type IN ('directional', 'manual') ORDER BY opened_at DESC", [coin])?;
@@ -305,7 +305,7 @@ fn marks(cx: &Ctx, p: &Pick) -> Res<Value> {
     let (mut t, mut pos) = marks_in(&led::main_db(cx)?, &p.coin)?;
     led::exits(cx, &mut pos);
     let mut out = json!({"coin": p.coin});
-    // 수동 주문은 원장이 따로다(표가 없으면 아직 주문이 없었던 것). 그쪽만 못 읽으면 전략 표시는 살리고, 못 읽었다고 답에 적는다
+    // Manual orders have their own ledger (no table = no order yet). If only that one cannot be read, the strategies' marks stay and the answer says so
     match led::open(&manual_file(cx, "trades.db"), 1.0).and_then(|c| match c { Some(c) if has(&c, "trades")? && has(&c, "open_positions")? => marks_in(&c, &p.coin), _ => Ok((vec![], vec![])) }) {
         Ok((a, b)) => { t.extend(a); pos.extend(b) }
         Err(e) => out["manual_error"] = json!(e),
@@ -317,7 +317,7 @@ fn marks(cx: &Ctx, p: &Pick) -> Res<Value> {
     Ok(out)
 }
 
-/// 전략마다 마지막 판단에서 엔진이 실제로 비교한 값. 여기서 지표를 다시 계산하지 않는다.
+/// Per strategy, the values the engine really compared in its last decision. No indicator is computed again here.
 fn why(cx: &Ctx, _: &Pick) -> Res<Value> {
     let seats = seats(cx)?;
     Ok(json!({"engines": led::status(cx)?.iter().map(|(e, d)| {
@@ -327,7 +327,7 @@ fn why(cx: &Ctx, _: &Pick) -> Res<Value> {
     }).collect::<Vec<_>>()}))
 }
 
-/// 우리 주문의 단계별 시각(최근 것부터)과 전략별 봉 마감 → 판단 끝 초.
+/// Times of each step of our orders (latest first), and per strategy the seconds from bar close to the end of the decision.
 fn flow(cx: &Ctx, _: &Pick) -> Res<Value> {
     let (c, st) = (led::main_db(cx)?, led::status(cx)?);
     let seats = led::roster(cx, &c)?;
@@ -335,8 +335,8 @@ fn flow(cx: &Ctx, _: &Pick) -> Res<Value> {
     for o in &mut orders {
         let alive = o["engine"].as_str().and_then(|e| st.get(e)).is_some_and(|d| d["stale"] == false);
         let done = ["filled", "rejected", "not_sent", "canceled"].iter().any(|s| o["state"] == *s);
-        o.insert("trust".into(), json!(done || alive));      // 끝나지 않은 줄은 살아 있는 엔진 것만 믿는다
-        for k in ["decided_at", "sent_at", "filled_at", "saved_at"] { if let Some(t) = o[k].as_str() { o[k] = json!(format!("{}Z", t.trim_end_matches('Z'))) } }      // 소수 초를 남긴다 — 단계 사이가 1초보다 짧다
+        o.insert("trust".into(), json!(done || alive));      // an unfinished row is believed only for a living engine
+        for k in ["decided_at", "sent_at", "filled_at", "saved_at"] { if let Some(t) = o[k].as_str() { o[k] = json!(format!("{}Z", t.trim_end_matches('Z'))) } }      // keep the decimals — the steps are less than a second apart
     }
     let mut lags: Vec<(f64, &String)> = st.iter().filter(|(_, d)| led::live(d)).filter_map(|(e, d)| Some((d["judged_s"].as_f64()?, e))).collect();
     lags.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -363,7 +363,7 @@ fn risk(cx: &Ctx, _: &Pick) -> Res<Value> {
     let (mut liq, mut dark): (Vec<f64>, Vec<String>) = (vec![], vec![]);
     for (e, d) in told(&mut out, "liq_error", led::status(cx)).into_iter().flatten() {
         let l: Vec<Option<f64>> = d["margin"]["positions"].as_array().into_iter().flatten().map(|p| p["liq_distance_pct"].as_f64()).collect();
-        if d["stale"] == true || d["margin"]["ok"] == false || l.contains(&None) { dark.push(e) }      // 멈춘 엔진·시세를 못 받은 지갑의 거리는 지금 값이 아니다
+        if d["stale"] == true || d["margin"]["ok"] == false || l.contains(&None) { dark.push(e) }      // the distance of a stopped engine, or of a wallet without quotes, is not a present value
         if d["stale"] == false { liq.extend(l.into_iter().flatten()) }
     }
     if !dark.is_empty() { out["liq_error"] = json!(format!("strategies whose distance to liquidation could not be measured: {}", dark.join(", "))) }
@@ -374,7 +374,7 @@ fn risk(cx: &Ctx, _: &Pick) -> Res<Value> {
     Ok(out)
 }
 
-// ── 손익 ──
+// ── profit and loss ──
 fn pnls(t: &[Map<String, Value>]) -> Vec<f64> { t.iter().map(|x| x["pnl_usd"].as_f64().unwrap_or(0.0)).collect() }      // NOT NULL
 fn pnl(cx: &Ctx, _: &Pick) -> Res<Value> {
     let t = led::trades(&led::main_db(cx)?)?;
@@ -402,29 +402,29 @@ fn day_sum(cx: &Ctx, _: &Pick) -> Res<Value> {
         "blocked": one(&c, "SELECT COUNT(*) FROM risk_blocks WHERE blocked_at >= ?", [&since])?, "notes": notes.iter().take(5).map(|(t, e, x)| json!({"at": z(*t), "engine": e, "text": x})).collect::<Vec<_>>()}))
 }
 
-/// 백테스트와 모의매매 대조(results/parity/<엔진>.json) → 엔진마다 {items, status, checked_at, stale, bad}.
+/// Backtest compared with paper trading (results/parity/<engine>.json) → per engine {items, status, checked_at, stale, bad}.
 pub(crate) fn parity(cx: &Ctx) -> Res<BTreeMap<String, Value>> {
     let dir = cx.root.join("results/parity");
     let age = |v: &Value| v.as_str().and_then(|s| at_runtime::replay::parse_iso(s.trim_end_matches('Z')).ok()).map_or(f64::INFINITY, |us| cx.now() - us as f64 / 1e6);
-    let dead = age(&json_file(&dir.join("state.json"))?.unwrap_or(Value::Null)["last_run"]) > 3600.0;      // 감시 작업이 한 시간 넘게 안 돌았다
+    let dead = age(&json_file(&dir.join("state.json"))?.unwrap_or(Value::Null)["last_run"]) > 3600.0;      // the watch has not run for over an hour
     Ok(files(&dir, ".json")?.iter().filter(|p| name(p) != "state.json").filter_map(|p| {
-        let r = match json_file(p) { Ok(r) => r?, Err(e) => return Some((name(p).trim_end_matches(".json").to_string(), json!({"items": null, "status": "error", "checked_at": null, "stale": false, "bad": 0, "error": e}))) };      // 빠지면 '대조 대상 아님'으로 보인다
-        let limit = if first(&r, &["calendar"]).is_null() || r["calendar"] == false { 2.0 * r["bar_seconds"].as_f64().filter(|b| *b > 0.0).unwrap_or(DAY) } else { 4.0 * DAY };      // 장 달력 엔진은 주말·연휴를 넘긴다
-        let bad: i64 = if r["status"] == "ok" { ["exit_differs", "paper_only", "replay_only"].iter().filter_map(|k| r["counts"][*k].as_i64()).sum() } else { 0 };      // 0 인 종류는 적지 않는다
+        let r = match json_file(p) { Ok(r) => r?, Err(e) => return Some((name(p).trim_end_matches(".json").to_string(), json!({"items": null, "status": "error", "checked_at": null, "stale": false, "bad": 0, "error": e}))) };      // left out, it would look like 'not compared'
+        let limit = if first(&r, &["calendar"]).is_null() || r["calendar"] == false { 2.0 * r["bar_seconds"].as_f64().filter(|b| *b > 0.0).unwrap_or(DAY) } else { 4.0 * DAY };      // an engine on a stock calendar passes over weekends and holidays
+        let bad: i64 = if r["status"] == "ok" { ["exit_differs", "paper_only", "replay_only"].iter().filter_map(|k| r["counts"][*k].as_i64()).sum() } else { 0 };      // kinds with 0 are not written
         let e = r["engine"].as_str().unwrap_or(name(p).trim_end_matches(".json")).to_string();
         Some((e, json!({"items": r["items"], "status": r["status"], "checked_at": r["checked_at"], "stale": dead || age(&r["checked_at"]) > limit + 3600.0, "bad": bad})))
     }).collect())
 }
 
-/// 대조 결과 한 줄 → 배지 이름.
+/// One comparison result → name of the badge.
 pub(crate) fn badge(p: Option<&Value>) -> &str {
     let Some(p) = p else { return "none" };
     if p["bad"].as_i64() > Some(0) { "bad" } else if p["stale"] == true { "stale" } else { match p["status"].as_str() { Some("ok") => "ok", Some("data_wait") => "wait", Some("unsupported") => "unsupported", _ => "error" } }
 }
 
-// ── LLM 판단 장부 ──
+// ── LLM judgement ledgers ──
 fn llm(cx: &Ctx, _: &Pick) -> Res<Value> {
-    Ok(json!({"judges": each(&JUDGES, |(e, _)| judge(cx, e).unwrap_or_else(|x| json!({"engine": e, "error": x})))}))      // 장부 하나를 못 읽으면 그 줄에 까닭
+    Ok(json!({"judges": each(&JUDGES, |(e, _)| judge(cx, e).unwrap_or_else(|x| json!({"engine": e, "error": x})))}))      // a ledger that cannot be read has the reason in its row
 }
 fn judge(cx: &Ctx, e: &str) -> Res<Value> {
     let dir = cx.root.join("data").join(e);
@@ -433,7 +433,7 @@ fn judge(cx: &Ctx, e: &str) -> Res<Value> {
     let mut d = json!({"engine": e, "n": n, "pnl": pnl, "failed": js.last().is_some_and(|j| j["status"] == "failed"), "open": null});
     let odd = odd(cx, &dir, &js);
     match &odd { Ok(o) => { let o = o.as_object().unwrap(); d["reasons"] = json!(o.len()); d["odd"] = json!(o.values().filter(|v| count(v) > 0).count()); } Err(e) => d["odd_error"] = json!(e) }
-    // 가장 먼저 연 것 하나
+    // Only the one opened first
     if let Some(p) = state["positions"].as_object().and_then(|p| p.values().min_by(|a, b| a["entry_ms"].as_f64().partial_cmp(&b["entry_ms"].as_f64()).unwrap_or(std::cmp::Ordering::Equal))) {
         let cycle = ev.iter().find(|x| x["type"] == "entry" && x["position"]["trade_id"] == p["trade_id"]).map(|x| &x["cycle"]);
         let why = js.iter().find(|j| Some(&j["cycle"]) == cycle).map_or("", |j| j["decisions"][p["coin"].as_str().unwrap_or("")]["reason"].as_str().unwrap_or(""));
@@ -442,13 +442,13 @@ fn judge(cx: &Ctx, e: &str) -> Res<Value> {
     }
     Ok(d)
 }
-/// 이유 → 근거를 못 찾은 숫자. 입력이 수 MB 라 판단 파일이 바뀔 때만 다시 센다.
+/// Reason → numbers without a source. The input is several MB, so it is counted again only when the judgement file changes.
 fn odd(cx: &Ctx, dir: &Path, js: &[Value]) -> Res<Value> {
-    let at = mtime(&dir.join("judgments.jsonl")).unwrap_or(0.0);      // 기억의 이름표로만 쓴다
+    let at = mtime(&dir.join("judgments.jsonl")).unwrap_or(0.0);      // used only as a label for what is remembered
     cx.memo.get(cx, &format!("odd {} {at}", name(dir)), f64::INFINITY, || Ok(reasons::by_reason(&led::lines(&dir.join("snapshots.jsonl"))?, js, &cx.ago(90.0 * DAY)[..10]).into()))
 }
 
-// ── 돌아가는 것 ──
+// ── what is running ──
 pub(crate) fn mtime(p: &Path) -> Option<f64> { Some(p.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64()) }
 fn job_logs(cx: &Ctx) -> Res<Vec<PathBuf>> { Ok(files(&cx.root.join("logs"), ".log")?.into_iter().filter(|p| name(p).starts_with("scheduler_")).collect()) }
 fn job(k: &str) -> &str {
@@ -459,7 +459,7 @@ fn job(k: &str) -> &str {
         "livejudgeus" => "LLM decisions (US stocks)", "bithumbcaution" => "Bithumb caution list", "collect_top_n" => "most traded symbols", "alertflush" => "check for unsent alerts", "dbbackup" => "ledger backup", "morningbrief" => "morning briefing", k => k,
     }
 }
-/// 봇 사건(이어진 같은 말은 하나로) + 예약 작업이 마지막으로 돈 시각 + Rust 봉 판단.
+/// Bot events (the same text in a row as one) + when each scheduled job last ran + Rust bar decisions.
 fn syslog(cx: &Ctx, _: &Pick) -> Res<Value> {
     let c = led::main_db(cx)?;
     let mut out: Vec<Value> = vec![];
@@ -479,8 +479,8 @@ fn programs(cx: &Ctx, _: &Pick) -> Res<Value> {
     let md = match cx.md("/health", 5, &[]).and_then(|h| Ok((h["ok"] == true, h["series"].as_u64().ok_or("market data service: unknown answer")?))) { Ok((ok, n)) => (ok && n > 0, format!("{n} bar series")), Err(e) => (false, e) };
     let trade = match led::status(cx) { Ok(st) => { let live = st.values().filter(|d| led::live(d)).count(); (live > 0 && live == st.len(), format!("Rust, strategies {live}/{}", st.len())) } Err(e) => (false, e) };
     let mut out = vec![json!({"name": "Market data", "ok": md.0, "detail": md.1}), json!({"name": "Decisions · orders", "ok": trade.0, "detail": trade.1})];
-    // 둘째 프로그램은 대신 감시할 때만 상태를 적는다 — 쉬는 동안 살아 있는지는 여기서 알 수 없다
-    let cover: Vec<String> = crate::read_ops::seats(cx).unwrap_or_default().into_iter().filter(|(_, d)| d["stale"] == false && d["state"] == "covering").map(|x| x.0).collect();      // 못 읽은 까닭은 바로 위 줄에 있다
+    // The second program writes a state only while covering — whether it is alive while resting cannot be known here
+    let cover: Vec<String> = crate::read_ops::seats(cx).unwrap_or_default().into_iter().filter(|(_, d)| d["stale"] == false && d["state"] == "covering").map(|x| x.0).collect();      // why it could not be read is in the line just above
     out.push(json!({"name": "Covering", "ok": if cover.is_empty() { None } else { Some(true) }, "detail": if cover.is_empty() { "Only closes positions when trading stops. Writes no status while it rests".into() } else { format!("closing for {} strategies now: {}", cover.len(), cover.join(", ")) }}));
     let (age, issues) = crate::read_ops::desk(cx);
     out.push(json!({"name": "Alerts · account watch", "ok": age.map(|a| a <= crate::read_ops::DESK_S && issues.is_empty()), "detail": if issues.is_empty() { "drawdown, margin, interest, alerts".into() } else { issues.join(", ") }}));
@@ -491,7 +491,7 @@ fn programs(cx: &Ctx, _: &Pick) -> Res<Value> {
     out.push(json!({"name": "Messenger", "ok": null, "detail": "Discord alerts. There is no file that tells its state"}));
     Ok(json!({"programs": out}))
 }
-/// 아침 브리핑 파일 그대로 — 화면을 열 때 다시 계산하지 않는다.
+/// The morning briefing file as it is — not computed again when the screen opens.
 fn brief(cx: &Ctx, _: &Pick) -> Res<Value> {
     let p = cx.root.join("reports/morning_briefing/latest.json");
     let d = match json_file(&p)? { None => json!({}), Some(d) if d["snapshot"]["date"].is_string() => d, _ => return Err("the briefing file has no date".into()) };
@@ -499,7 +499,7 @@ fn brief(cx: &Ctx, _: &Pick) -> Res<Value> {
     Ok(json!({"at": d["snapshot"]["date"], "totals": d["snapshot"]["totals"], "summary": first(&d, &["summary"]), "error": d["error"], "odd": or(&d["odd"]), "look": d["sorted"]["look"], "watch": d["sorted"]["watch"], "skip": d["sorted"]["skip"]}))
 }
 
-// ── 점검 ──
+// ── checks ──
 fn usd(v: f64) -> String { format!("{}${}", if v > 0.0 { "+" } else if v < 0.0 { "−" } else { "" }, comma(v, 2)) }
 
 /// Pre-live checklist of the engine the table names (registry LIVE_CHECK). Verdicts only — passing turns nothing on.
@@ -521,7 +521,7 @@ fn checklist(cx: &Ctx, _: &Pick) -> Res<Value> {
 }
 
 type Told = Res<(Option<bool>, String)>;
-/// 안전장치 — 지금 파일과 원장을 읽어 그때그때 판정한다. 참 = 지켜짐 · 거짓 = 어긋남 · null = 모름(자료가 없거나 낡음).
+/// Safety rules — judged each time from the present files and ledger. true = kept · false = broken · null = unknown (no data, or stale).
 fn safety(cx: &Ctx, p: &Pick) -> Res<Value> {
     let (specs, mut lost) = led::specs(cx);
     let man = match json_file(&manual_file(cx, "manual.spec.json")) { Ok(None) => json!({}), Ok(Some(m)) if !m["wallet_key"].as_str().unwrap_or("").is_empty() => m, _ => { lost.push("manual paper orders".into()); json!({}) } };      // none = manual orders are not used
@@ -541,7 +541,7 @@ fn s_paper(specs: &Specs, man: &Value) -> Told {
 }
 fn s_leverage(cx: &Ctx, specs: &Specs, man: &Value) -> Told {
     let cap = |n: &str| if specs.get(n).is_some_and(|s| s["strategy"].as_str().and_then(at_engines::registry::find).is_some_and(|x| x.decl.hedge()) || s["strategy"] == "stable_kimp") { HEDGE_SHORT_MAX_LEVERAGE as f64 } else { 1.0 };
-    let over: Vec<&str> = specs.iter().filter(|(n, s)| s["leverage"].as_f64().unwrap_or(1.0) > cap(n)).map(|x| x.0.as_str()).collect();      // 1배 전략은 배율을 적지 않는다(설정이 1 이 아니면 명세를 만들지 않는다)
+    let over: Vec<&str> = specs.iter().filter(|(n, s)| s["leverage"].as_f64().unwrap_or(1.0) > cap(n)).map(|x| x.0.as_str()).collect();      // strategies at 1x do not write a leverage (no spec is made when the setting is not 1)
     if !over.is_empty() { return Ok((Some(false), format!("over the limit: {}", over.join(", ")))) }
     let mut seen = led::status(cx)?;
     if man.as_object().is_some_and(|m| !m.is_empty()) { seen.insert("manual paper orders".into(), led::aged(cx, json_file(&manual_file(cx, "manual.status.json")).ok().flatten().unwrap_or(json!({})))); }      // unreadable = stale → stays in 'not measured' below
@@ -558,7 +558,7 @@ use crate::private::HEDGE_SHORTS;
 #[cfg(not(private))]
 const HEDGE_SHORTS: &str = "hedge shorts only";
 fn s_limits(cx: &Ctx, p: &Pick, specs: &Specs) -> Told {
-    let coin: Vec<_> = specs.iter().filter(|(_, s)| s["account"].is_null()).collect();      // 미국 주식 ETF 엔진은 종목당 한도가 없다(목표 비중대로 산다)
+    let coin: Vec<_> = specs.iter().filter(|(_, s)| s["account"].is_null()).collect();      // US stock ETF engines have no cap per symbol (they buy to a target weight)
     let miss: Vec<&str> = coin.iter().filter(|(_, s)| ["max_notional_per_coin_usd", "max_positions_per_strategy", "max_orders_per_minute"].iter().any(|k| s["limits"][*k].as_f64().unwrap_or(0.0) <= 0.0)).map(|x| x.0.as_str()).collect();
     let r = risk(cx, p)?;
     let v = |k: &str| r[k].as_f64().unwrap_or(0.0);
@@ -567,7 +567,7 @@ fn s_limits(cx: &Ctx, p: &Pick, specs: &Specs) -> Told {
 }
 fn s_watch(cx: &Ctx, specs: &Specs) -> Told {
     let (mut st, seats) = (led::status(cx)?, seats(cx)?);
-    for n in specs.keys() { st.entry(n.clone()).or_insert(json!({"stale": true, "age_s": 0})); }      // 상태 파일이 아예 없는 엔진도 '멈춤'으로 센다
+    for n in specs.keys() { st.entry(n.clone()).or_insert(json!({"stale": true, "age_s": 0})); }      // an engine without any state file counts as 'stopped' too
     let mut bad: Vec<String> = st.iter().filter_map(|(e, d)| {
         let why = if !d["fault"].is_null() || d["stale"] == true { bad_state(d)? } else if !first(d, &["px_bad"]).is_null() { json!("price cut off") } else { bad_state(d)? };
         Some(format!("{}: {}", led::label_of(&seats, e), why.as_str().unwrap_or("state unknown")))
@@ -581,7 +581,7 @@ fn s_parity(cx: &Ctx, specs: &Specs) -> Told {
     let (b, seats) = (parity(cx)?, seats(cx)?);
     let of = |f: &dyn Fn(Option<&Value>) -> bool| specs.keys().filter(|e| f(b.get(*e))).map(|e| led::label_of(&seats, e)).collect::<Vec<_>>().join(", ");
     let bad = of(&|x| x.is_some_and(|x| x["bad"] != 0));
-    let old = of(&|x| x.is_none_or(|x| x["stale"] == true || x["status"] != "ok"));      // 견준 거래가 없다 — '다름'이 아니라 '못 잰 것'
+    let old = of(&|x| x.is_none_or(|x| x["stale"] == true || x["status"] != "ok"));      // no trade was compared — 'not measured', not 'differs'
     Ok(if !bad.is_empty() { (Some(false), format!("differs: {bad}")) } else if !old.is_empty() || specs.is_empty() { (None, format!("not measured yet: {old}")) } else { (Some(true), format!("all {} strategies are the same", specs.len())) })
 }
 fn s_wallet(cx: &Ctx) -> Told {

@@ -1,4 +1,4 @@
-//! 원장·상태 파일을 읽기만 하는 곳. 표를 만들지도 고치지도 않는다.
+//! Reads the ledger and state files, nothing else. It neither creates nor changes a table.
 use crate::ctx::{each, files, json_file, name, Ctx};
 use at_runtime::data::Res;
 use rusqlite::{types::ValueRef, Connection, OpenFlags, Params};
@@ -7,16 +7,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// 지갑을 갈라 놓은 날 — 이 앞의 모의매매 기록은 여러 전략의 돈이 섞여 있어 성과로 세지 않는다.
+/// The day the wallets were split — before it the paper records mix the money of several strategies, so they do not count as results.
 pub const SINCE: &str = "2026-11-21T00:00:00";
-/// 거래가 아닌 줄(이자·이자 기준점·자금 조정)을 뺀다.
+/// Leaves out rows that are not trades (interest, its reference point, money adjustments).
 pub const REAL: &str = "trade_type NOT IN ('floor', 'floor_anchor', 'adjustment')";
 /// LLM judgement ledgers the Mac runs itself (outside the trade ledger) and the names the screen gives them.
 pub const JUDGES: [(&str, &str); 4] = [("live_judge", "LLM live decisions (observation)"), ("live_judge_us", "LLM live decisions — US stocks (observation)"), ("live_judge_pos", "LLM live decisions — with position data (observation)"), ("live_judge_sns", "LLM live decisions — with Bluesky posts (observation)")];
 
 pub fn db_error(e: rusqlite::Error) -> String { eprintln!("ledger read: {e}"); "could not read the ledger".into() }      // the raw text holds a path
 
-/// 파일이 없으면 None. wait = 쓰는 중일 때 기다릴 초.
+/// None when there is no file. wait = seconds to wait while it is being written.
 pub fn open(p: &Path, wait: f64) -> Res<Option<Connection>> {
     if !p.exists() { return Ok(None) }
     let c = Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(db_error)?;
@@ -25,10 +25,10 @@ pub fn open(p: &Path, wait: f64) -> Res<Option<Connection>> {
 }
 pub fn main_db(cx: &Ctx) -> Res<Connection> { open(&cx.root.join("data/trades.db"), 5.0)?.ok_or("no ledger file".into()) }
 
-/// 표는 쓰는 프로그램이 처음 적을 때 생긴다 → 표가 없는 것은 '아직 기록 없음'이고, 물어보기에 실패한 것은 오류다.
+/// A table is made when the writing program first writes to it → no table means 'no record yet', a failed question is an error.
 pub fn has(c: &Connection, table: &str) -> Res<bool> { c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(db_error) }
 
-/// 줄마다 {열 이름: 값}.
+/// {column name: value} per row.
 pub fn rows(c: &Connection, sql: &str, args: impl Params) -> Res<Vec<Map<String, Value>>> {
     let mut st = c.prepare(sql).map_err(db_error)?;
     let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
@@ -37,11 +37,11 @@ pub fn rows(c: &Connection, sql: &str, args: impl Params) -> Res<Vec<Map<String,
     }))).collect()).map_err(db_error)?;
     got.collect::<Result<_, _>>().map_err(db_error)
 }
-/// 첫 줄 첫 칸.
+/// First cell of the first row.
 pub fn one(c: &Connection, sql: &str, args: impl Params) -> Res<Value> { Ok(rows(c, sql, args)?.into_iter().next().and_then(|r| r.into_iter().next()).map_or(Value::Null, |x| x.1)) }
 pub fn arr(v: Vec<Map<String, Value>>) -> Value { v.into_iter().map(Value::Object).collect() }
 
-/// 원장의 metadata·engine_state: JSON 이거나 파이썬 표기({'a': None}). 안 적은 칸은 빈 것, 적혔는데 못 읽으면 그렇다고 — 거래의 사유 칸에 그대로 보인다.
+/// metadata and engine_state of the ledger: JSON or Python notation ({'a': None}). A cell never written is empty; one that is written but cannot be read says so — it shows in the reason field of the trade.
 pub fn meta(raw: &Value) -> Value {
     let s = raw.as_str().unwrap_or("");
     if s.trim().is_empty() { return json!({}) }
@@ -84,7 +84,7 @@ impl Lit<'_> {
                 match std::str::from_utf8(&self.s[from..self.i]).ok()? {
                     "None" => Some(Value::Null), "True" => Some(json!(true)), "False" => Some(json!(false)),
                     n if n.contains(|c: char| c.is_ascii_digit()) => n.parse::<i64>().map(|x| json!(x)).or(n.parse::<f64>().map(|x| json!(x))).ok(),
-                    _ => None,      // datetime(...)·nan 등
+                    _ => None,      // datetime(...), nan and so on
                 }
             }
         }
@@ -110,21 +110,21 @@ pub fn side(m: &Value, first: &str, then: &str) -> &'static str {
     let s = m[first].as_str().or(m[then].as_str()).unwrap_or("").to_lowercase();
     if s.contains("long") || s.contains("buy") { "long" } else if s.contains("short") || s.contains("sell") { "short" } else { "?" }
 }
-/// 비었거나 0 인 것을 건너뛰고 첫 값.
+/// The first value that is neither empty nor 0.
 pub fn first<'a>(m: &'a Value, keys: &[&str]) -> &'a Value { keys.iter().map(|k| &m[k]).find(|v| !v.is_null() && *v != "" && v.as_f64() != Some(0.0)).unwrap_or(&Value::Null) }
-/// 원장의 시각(UTC, 소수 초가 붙기도 한다) → 2026-12-26T01:02:03Z
+/// A time of the ledger (UTC, sometimes with decimals) → 2026-12-26T01:02:03Z
 pub fn at_z(v: &Value) -> Value { v.as_str().filter(|s| !s.is_empty()).map_or(Value::Null, |s| json!(format!("{}Z", s.get(..19).unwrap_or(s).replacen(' ', "T", 1)))) }
 
-/// 지갑을 가른 뒤의 코인 실현 거래, 청산 순.
+/// Realized coin trades since the wallets were split, by time of closing.
 pub fn trades(c: &Connection) -> Res<Vec<Map<String, Value>>> { rows(c, &format!("SELECT engine, symbol, opened_at, closed_at, size_usd, pnl_usd, metadata FROM trades WHERE closed_at >= ? AND {REAL} ORDER BY closed_at"), [SINCE]) }
 
-/// 끝난 주문이 아닌데 결과를 모르는 것. 엔진이 살아 있을 때의 줄만 믿는다(멈춘 엔진의 줄은 옛 그림이다).
+/// Orders that are not finished and whose result is unknown. Only rows of a living engine are believed (those of a stopped one are an old picture).
 pub fn unknown_orders(c: &Connection, alive: impl Fn(&str) -> bool) -> Res<Vec<Value>> {
     if !has(c, "orders")? { return Ok(vec![]) }
     Ok(rows(c, "SELECT engine, symbol, side, purpose, state, sent_at FROM orders WHERE state IN ('unknown', 'partial')", [])?.into_iter().filter(|r| r["engine"].as_str().is_some_and(&alive)).map(Value::Object).collect())
 }
 
-/// 배치 목록의 한 줄. aux = 주식 엔진(장부가 원장 밖, state = 상태 파일).
+/// One row of the roster. aux = a stock engine (its book is outside the ledger, state = the state file).
 pub struct Seat { pub engine: String, pub strategy: String, pub label: String, pub aux: bool, pub ok: bool, pub state: Option<PathBuf>, pub legs: Value }
 pub fn roster(cx: &Ctx, c: &Connection) -> Res<Vec<Seat>> {
     if !has(c, "deploy_roster")? { return Ok(vec![]) }
@@ -133,7 +133,7 @@ pub fn roster(cx: &Ctx, c: &Connection) -> Res<Vec<Seat>> {
         let (engine, aux, mut group) = (s(r, "engine_name"), r["aux"] == 1, s(r, "group_label"));
         if group.is_empty() { group = s(r, "strategy") }
         let label = if aux { group } else { label(&engine, &group) };
-        // 다리를 못 읽은 엔진의 보유는 노출 표에서 '모름'으로 따로 센다
+        // Holdings of an engine whose legs cannot be read are counted apart as 'unknown' in the exposure table
         Seat { label, aux, strategy: s(r, "strategy"), ok: r["status"] == "ok", legs: serde_json::from_str(&s(r, "legs")).unwrap_or(Value::Null), state: r["state_path"].as_str().filter(|p| !p.is_empty()).map(|p| cx.root.join(p)), engine }
     }).collect())
 }
@@ -141,23 +141,23 @@ pub fn roster(cx: &Ctx, c: &Connection) -> Res<Vec<Seat>> {
 const RETIRED: [&str; 1] = ["stable_kimp_upbit_usdt_"];
 /// A retired engine — its rows are hedge rows (the engine detail's `hedge` flag).
 pub fn retired(engine: &str) -> bool { RETIRED.iter().any(|p| engine.starts_with(p)) }
-/// 엔진 이름 → 화면에 적는 이름. 묶음 이름 뒤에, 엔진 이름에서 전략·거래소 부분을 뗀 꼬리를 붙인다.
+/// Engine name → the name on the screen. After the group's name comes what is left of the engine name without strategy and exchange.
 pub fn label(engine: &str, group: &str) -> String {
     let tail = at_engines::registry::strategies().iter().map(|s| s.prefix).filter(|p| !p.is_empty()).chain(RETIRED).find_map(|p| engine.strip_prefix(p)).unwrap_or(engine);
     let tail = tail.replace('_', " ").to_uppercase();
     match tail.as_str() { "MULTI 1D" | "EVENT 1D" | "US" | "1D" | "" => group.into(), t => match t.strip_suffix(" NORMAL") { Some(t) => format!("{group} {t} (normal)"), None => format!("{group} {t}") } }
 }
-/// 목록에 없는 엔진은 이름 그대로.
+/// An engine not on the list keeps its name.
 pub fn label_of(seats: &[Seat], engine: &str) -> String { seats.iter().find(|s| s.engine == engine).map_or(engine.into(), |s| s.label.clone()) }
 
-/// 1분 넘게 안 바뀐 상태는 낡은 것(stale) — 옛 값을 지금 값처럼 보이지 않게. 적은 시각을 모르는 것도 낡은 것이다.
+/// A state unchanged for over a minute is stale — so that old values do not look like present ones. An unknown time of writing is stale too.
 pub fn aged(cx: &Ctx, mut d: Value) -> Value {
     let age = d["now"].as_f64().map(|t| cx.now() - t);
     d["age_s"] = json!(age.map(|a| (a * 10.0).round() / 10.0));
     d["stale"] = json!(age.is_none_or(|a| a > 60.0));
     d
 }
-/// 매매 프로그램이 쓰는 엔진별 상태. 못 읽은 파일도 그 엔진의 줄로 남는다(멈춤 + 까닭) — 빠지면 '문제 없음'으로 보인다.
+/// The state per engine that the trading program writes. A file that cannot be read stays as that engine's row (stopped + the reason) — left out, it would look like 'no problem'.
 pub fn status(cx: &Ctx) -> Res<BTreeMap<String, Value>> {
     Ok(files(&cx.root.join("data/rust"), ".status.json")?.iter().filter_map(|p| {
         let broken = |e: String| json!({"engine": name(p).trim_end_matches(".status.json"), "fault": e});
@@ -185,7 +185,7 @@ pub fn judge_ran(cx: &Ctx, e: &str) -> bool {
 pub fn traded(cx: &Ctx) -> Res<bool> {
     Ok(one(&main_db(cx)?, "SELECT EXISTS (SELECT 1 FROM trades WHERE trade_type NOT IN ('floor', 'floor_anchor')) + EXISTS (SELECT 1 FROM open_positions)", [])?.as_i64().ok_or("could not read the ledger")? > 0)
 }
-/// (엔진 → 명세, 못 읽은 명세 이름들)
+/// (engine → spec, names of specs that could not be read)
 pub fn specs(cx: &Ctx) -> (BTreeMap<String, Value>, Vec<String>) {
     let (mut ok, mut lost) = (BTreeMap::new(), vec![]);
     let l = files(&cx.root.join("data/rust"), ".spec.json").unwrap_or_else(|e| { lost.push(e); vec![] });
@@ -195,22 +195,22 @@ pub fn specs(cx: &Ctx) -> (BTreeMap<String, Value>, Vec<String>) {
     }
     (ok, lost)
 }
-/// 코인 자본 = 시작 자본 + 원장의 모든 손익. 시작 자본은 코인 엔진(account 가 없는 것)의 명세에 있다.
+/// Coin capital = starting capital + every profit and loss in the ledger. The starting capital is in the specs of the coin engines (those without account).
 pub fn capital(cx: &Ctx, c: &Connection) -> Res<f64> {
     let (all, lost) = specs(cx);
     let start = all.values().filter(|s| s["account"].is_null()).find_map(|s| s["initial_capital"].as_f64()).ok_or_else(|| if lost.is_empty() { "no engine specs".into() } else { format!("could not read engine specs: {}", lost.join(", ")) })?;
     Ok(start + one(c, "SELECT COALESCE(SUM(pnl_usd), 0.0) FROM trades", [])?.as_f64().ok_or("the P&L sum of the ledger is not a number")?)
 }
 
-/// 주식 상태 파일. 아직 없으면(거래 전) 빈 것, 있는데 못 읽거나 엔진이 늘 적는 칸이 빠졌으면 오류 — '보유 없음'이라 하지 않는다.
+/// Stock state file. Not there yet (before a trade) = empty; there but unreadable, or lacking a field the engine always writes = an error — never 'nothing held'.
 pub fn stock_state(p: Option<&PathBuf>) -> Res<Value> {
     let Some(s) = p.map(|p| json_file(p)).transpose().map_err(|_| "could not read the stock status file")?.flatten() else { return Ok(json!({})) };
     let all = |k: &str, f: fn(&Value) -> bool| s[k].as_array().is_some_and(|l| l.iter().all(f));
     let whole = s["initial_capital"].is_number() && s["shares"].as_object().is_some_and(|m| m.values().all(Value::is_number)) && all("equity_curve", |p| p[0].is_string() && p[1].is_number()) && all("trades", |t| t["ticker"].is_string() && t["price"].is_number() && t["delta_usd"].is_number());
     if whole { Ok(s) } else { Err("the stock status file lacks a field".into()) }
 }
-const OLD_CLOSE_S: f64 = 7.0 * 86_400.0;      // 가장 긴 연휴를 넘겨도 일주일 안에는 새 종가가 온다
-/// 주식의 마지막 일봉 종가. 이름은 상태 파일에서 온다 — 경로가 되지 않게 글자를 거른다.
+const OLD_CLOSE_S: f64 = 7.0 * 86_400.0;      // even across the longest holiday a new close comes within a week
+/// Last daily close of a stock. The name comes from the state file — its characters are filtered so that it cannot become a path.
 pub fn last_close(cx: &Ctx, sym: &str) -> Res<f64> {
     if !sym.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)) { return Err("odd symbol name".into()) }
     let p = cx.root.join(format!("data/ohlcv/{sym}_1d.parquet"));
@@ -219,19 +219,19 @@ pub fn last_close(cx: &Ctx, sym: &str) -> Res<f64> {
     if day < cx.ago(OLD_CLOSE_S)[..10].to_string() { return Err(format!("the close stopped at {day}")) }
     if px > 0.0 && px.is_finite() { Ok(px) } else { Err(format!("odd close ({px})")) }
 }
-/// 포지션 번호 → 실제로 거래한 종목(주문 줄의 것 — 현물과 무기한이 다르다)의 지금가. 종목은 아는데 값을 못 받으면 까닭, 주문 줄이 없으면 빠진다.
+/// Position number → price now of the symbol really traded (from the order row — spot and perpetual differ). When the symbol is known but no price comes, the reason; without an order row it is left out.
 pub fn prices(cx: &Ctx, c: &Connection, pids: &[Value]) -> Res<HashMap<String, Res<f64>>> {
     if !has(c, "orders")? { return Ok(HashMap::new()) }
     let mut inst = vec![];
     for p in pids.iter().filter_map(Value::as_str) { if let Some(i) = one(c, "SELECT instrument_id FROM orders WHERE position_id = ? AND purpose = 'open' ORDER BY rowid DESC LIMIT 1", [p])?.as_str() { inst.push((p.to_string(), i.to_string())) } }
     Ok(each(&inst, |(p, i)| (p.clone(), cx.price(i))).into_iter().collect())
 }
-/// 마지막 결산 요약(reports/settlement/<날짜>.json). 아직 없으면 null.
+/// Summary of the last settlement (reports/settlement/<date>.json). null when there is none yet.
 pub fn settlement(cx: &Ctx) -> Res<Value> {
     let Some(p) = files(&cx.root.join("reports/settlement"), ".json")?.pop() else { return Ok(Value::Null) };
     json_file(&p)?.filter(|v| v["engines"].is_array()).ok_or_else(|| format!("settlement {} has no engine list", name(&p)))
 }
-/// 판단 장부 하나: (판단, 사건, 상태).
+/// One judgement ledger: (judgements, events, state).
 pub fn book(cx: &Ctx, e: &str) -> Res<(Vec<Value>, Vec<Value>, Value)> {
     let dir = cx.root.join("data").join(e);
     let st = dir.join("state.json");
@@ -240,7 +240,7 @@ pub fn book(cx: &Ctx, e: &str) -> Res<(Vec<Value>, Vec<Value>, Value)> {
     Ok((lines(&dir.join("judgments.jsonl"))?, lines(&dir.join("events.jsonl"))?, state))
 }
 
-/// 줄마다 JSON 하나인 파일. 쓰는 중이라 깨진 끝 줄 하나는 버리고, 가운데가 깨졌으면 오류.
+/// A file with one JSON per line. One broken last line (being written) is dropped, a broken one in the middle is an error.
 pub fn lines(p: &Path) -> Res<Vec<Value>> {
     let t = match std::fs::read_to_string(p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(_) => return Err(format!("could not read {}", name(p))) };      // the reason is cut down to the file name (so that no ledger text mixes in)
     let l: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();

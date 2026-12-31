@@ -1,4 +1,4 @@
-//! at-web serve --root <폴더> [--port 8000] [--bind 127.0.0.1] [--md http://marketdata:8090] [--read-only false]
+//! at-web serve --root <folder> [--port 8000] [--bind 127.0.0.1] [--md http://marketdata:8090] [--read-only false]
 use at_data::httpd::serve;
 use at_web::{ctx::Ctx, route};
 use std::collections::HashMap;

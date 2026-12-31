@@ -1,5 +1,5 @@
-//! 주식·ETF 일봉·배당·분할(나라마다 다른 것은 venue::Stocks, 출처마다 다른 것은 source::Source 가 답한다) — 출처의 답 하나에서 두 가지를 만든다: ① 주식 엔진이 읽는 파일 {종목}_1d·_div.parquet(배당·분할 조정가 + 단위) ② 시세 저장소의 원가격 봉과 배당·분할 기록.
-//! 하나로 합치기 전 = core/equity_data.py + exec/equity_venue.refresh(①)와 core/marketdata/equity.py(②), 둘 다 yfinance.
+//! Daily bars, dividends and splits of stocks and ETFs (venue::Stocks answers what differs by country, source::Source what differs by source) — one answer of the source makes two things: ① the files the stock engines read, {symbol}_1d and _div.parquet (prices adjusted for dividends and splits + unit) ② the raw-price bars and the dividend and split records of the quote store.
+//! In the Python days these were two modules, one for ① and one for ②, both on yfinance.
 use crate::{calendar::{self as cal, Calendar}, gate, query::Action, store::{parquet, put, Added, Row, Series, Writer}, venue::Stocks};
 use arrow_array::{ArrayRef, Float64Array, Int64Array, TimestampNanosecondArray};
 use at_core::fill::py_naive_str;
@@ -10,18 +10,18 @@ use std::sync::Arc;
 
 const DAY_NS: i64 = cal::DAY_MS * 1_000_000;
 
-/// 하루치. 출처의 값 = 지금 주식 수 기준(분할 반영, 배당 미반영), adj = 배당까지 조정한 종가. 없는 값 = NaN·None(0 이 아니다).
+/// One day. The source's values = in today's number of shares (splits applied, dividends not), adj = the close adjusted for dividends too. Missing = NaN or None (not 0).
 #[derive(Clone, Debug)]
 pub struct Day { pub day: i64, pub open: f64, pub high: f64, pub low: f64, pub close: f64, pub adj: f64, pub volume: Option<i64> }
-/// 날짜순. 배당·분할은 하루에 하나로 모은 것(배당 = 합, 분할 = 곱).
+/// By date. Dividends and splits are gathered to one per day (dividends = sum, splits = product).
 #[derive(Clone, Debug, Default)]
 pub struct Daily { pub days: Vec<Day>, pub dividends: Vec<(i64, f64)>, pub splits: Vec<(i64, f64)> }
 
 impl Daily {
-    /// 이 답의 가격 단위 = 지금까지 분할 배율의 곱. 가격과 같은 파일에 적어야 지갑이 둘을 어긋나게 읽지 않는다(맞추는 곳 = rust/at-engines/src/equity.rs rebase).
+    /// The price unit of this answer = the product of all split ratios so far. It must be in the same file as the prices, or the wallet could read the two out of step (matched in rust/at-engines/src/equity.rs rebase).
     pub fn unit(&self) -> f64 { self.splits.iter().map(|x| x.1).product() }
 
-    /// 엔진 파일의 봉: 확정된 날까지, 종가 있는 날만. 시가·고가·저가도 종가와 같은 비율로 조정. 시가 0 = 없는 값(그대로 두면 시가 청산이 0 원 체결이 된다). A bar the store has given up is left out here too: both hold the same days.
+    /// Bars of the engine file: up to the last final day, only days with a close. Open, high and low are adjusted by the same ratio as the close. An open of 0 = missing (left as it is, an exit at the open would fill at 0). A bar the store has given up is left out here too: both hold the same days.
     fn adjusted(&self, c: &dyn Calendar, now_ms: i64) -> Vec<Day> {
         let last = c.last_done(now_ms);
         self.days.iter().filter(|d| d.day <= last && d.adj > 0.0 && d.close > 0.0 && !given_up(c, d, now_ms)).map(|d| {
@@ -30,7 +30,7 @@ impl Daily {
         }).collect()
     }
 
-    /// 저장소의 봉: 분할을 되돌린 진짜 원가격(그 날 뒤에 있었던 분할의 곱), 거래소가 연 날만, 확정된 것만, since(ms) 부터.
+    /// Bars of the store: the true raw prices with splits undone (times the splits after that day), only days the exchange was open, only final ones, from since (ms).
     pub fn raw(&self, s: &dyn Stocks, since: i64, now_ms: i64) -> Res<(Vec<Row>, Vec<Action>)> {
         let c = s.calendar();
         let bar = |d: i64| self.days.binary_search_by_key(&d, |x| x.day).is_ok() || self.days.last().is_none_or(|x| x.day < d);
@@ -39,7 +39,7 @@ impl Daily {
         let (mut rows, mut acts, last) = (vec![], vec![], c.last_done(now_ms));
         for d in self.days.iter().filter(|d| d.day <= last) {
             let Some((t, _)) = c.session(d.day).filter(|x| x.0 >= since) else { continue };
-            if [d.open, d.high, d.low, d.close].iter().all(|x| x.is_nan()) { continue }      // 빈 줄 = 받지 못한 봉. 일부만 빈 줄은 관문이 막는다
+            if [d.open, d.high, d.low, d.close].iter().all(|x| x.is_nan()) { continue }      // an empty row = a bar we did not get. A partly empty row is stopped by the gate
             let k: f64 = self.splits.iter().filter(|x| x.0 > d.day).map(|x| x.1).product();
             rows.push(Row { open_time: t, open: d.open * k, high: d.high * k, low: d.low * k, close: d.close * k, base_vol: d.volume.map_or(f64::NAN, |v| v as f64 / k), quote_vol: None, source: s.source().mark().into(), ingested_at: now_ms, gate_version: 0, flag: 0 });
             let a = Action { open_time: t, dividend: at(&self.dividends, d.day), split: at(&self.splits, d.day) };
@@ -55,7 +55,7 @@ impl Daily {
     }
 }
 
-/// 엔진 파일 둘을 새 답으로 통째로 바꾼다(섞지 않는다 — 한 파일의 가격은 모두 같은 단위여야 한다). 옛 파일과 이어지지 않으면 아무것도 쓰지 않고 오류. 반환 = 일봉 수.
+/// Replaces both engine files whole with the new answer (never mixed — all prices of one file must share one unit). If it does not join up with the old file, nothing is written and it is an error. Returns the number of daily bars.
 pub fn write_files(c: &dyn Calendar, dir: &Path, sym: &str, y: &Daily, now_ms: i64) -> Res<usize> {
     let rows = y.adjusted(c, now_ms);
     if rows.is_empty() { return Err(format!("{sym}: the answer has no finished daily bar")) }
@@ -70,7 +70,7 @@ pub fn write_files(c: &dyn Calendar, dir: &Path, sym: &str, y: &Daily, now_ms: i
             lost.retain(|d| !bad.contains(*d));
         }
         if let Some(d) = lost.first() { return Err(format!("{sym}: {} old days are missing from the answer ({d} and others) — not mixed, the old file stays as it is. If this goes on, delete the file and fetch it anew", lost.len())) }
-        // 가격이 바뀐 배율 = 단위가 바뀐 배율이어야 한다: 분할 기록이 빠진 답이나 가격만 먼저 분할된 답을 쓰면 지갑이 반 토막 난다. 배당 조정은 며칠에 이만큼 바뀌지 않는다
+        // The ratio by which prices changed must be the ratio by which the unit changed: writing an answer with a split record missing, or with only the prices split, would halve the wallet. Dividend adjustment does not move this much in a few days
         if let (Some(u), Some((d, (_, c)))) = (unit, old.iter().rev().find(|x| new.contains_key(&x.0))) {
             let gap = c / new[d] / (y.unit() / u);
             if !(0.87..1.15).contains(&gap) { return Err(format!("{sym}: the close of {d} is off from the old file ({gap:.3}x) — the split record (unit {u} → {}) and the prices of this answer do not fit together, the old file stays as it is", y.unit())) }
@@ -82,21 +82,21 @@ pub fn write_files(c: &dyn Calendar, dir: &Path, sym: &str, y: &Daily, now_ms: i
         ("open_time", day(rows.iter().map(|r| r.day).collect())), ("open", f(|r| r.open)), ("high", f(|r| r.high)), ("low", f(|r| r.low)), ("close", f(|r| r.close)),
         ("volume", Arc::new(rows.iter().map(|r| r.volume).collect::<Int64Array>())), ("unit", Arc::new(Float64Array::from(vec![y.unit(); rows.len()]))),
     ])?;
-    if !y.dividends.is_empty() {      // 배당이 먼저: 가격 파일에 그날이 보이면 배당도 이미 와 있다(day.rs 가 가격 파일을 보고 진행시킨다)
+    if !y.dividends.is_empty() {      // dividends first: once the price file shows the day, the dividend is already there (day.rs lets the engine go on when it sees the price file)
         put(&dir.join(format!("{sym}_div.parquet")), &parquet(vec![("ex_date", day(y.dividends.iter().map(|x| x.0).collect())), ("amount", Arc::new(Float64Array::from_iter_values(y.dividends.iter().map(|x| x.1))))])?)?;
     }
     put(&p, &b)?;
     Ok(rows.len())
 }
 
-/// store 가 한 번에 쓰는 봉 수. 일봉 하나가 파일 하나라 첫 등록(10년 치)을 통째로 쓰면 그 20여 초 동안 다른 시리즈의 새 봉이 저장을 기다린다(12-26 전환 때 실측).
+/// How many bars store writes at a time. One daily bar is one file, so writing a first registration (10 years) whole would keep the new bars of other series waiting for those 20-odd seconds (measured at the 12-26 switch).
 pub const PART: usize = 60;
 /// A malformed bar this old is not going to be corrected by the source: it is left out and reported, so that it does not hold back every bar after it. A newer one (a source can leave a close empty for hours) may still be: the days before it are stored now, the gate refuses the rest until it is whole.
 const GIVEN_UP_MS: i64 = 30 * cal::DAY_MS;
 fn given_up(c: &dyn Calendar, d: &Day, now_ms: i64) -> bool {
     c.session(d.day).map_or(d.day * cal::DAY_MS, |x| x.0) < now_ms - GIVEN_UP_MS && gate::malformed([d.open, d.high, d.low, d.close], d.volume.map_or(f64::NAN, |v| v as f64)).is_some()
 }
-/// 저장소에 아직 없는 확정 봉과 그 구간의 배당·분할을 오래된 것부터 PART 개까지 넣는다(added == PART 면 더 있을 수 있다). seed(ms) = 저장소가 비었을 때 시작.
+/// Puts in final bars the store does not have yet, with the dividends and splits of that span, oldest first, up to PART (added == PART means there may be more). seed (ms) = where to start when the store is empty.
 pub fn store(w: &mut Writer, s: &Series, y: &Daily, seed: i64, now_ms: i64) -> Res<Added> {
     let since = w.last(s)?.map_or(seed, |r| r.open_time + 1);
     let (mut rows, mut acts) = y.raw(stocks(s)?, since, now_ms).map_err(|e| format!("{}: {e}", s.key))?;
@@ -114,7 +114,7 @@ pub fn store(w: &mut Writer, s: &Series, y: &Daily, seed: i64, now_ms: i64) -> R
 }
 
 fn stocks(s: &Series) -> Res<&'static dyn Stocks> { s.stocks().ok_or_else(|| format!("{}: not a stock series", s.key)) }
-/// 답 하나를 엔진 파일(files = 폴더)과 저장소에 함께 쓴다. 한쪽이 막혀도 다른 쪽은 쓴다 — 저장소의 관문이 막은 봉 때문에 주식 엔진이 멈추지 않게, 그 반대도.
+/// Writes one answer to the engine files (files = folder) and to the store. When one is blocked the other is still written — so that a bar stopped by the store's gate does not stop the stock engines, nor the other way round.
 pub fn keep(w: &mut Writer, s: &Series, files: Option<&Path>, sym: &str, y: &Daily, seed: i64, now_ms: i64) -> (Res<usize>, Res<Added>) {
     (files.map_or(Ok(0), |d| write_files(stocks(s)?.calendar(), d, sym, y, now_ms)), store(w, s, y, seed, now_ms))
 }

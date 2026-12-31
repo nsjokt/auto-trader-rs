@@ -1,6 +1,6 @@
-//! 재생 자료 받기 — `at-bot replay` 가 읽는 파일(봉·펀딩·1분봉·환율·상장 목록)을 지금까지 채운다. 대조 감시와 결산이 부른다. scripts/replay_data.py · sync_minutes.py · fetch_*.py 에서 옮김.
-//! 재생 전에 멈추는 검사는 명세를 만들 때 한다(at-engines/src/inputs.rs). 여기는 빠진 구간만 받고, 못 받은 까닭을 돌려준다.
-//! 1분봉은 묶음 파일(data.binance.vision) 대신 같은 값을 주는 봉 API 로만 받는다 — 하루 늦은 묶음과 그 뒤를 잇는 두 길이 하나가 된다.
+//! Fetches replay data — fills the files `at-bot replay` reads (bars, funding, 1m bars, exchange rate, listing list) up to now. Called by the parity watch and the settlement. Brought over from the old Python fetchers.
+//! The checks that stop a replay are made when the spec is made (at-engines/src/inputs.rs). Here only missing spans are fetched, and the reason is returned for what did not come.
+//! 1m bars come only from the bar API, which gives the same values as the bundle files (data.binance.vision) — one way instead of a bundle a day late plus a second way for what follows it.
 use crate::web::{json, num, Get};
 use crate::Res;
 use arrow_array::{new_null_array, ArrayRef, Float32Array, Float64Array, Int32Array, Int64Array, RecordBatch, StringArray, TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray, UInt32Array};
@@ -18,9 +18,9 @@ use std::time::{Duration, SystemTime};
 const MIN: i64 = 60_000;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
-/// 이보다 긴 빈칸만 '없음'으로 본다(inputs.rs 의 '빠진 분 5개'와 같게).
+/// Only a hole longer than this counts as 'missing' (same as the '5 missing minutes' of inputs.rs).
 const HOLE: i64 = 5 * MIN;
-/// 이보다 오래된 안쪽 빈칸은 거래소가 쉰 분이다 — 매번 다시 묻지 않는다.
+/// An inner hole older than this is time the exchange was down — it is not asked for again every time.
 const HOLE_BACK: i64 = 45 * DAY;
 const SPOT: &str = "https://api.binance.com/api/v3";
 const PERP: &str = "https://fapi.binance.com/fapi/v1";
@@ -29,13 +29,13 @@ const PERP: &str = "https://fapi.binance.com/fapi/v1";
 #[path = "private/listing_data.rs"]
 mod listing_data;
 
-/// 새 줄: 시각(ms)과 열들. sym = 글자 열 symbol 에 적을 값.
+/// New rows: times (ms) and columns. sym = the value for the text column `symbol`.
 #[derive(Default)]
 pub struct Rows { pub t: Vec<i64>, pub cols: Vec<(&'static str, Vec<f64>)>, pub sym: String }
 impl Rows {
     fn new(names: &[&'static str]) -> Rows { Rows { cols: names.iter().map(|n| (*n, vec![])).collect(), ..Default::default() } }
     fn push(&mut self, t: i64, v: &[f64]) { self.t.push(t); for (c, x) in self.cols.iter_mut().zip(v) { c.1.push(*x) } }
-    /// 시각이 맞는 줄만 남긴다.
+    /// Keeps only rows whose time fits.
     fn only(&mut self, f: impl Fn(i64) -> bool) {
         let keep: Vec<bool> = self.t.iter().map(|t| f(*t)).collect();
         for c in &mut self.cols { let mut k = keep.iter(); c.1.retain(|_| *k.next().unwrap()) }
@@ -71,8 +71,8 @@ fn column(f: &Field, tcol: &str, r: &Rows) -> Res<ArrayRef> {
     })
 }
 
-/// 새 줄을 파일에 합친다: 같은 시각은 새 줄이 이긴다(진행 중이던 봉이 닫힌 값으로), 시각순, 파일에 있던 열은 모두 남는다(새 줄에 없는 열은 빈 값). 새 줄이 없으면 그대로 둔다. utc = 새 파일의 시각 열에 시간대를 적나(1분봉 파일).
-/// 옛 파일을 못 읽으면 오류 — 짧은 새 자료로 긴 이력을 덮지 않는다.
+/// Merges new rows into the file: at the same time the new row wins (a running bar becomes the closed one), by time, every column of the file stays (empty where the new rows do not have it). No new rows = left as it is. utc = does the time column of a new file carry a zone (1m bar files)?
+/// An old file that cannot be read is an error — a long history is not overwritten with short new data.
 pub fn merge(p: &Path, tcol: &str, new: &Rows, utc: bool) -> Res<usize> {
     if new.t.is_empty() { return Ok(0) }
     let e = |x: &dyn std::fmt::Display| format!("{}: {x}", p.display());
@@ -88,7 +88,7 @@ pub fn merge(p: &Path, tcol: &str, new: &Rows, utc: bool) -> Res<usize> {
     let mut t: Vec<i64> = if before > 0 { read_cols(p, &[tcol])?.remove(0).i()? } else { vec![] };
     t.extend(new.t.iter().map(|x| x * 1_000_000));
     let mut order: Vec<u32> = (0..t.len() as u32).collect();
-    order.sort_by_key(|i| (t[*i as usize], std::cmp::Reverse(*i)));      // 같은 시각은 뒤에 온 줄이 앞
+    order.sort_by_key(|i| (t[*i as usize], std::cmp::Reverse(*i)));      // at the same time the later row comes first
     order.dedup_by_key(|i| t[*i as usize]);
     let out = arrow_select::take::take_record_batch(&all, &UInt32Array::from(order)).map_err(|x| e(&x))?;
     let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
@@ -101,18 +101,18 @@ pub fn merge(p: &Path, tcol: &str, new: &Rows, utc: bool) -> Res<usize> {
         std::fs::rename(&tmp, p).map_err(|x| e(&x))
     };
     let r = write();
-    if r.is_err() { std::fs::remove_file(&tmp).ok(); }      // 치우기까지 안 되어도 알릴 것은 쓰기 오류다
+    if r.is_err() { std::fs::remove_file(&tmp).ok(); }      // even if this fails too, the thing to report is the write error
     r.map(|_| new.t.len())
 }
 
-/// 받은 봉이 말이 되나: 시각이 봉 경계에 있고, 값이 모두 유한한 양수이고, 고가·저가가 시가·종가를 감싼다. 하나라도 아니면 그 묶음을 저장하지 않는다.
+/// Do the bars make sense: times on bar boundaries, all values finite and positive, high and low enclosing open and close. If even one does not, the batch is not stored.
 fn sane(what: &str, r: Rows, step: i64) -> Res<Rows> {
     let v = |i: usize, k: usize| r.cols[k].1[i];
     let ok = |i: usize| r.t[i] % step == 0 && (0..4).all(|k| v(i, k).is_finite() && v(i, k) > 0.0) && v(i, 1) >= v(i, 0).max(v(i, 3)) && v(i, 2) <= v(i, 0).min(v(i, 3)) && v(i, 4) >= 0.0;
     match (0..r.t.len()).find(|i| !ok(*i)) { Some(i) => Err(format!("{what}: odd bar {} {:?}", stamp(r.t[i]), (0..5).map(|k| v(i, k)).collect::<Vec<_>>())), None => Ok(r) }
 }
 fn stamp(ms: i64) -> String { iso_naive(ms * 1000)[..16].replace('T', " ") }
-/// 받은 뒤의 검사 — 파일의 마지막 시각이 want 까지 왔나. 답이 200 이어도 비었거나 짧으면 여기서 걸린다.
+/// The check after fetching — did the last time in the file reach `want`? A 200 that was empty or short is caught here.
 fn reached(p: &Path, tcol: &str, want: i64) -> Res<()> {
     match times(p, tcol)?.last() {
         None => Err("not one row".into()),
@@ -121,7 +121,7 @@ fn reached(p: &Path, tcol: &str, want: i64) -> Res<()> {
     }
 }
 
-/// 파일의 시각들(ms, 시각순). 없으면 빈 목록.
+/// The times of a file (ms, in order). No file = an empty list.
 fn times(p: &Path, tcol: &str) -> Res<Vec<i64>> {
     if !p.exists() { return Ok(vec![]) }
     let mut t: Vec<i64> = read_cols(p, &[tcol])?.remove(0).i()?.into_iter().map(|t| t.div_euclid(1_000_000)).collect();
@@ -132,10 +132,10 @@ fn times(p: &Path, tcol: &str) -> Res<Vec<i64>> {
 pub struct Src<'a> { pub data: &'a Path, pub now: i64, pub get: Get<'a>, pub pause: Duration }
 
 impl Src<'_> {
-    /// 거래소 한도를 운영 프로그램들과 같은 IP 로 나눠 쓴다 — 요청마다 쉰다.
+    /// The exchange's limit is shared with the operating programs on the same IP — it rests at every request.
     fn ask(&self, url: &str) -> Res<Value> { std::thread::sleep(self.pause); json(self.get, url) }
 
-    /// 바이낸스 봉 [a, b)(ms). 상장 전부터 물으면 상장한 봉부터 온다.
+    /// Binance bars [a, b) (ms). Asked for from before the listing, they start at the first bar listed.
     fn binance(&self, api: &str, sym: &str, iv: &str, step: i64, a: i64, b: i64) -> Res<Rows> {
         let mut r = Rows::new(&["open", "high", "low", "close", "volume", "close_time", "quote_volume", "trades", "taker_buy_base", "taker_buy_quote"]);
         let mut cur = a;
@@ -151,7 +151,7 @@ impl Src<'_> {
         }
         sane(&format!("Binance {sym} {iv}"), r, step)
     }
-    /// 업비트 unit 분봉(1440 = 일봉)을 to(ms, 빼고)에서 뒤로 a(ms)까지.
+    /// Upbit bars of `unit` minutes (1440 = daily) from `to` (ms, excluded) back to a (ms).
     fn upbit(&self, coin: &str, unit: i64, a: i64, mut to: i64) -> Res<Rows> {
         let mut r = Rows::new(&["open", "high", "low", "close", "volume"]);
         let kind = if unit == 1440 { "days".to_string() } else { format!("minutes/{unit}") };
@@ -169,7 +169,7 @@ impl Src<'_> {
         }
         sane(&format!("Upbit {coin} {unit}m"), r, unit * MIN)
     }
-    /// OKX 무기한 봉을 뒤에서부터 a(ms)까지. 거래량 = 계약 수(파일이 그렇다).
+    /// OKX perpetual bars, from the end back to a (ms). Volume = contracts (as in the file).
     fn okx(&self, coin: &str, bar: &str, step: i64, a: i64) -> Res<Rows> {
         let mut r = Rows::new(&["open", "high", "low", "close", "volume", "close_time"]);
         let mut to = i64::MAX;
@@ -186,7 +186,7 @@ impl Src<'_> {
         sane(&format!("OKX {coin} {bar}"), r, step)
     }
 
-    /// Bybit 무기한 봉을 뒤에서부터 a(ms)까지.
+    /// Bybit perpetual bars, from the end back to a (ms).
     fn bybit(&self, coin: &str, iv: &str, step: i64, a: i64, b: i64) -> Res<Rows> {
         let (mut r, mut to) = (Rows::new(&["open", "high", "low", "close", "volume", "turnover", "close_time"]), b - 1);
         while to >= a {
@@ -210,13 +210,13 @@ impl Src<'_> {
             match r.t.last() { Some(t) if !rows.is_empty() && *t <= to => to = *t - 1, _ => break }
         }
         if last > 0 && r.t.iter().min().is_none_or(|t| *t > last) { return Err(format!("Bybit {coin} funding: does not reach back to the saved end ({})", stamp(last))) }      // an empty answer for a page in the middle
-        r.only(|t| t > last);      // 한 번에 200개라 앞이 넘친다
+        r.only(|t| t > last);      // 200 at a time, so there are too many at the front
         merge(p, "timestamp", &r, false)?;
         self.paid(p)
     }
 
-    /// 후보 시험(at-lab)이 읽는 파일 하나를 지금까지 — 이름이 거래소·종목·주기를 말한다(at-lab/src/data.rs file). 있는 파일만 잇는다. 닫힌 봉만 저장한다.
-    /// 반환 = 이미 저장돼 있던 봉 가운데 거래소 값과 달라 바꾼 것(시각 ms, 마지막 봉은 덜 찬 채 저장되던 자리라 뺀다). 수집 때의 덜 찬 봉이 굳어 있던 일이 있었다(11-22 OKX 461개).
+    /// One file that the candidate test (at-lab) reads, up to now — its name tells exchange, symbol and interval (at-lab/src/data.rs file). Only files that exist are extended. Only closed bars are stored.
+    /// Returns the stored bars that differed from the exchange and were changed (times in ms; the last bar is left out because it used to be stored unfinished). Unfinished bars had once been frozen in when collected (11-22, 461 bars of OKX).
     pub fn file(&self, f: &str) -> Res<Vec<i64>> {
         let (p, stem) = (self.data.join(f), f.strip_suffix(".parquet").ok_or_else(|| format!("{f}: not a bar file"))?);
         if !p.exists() { return Err(format!("{f}: a file that does not exist is not extended")) }
@@ -249,10 +249,10 @@ impl Src<'_> {
         Ok(old.into_iter().filter(|(t, x)| Some(*t) != last && new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect())
     }
 
-    /// 봉 파일 하나를 지금까지: 방금 닫힌 봉이 그 봉이 닫힌 뒤에 저장돼 있으면 그대로, 아니면 마지막 봉의 이틀 앞부터(없는 파일은 days 일).
+    /// One bar file up to now: if the bar that has just closed is there and was saved after its close, leave it; otherwise from two days before the last bar (a missing file: `days` days).
     fn bars(&self, p: &Path, step: i64, days: i64, fetch: &dyn Fn(i64) -> Res<Rows>) -> Res<()> {
         let (last, closed) = (times(p, "open_time")?.last().copied(), self.now.div_euclid(step) * step);
-        let saved = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);      // 저장한 때를 모르면 0 = 다시 받는다
+        let saved = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);      // 0 when the time of saving is unknown = fetch again
         if last.is_some_and(|l| l >= closed || l == closed - step && saved >= closed) { return Ok(()) }
         merge(p, "open_time", &fetch(last.map_or(self.now - days * DAY, |l| l - 2 * DAY))?, false)?;
         reached(p, "open_time", closed - step)
@@ -261,17 +261,17 @@ impl Src<'_> {
         self.bars(&self.data.join(format!("ohlcv/{coin}USDT_{iv}.parquet")), step, days, &|a| self.binance(SPOT, &format!("{coin}USDT"), iv, step, a, self.now))
     }
 
-    /// 재생은 안 읽지만 화면이 읽는 바이낸스 현물 봉(거래 화면의 장세 = 1d · 메신저 !ask = 2h). 있는 파일만 잇는다.
+    /// Binance spot bars that the replay does not read but the screens do (market state on the trade screen = 1d · messenger !ask = 2h). Only files that exist are extended.
     fn shown(&self, bad: &mut Vec<String>, coin: &str, iv: &str, step: i64) {
         if !self.data.join(format!("ohlcv/{coin}USDT_{iv}.parquet")).exists() { return }
         match self.spot(coin, iv, step, 0) { Err(e) if self.gone(coin, &e) => eprintln!("{coin} {iv}: a coin delisted from spot — there are no more bars to fetch ({e})"), r => note(bad, &format!("{coin} {iv}"), r) }
     }
-    /// 현물에서 내려간 코인인가 — 바이낸스는 없는 종목이면 -1121, 거래를 끝낸 종목이면 200 과 빈 목록(XMR, 2024-02)을 준다. 못 물었으면 아니라고 본다(= 실패로 남는다).
+    /// Is the coin gone from spot? Binance gives -1121 for an unknown symbol and 200 with an empty list for one that stopped trading (XMR, 2024-02). If it could not be asked, the answer is no (= it stays a failure).
     fn gone(&self, coin: &str, why: &str) -> bool {
         why.contains("-1121") || self.ask(&format!("{SPOT}/exchangeInfo?symbol={coin}USDT")).is_ok_and(|v| v["symbols"][0]["status"] == "BREAK")
     }
 
-    /// 바이낸스 실정산 펀딩을 마지막 기록 뒤부터(없는 파일은 days 일).
+    /// Settled Binance funding from the last record on (a missing file: `days` days).
     fn funding(&self, p: &Path, coin: &str, days: i64) -> Res<()> {
         let (mut r, mut cur) = (Rows::new(&["rate"]), times(p, "timestamp")?.last().map_or(self.now - days * DAY, |t| t + 1));
         r.sym = format!("{coin}USDT");
@@ -283,9 +283,9 @@ impl Src<'_> {
         }
         merge(p, "timestamp", &r, false).map(|_| ())
     }
-    /// 정산은 길어야 8시간마다 — 마지막 정산이 그보다 오래됐으면 덜 받은 것이다.
+    /// Funding settles at least every 8 hours — a last settlement older than that means some did not come.
     fn paid(&self, p: &Path) -> Res<()> { reached(p, "timestamp", self.now - 8 * HOUR - 10 * MIN) }
-    /// OKX 실정산 펀딩(최근 약 3개월만 준다 — 쌓아야 이력이 남는다).
+    /// Settled OKX funding (only about the last 3 months are given — a history exists only if it is gathered).
     fn okx_funding(&self, coin: &str) -> Res<()> {
         let p = self.data.join(format!("futures/OKX_{coin}USDT_funding.parquet"));
         let (last, mut r, mut after) = (times(&p, "timestamp")?.last().copied().unwrap_or(0), Rows::new(&["rate"]), String::new());
@@ -299,7 +299,7 @@ impl Src<'_> {
         self.paid(&p)
     }
 
-    /// 바이낸스 1분봉 [a, b)(ms) 가운데 빠진 구간만 — 닫힌 분까지. 받은 뒤 다시 세어 앞(whole 일 때 — 아니면 그 뒤에 상장했을 수 있다)이나 뒤가 비었으면 오류. 안쪽 빈칸은 거래소가 쉰 분이라 알리기만 한다. 재생처럼 파일을 겹쳐 읽는다: 무기한은 연구 표본(m73)이 덮은 분을 다시 받지 않는다.
+    /// Of the Binance 1m bars [a, b) (ms) only the missing spans — up to closed minutes. Counted again after fetching: a gap at the front (only with `whole` — otherwise it may have been listed later) or at the end is an error. Inner holes are minutes the exchange was down and are only told. Files are read over each other as in the replay: for perpetuals, minutes covered by the research sample (m73) are not fetched again.
     fn minutes(&self, perp: bool, coin: &str, a: i64, b: i64, whole: bool) -> Res<()> {
         let (sym, api, dirs) = (format!("{coin}USDT"), if perp { PERP } else { SPOT }, if perp { &["m73", "lev1m"][..] } else { &["spot1m"] });
         let files: Vec<PathBuf> = dirs.iter().map(|d| self.data.join(format!("{d}/k1m_{sym}.parquet"))).collect();
@@ -313,7 +313,7 @@ impl Src<'_> {
         let edge = edges()?;
         for (k, w) in edge.windows(2).enumerate() {
             let inside = k > 0 && k + 2 < edge.len();
-            // 이어진 분의 간격은 1분이다. 끝은 b 자신(그 분은 빼고)이라 한 분 모자란 것까지 정상
+            // Minutes in a row are 1 minute apart. The end is b itself (that minute excluded), so one minute short is still right
             if w[1] - w[0] - MIN <= if inside { HOLE } else { 0 } || inside && w[1] < self.now - HOLE_BACK { continue }
             merge(p, "open_time", &self.binance(api, &sym, "1m", MIN, w[0] + MIN, w[1])?, true)?;
         }
@@ -327,7 +327,7 @@ impl Src<'_> {
         Ok(())
     }
 
-    /// 바이낸스 USDT 무기한 상장 목록(상장일·상태) → futures/perp_listing.json. 재생이 무기한 없는 코인을 숏하지 않게.
+    /// List of Binance USDT perpetuals (listing day, state) → futures/perp_listing.json. So that the replay does not short a coin without a perpetual.
     pub fn perp_listing(&self) -> Res<Value> {
         let p = self.data.join("futures/perp_listing.json");
         if self.young(&p) { return at_engines::spec::read_json(&p) }
@@ -339,10 +339,10 @@ impl Src<'_> {
         crate::replace(&p, &Value::Object(m.clone()).to_string())?;
         Ok(m.into())
     }
-    /// 20시간 안에 받은 파일인가.
+    /// Was the file fetched within 20 hours?
     fn young(&self, p: &Path) -> bool { p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d < Duration::from_secs(20 * 3600))) }
 
-    /// 네이버(하나은행 고시) 달러/원 일별 종가 — 운영 김프 환율과 같은 소스. 파일의 마지막 날 일주일 앞까지.
+    /// Daily dollar/won closes from Naver (Hana Bank's posted rate) — the same source as the Korea premium in operation. From a week before the last day of the file.
     pub fn naver_fx(&self) -> Res<()> {
         let p = self.data.join("fx/NAVER_USDKRW_1d.parquet");
         if self.young(&p) { return Ok(()) }
@@ -357,10 +357,10 @@ impl Src<'_> {
             if r.t.last().is_some_and(|t| *t <= since) { break }
         }
         merge(&p, "timestamp", &r, false)?;
-        reached(&p, "timestamp", self.now - 10 * DAY)      // 고시가 없는 가장 긴 연휴보다 길게
+        reached(&p, "timestamp", self.now - 10 * DAY)      // longer than the longest holiday without a posted rate
     }
 
-    /// 그 전략을 [start, 지금](ms) 재생하는 데 필요한 자료를 모두 지금까지. 반환 = 못 받은 것(비면 다 받음). 하나가 안 되어도 나머지는 받는다.
+    /// All data needed to replay that strategy over [start, now] (ms), up to now. Returns what did not come (empty = all came). One failure does not stop the rest.
     pub fn ready(&self, cfg: &Value, strategy: &str, start: i64) -> Vec<String> {
         let st = registry::find(strategy);
         let feed = st.and_then(|x| x.feed);
@@ -377,12 +377,12 @@ impl Src<'_> {
                 }
                 for c in &coins { note(&mut bad, &format!("{c} 1-minute bars"), self.minutes(false, c, start, self.now, false)) }
             }
-            // shortcut: OKX 2시간봉만(지금 켜진 엔진 넷) — 다른 거래소·주기를 켜면 여기에 더한다
+            // shortcut: OKX 2h bars only (the four engines now on) — add here when another exchange or interval is switched on
             Some(Feed::Okx) => for c in coins {
                 note(&mut bad, &format!("{c} OKX 2h"), self.bars(&path(format!("ohlcv/OKX_{c}_USDT_SWAP_2H.parquet")), 2 * HOUR, 1500, &|a| self.okx(&c, "2H", 2 * HOUR, a)));
                 note(&mut bad, &format!("{c} OKX funding"), self.okx_funding(&c));
                 self.shown(&mut bad, &c, "2h", 2 * HOUR);
-                let small = path(format!("ohlcv/OKX_{c}_USDT_SWAP_5m.parquet"));      // 화면의 봉 돋보기
+                let small = path(format!("ohlcv/OKX_{c}_USDT_SWAP_5m.parquet"));      // the bar magnifier of the screen
                 if small.exists() { note(&mut bad, &format!("{c} OKX 5m"), self.bars(&small, 5 * MIN, 0, &|a| self.okx(&c, "5m", 5 * MIN, a))) }
                 if !path(format!("futures/{c}USDT_funding_full.parquet")).exists() { note(&mut bad, &format!("{c} funding"), { let p = path(format!("futures/{c}USDT_funding_full.parquet")); self.funding(&p, &c, 2500).and_then(|_| self.paid(&p)) }) }      // the span before OKX's history begins
             },
@@ -410,16 +410,16 @@ impl Src<'_> {
         bad
     }
 
-    /// 김프 원화 이체 구간들("XRP:시작초:끝초,…")의 두 다리 1분봉 — 재생이 1시간봉 안 가격 대신 끼운다. 한쪽 답이 비면(그 코인이 그때 없었다) 알리고 넘어간다: 그 구간은 1시간봉으로 돈다.
+    /// 1m bars of both legs for the KRW transfer spans of the Korea premium ("XRP:from s:to s,…") — the replay puts them in place of prices inside a 1h bar. If one side's answer is empty (the coin was not there then) it says so and goes on: that span runs on the 1h bar.
     pub fn kimp_windows(&self, list: &str) -> Res<()> {
         for w in list.split(',') {
             let x: Vec<&str> = w.split(':').collect();
             let at = |i: usize| x.get(i).and_then(|v| v.parse::<i64>().ok()).map(|v| v * 1000);
             let (Some(a), Some(b), true) = (at(1), at(2), x.len() == 3 && !x[0].is_empty() && x[0].bytes().all(|c| c.is_ascii_alphanumeric())) else { return Err(format!("a span is written coin:startsecond:endsecond — {w}")) };
             if a >= b { return Err(format!("the start is later than the end — {w}")) }
-            let (c, b) = (x[0], b.min(self.now.div_euclid(MIN) * MIN));      // 닫힌 분까지
+            let (c, b) = (x[0], b.min(self.now.div_euclid(MIN) * MIN));      // up to closed minutes
             for (name, mut r) in [(format!("{c}_KRW_1m_upbit"), self.upbit(c, 1, a, b)?), (format!("{c}USDT_1m"), self.binance(SPOT, &format!("{c}USDT"), "1m", MIN, a, b)?)] {
-                r.only(|t| (a..b).contains(&t));      // 업비트는 200개씩이라 앞이 넘친다
+                r.only(|t| (a..b).contains(&t));      // Upbit gives 200 at a time, so there are too many at the front
                 r.cols.truncate(4);
                 if merge(&self.data.join(format!("ohlcv_kimp_1m/{name}.parquet")), "open_time", &r, false)? == 0 { eprintln!("{name} {w}: no 1-minute bars") } else if (r.t.len() as i64) < (b - a) / MIN { eprintln!("{name} {w}: only {} 1-minute bars — empty minutes run on the 1-hour bar", r.t.len()) }
             }
@@ -428,9 +428,9 @@ impl Src<'_> {
     }
 }
 
-/// Bybit 도 거절이 HTTP 200 이다 — retCode 가 0 이 아니면 오류.
+/// Bybit too gives refusals with HTTP 200 — a retCode other than 0 is an error.
 fn bybit_list<'a>(coin: &str, v: &'a Value) -> Res<&'a Vec<Value>> { v["result"]["list"].as_array().filter(|_| v["retCode"] == 0).ok_or_else(|| format!("Bybit {coin}: {v}")) }
-/// 파일의 (시각 ms, 시가·고가·저가·종가), 시각순.
+/// (time ms, open, high, low, close) of the file, in order.
 fn ohlc(p: &Path) -> Res<Vec<(i64, [f64; 4])>> {
     let mut c = read_cols(p, &["open_time", "open", "high", "low", "close"])?;
     let t = c.remove(0).i()?;
@@ -439,12 +439,12 @@ fn ohlc(p: &Path) -> Res<Vec<(i64, [f64; 4])>> {
     l.sort_by_key(|x| x.0);
     Ok(l)
 }
-/// OKX 는 거절도 HTTP 200 과 빈 목록으로 준다 — 코드가 0 이 아니면 '자료 끝'이 아니라 오류다.
+/// OKX gives a refusal too as HTTP 200 with an empty list — a code other than 0 is an error, not the 'end of data'.
 fn okx_data<'a>(coin: &str, v: &'a Value) -> Res<&'a Vec<Value>> { v["data"].as_array().filter(|_| v["code"] == "0").ok_or_else(|| format!("OKX {coin}: {v}")) }
 fn note(bad: &mut Vec<String>, what: &str, r: Res<()>) { if let Err(e) = r { bad.push(format!("{what}: {e}")) } }
 fn strs(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
 
-/// 명령 `at-jobs replaydata <전략> <시작 날짜>` 또는 `replaydata kimp-windows <구간들>` — 자료 폴더 = AT_DATA_ROOT 또는 data/.
+/// The command `at-jobs replaydata <strategy> <start date>` or `replaydata kimp-windows <spans>` — data folder = AT_DATA_ROOT or data/.
 pub fn main(strategy: &str, start: &str, now: f64) -> Res<()> {
     let data = PathBuf::from(std::env::var("AT_DATA_ROOT").unwrap_or_else(|_| "data".into()));
     let src = Src { data: &data, now: (now * 1000.0) as i64, get: &crate::web::get, pause: Duration::from_millis(250) };

@@ -1,22 +1,22 @@
-//! at-jobs — 예약 작업과 그 실행기. 저장소 루트(컨테이너 = /app)에서 돈다.
-//!   at-jobs run        시각표(sched.rs)대로 계속 돈다
-//!   at-jobs flush      알림 보관함 비우기
-//!   at-jobs backup     원장·지갑 백업(reports/db_backup)
-//!   at-jobs cleanup    오래된 사건 지우기
+//! at-jobs — the scheduled jobs and their runner. Runs in the repository root (container = /app).
+//!   at-jobs run        keeps running by the timetable (sched.rs)
+//!   at-jobs flush      empty the alert outbox
+//!   at-jobs backup     back up ledgers and wallets (reports/db_backup)
+//!   at-jobs cleanup    delete old events
 //!   at-jobs listing    Upbit listing notices → a private strategy's signal source (not in the public copy)
-//!   at-jobs tiers      유지증거금 단계표
-//!   at-jobs basis|bithumb|appranks|topn   작은 수집 넷
-//!   at-jobs brief      아침 브리핑
-//!   at-jobs pricealert 차트에서 건 가격 알림
-//!   at-jobs parity [전략]   모의매매 원장과 재생을 견준다(봉이 새로 닫힌 엔진만, 전략을 적으면 그것도)
-//!   at-jobs replaydata <전략> <시작 날짜>   그 전략의 재생 자료를 지금까지 받기
+//!   at-jobs tiers      maintenance margin tiers
+//!   at-jobs basis|bithumb|appranks|topn   the four small collectors
+//!   at-jobs brief      morning briefing
+//!   at-jobs pricealert price alerts set on the chart
+//!   at-jobs parity [strategy]   compare the paper ledger with the replay (only engines whose bar has just closed; a named strategy as well)
+//!   at-jobs replaydata <strategy> <start date>   fetch that strategy's replay data up to now
 //!   at-jobs replaydata kimp-windows XRP:start:end,…   1-minute bars of the premium pair's KRW transfer windows (settlement)
-//!   at-jobs ledger coin|pos|sns|us   LLM 판단 장부 한 주기
-//!   at-jobs judgewatch 장부가 제때 적히나(안 적히면 실패)
-//!   at-jobs discord    디스코드 명령 받기(계속 돈다)
-//!   at-jobs liq        강제 청산 기록(계속 돈다)
-//!   at-jobs book       호가 요약 기록(계속 돈다)
-//!   at-jobs report daily|weekly|monthly [--send]   보고 파일을 만들고(--send = 메신저로)
+//!   at-jobs ledger coin|pos|sns|us   one cycle of an LLM judgement ledger
+//!   at-jobs judgewatch are the ledgers written on time (fails if not)
+//!   at-jobs discord    take Discord commands (keeps running)
+//!   at-jobs liq        record forced liquidations (keeps running)
+//!   at-jobs book       record book summaries (keeps running)
+//!   at-jobs report daily|weekly|monthly [--send]   make a report file (--send = to the messenger)
 use at_jobs::{alerts, backup, book, brief, cleanup, collect, discord, ledger, liq, parity, pricealert, replay_data, report, sched, tiers, web};
 use at_runtime::ledger::now_s;
 use at_runtime::live::{catch_signals, STOP};
@@ -33,7 +33,7 @@ fn run() -> Result<(), String> {
         s.step(now_s());
         std::thread::sleep(Duration::from_millis(500));
     }
-    // 새로 띄우지 않고 도는 것을 기다린다(도커의 종료 유예 10초 안) — 알림을 보내고 아직 안 지운 때 죽으면 두 번 간다
+    // Starts nothing new and waits for what runs (within Docker's 10 s before the kill) — killed after an alert was sent and before it was deleted, it would go out twice
     let end = Instant::now() + Duration::from_secs(8);
     while s.running() > 0 && Instant::now() < end { s.reap(now_s()); std::thread::sleep(Duration::from_millis(50)) }
     eprintln!("scheduler ends: {} jobs still running", s.running());
@@ -61,7 +61,7 @@ fn write_report(period: &str, send: bool) -> Result<(), String> {
         (true, Some(d)) => {
             let a = d.file("auto_trader", &r.brief, &r.path);
             if a.ok() { println!("sent") }
-            else {      // 보관함은 글만 담는다 — 요약과 파일 자리를 남겨 다시 보낸다
+            else {      // the outbox holds text only — leave the summary and where the file is, to be sent again
                 eprintln!("the attachment was not sent: HTTP {} {}", a.code, a.body);
                 alerts::put(&alerts::outbox(), now_s(), "evaluation_report", "info", &format!("{}\n(the attachment was not sent — file: {})", r.brief, r.path.display()))?;
                 println!("the summary was left in the alert box");
@@ -103,7 +103,7 @@ fn main() {
             let (now, data) = ((now_s() * 1e6) as i64, Path::new("data"));
             let told = ledger::watch::tell_replaced(now, data, Path::new("logs/judge_fallback_told.txt"), &alerts::outbox());
             let late = ledger::watch::run(now, data).map(|s| println!("{s}"));
-            let bad: Vec<String> = [late.err(), told.err()].into_iter().flatten().collect();      // 하나가 실패해도 다른 하나를 가리지 않는다
+            let bad: Vec<String> = [late.err(), told.err()].into_iter().flatten().collect();      // one failure does not hide the other
             if bad.is_empty() { Ok(()) } else { Err(bad.join("\n")) }
         }
         ["tiers"] => tiers::run(Path::new("data/maint_tiers.json"), (now_s() * 1e6) as i64, &web::get).map(|s| println!("{s}")),

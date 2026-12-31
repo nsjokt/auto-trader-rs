@@ -1,5 +1,5 @@
-//! LLM 판단 장부 넷의 판정(M104.5) — 등록 문서 그대로: M61 코인·M62 미국·M65 보유·M66 SNS(docs/2026-12-09-m61…·12-10-m62…·12-11-m65…·12-11-m66…), 안건 A(docs/2026-12-27-m98-rule-a-prereg.md).
-//! 판정 때가 안 됐으면 며칠·몇 건이 찼는지만 말한다 — 중간 성과를 보면 규칙을 고르게 된다. 장부는 읽기만 하고, 시세는 때가 됐을 때만 받는다.
+//! Verdicts of the four LLM judgement ledgers (M104.5) — exactly as registered: M61 coins, M62 US, M65 holdings, M66 SNS (docs/2026-12-09-m61… · 12-10-m62… · 12-11-m65… · 12-11-m66…), proposal A (docs/2026-12-27-m98-rule-a-prereg.md).
+//! Before its time it only says how many days and trades there are — whoever sees results on the way starts picking rules. Ledgers are only read, and quotes are fetched only when the time has come.
 pub mod np;
 pub mod pair;
 pub mod replay;
@@ -19,21 +19,21 @@ pub const DAY: i64 = 86_400_000;
 const STEP: i64 = 4 * 3_600_000;
 const MIN_DAYS: i64 = 90;
 const MIN_TRADES: usize = 150;
-const MAX_DAYS_US: i64 = 180;      // 미국은 150건이 안 차도 여기서 자른다(M62 §4) — 거래 수 미달 = 불통과
+const MAX_DAYS_US: i64 = 180;      // the US one is cut off here even without 150 trades (M62 §4) — too few trades = fail
 const N_NULL: usize = 10_000;
-/// 새 시계(12-26 모델 교체): 등록 문서에 적힌 첫 Opus 회차. 미국 장부의 첫 회차는 문서에 아직 없어 이 시각 뒤 모델을 부른 첫 줄로 찾는다.
+/// The new clock (change of model on 12-26): the first Opus cycle as written in the registered document. That of the US ledger is not in a document yet, so it is found as the first line after this time that called a model.
 const SWITCH: &str = "2026-12-26T16:02:00+00:00";
-/// 안건 A 를 등록한 커밋 87256f45 의 시각(§3.1 의 5).
+/// Time of commit 87256f45, which registered proposal A (§3.1, 5).
 const RULE_A_AT: &str = "2026-12-27T07:53:54+00:00";
 
-/// 회차 이름(코인 = 시각, 미국 = 날짜) → ms.
+/// Name of a cycle (coins = time, US = date) → ms.
 pub fn cycle_ms(c: &str) -> Res<i64> { Ok(if c.len() == 10 { parse_iso(&format!("{c}T00:00:00"))? } else { parse_iso(c)? }.div_euclid(1000)) }
 pub fn iso_ms(t: i64) -> String { iso_utc(t * 1000) }
 fn at(j: &J) -> Res<i64> { cycle_ms(j.str("cycle")?) }
 pub fn judged(j: &J) -> bool { matches!(j.get("status").and_then(J::s), Some("ok" | "partial")) }
 fn kind(e: &J) -> &str { e.get("type").and_then(J::s).unwrap_or("") }
 
-/// 새 시계의 첫 회차(ms). None = 아직 없음.
+/// First cycle of the new clock (ms). None = not there yet.
 pub fn start(js: &[J], us: bool) -> Res<Option<i64>> {
     let switch = parse_iso(SWITCH)?;
     for j in js {
@@ -49,20 +49,20 @@ pub fn start(js: &[J], us: bool) -> Res<Option<i64>> {
 }
 /// The time of a line: exit = time closed, entry = time entered, the rest = the cycle. opened = the time entered for exits too.
 fn when(e: &J, opened: bool) -> Res<i64> { match kind(e) { "exit" => e.int(if opened { "entry_ms" } else { "exit_ms" }), "entry" => e.get("position").ok_or("an entry line has no position")?.int("entry_ms"), _ => at(e) } }
-/// 새 시계의 기록: 첫 회차부터의 판단, 그 뒤에 들어간 거래(그 전에 연 보유는 청산도 뺀다).
+/// Records of the new clock: decisions from the first cycle on, and trades entered after it (for holdings opened before, the exits are left out too).
 pub fn since(js: &[J], ev: &[J], t0: i64) -> Res<(Vec<J>, Vec<J>)> {
     let (mut a, mut b) = (vec![], vec![]);
     for j in js { if at(j)? >= t0 { a.push(j.clone()) } }
     for e in ev { if when(e, true)? > t0 { b.push(e.clone()) } }
     Ok((a, b))
 }
-/// 절단까지의 기록. 절단 뒤에 닫힌 거래는 절단 때 열려 있던 보유다.
+/// Records up to the cutoff. A trade closed after the cutoff was a holding still open at it.
 fn until(ev: Vec<J>, cut: i64) -> Res<Vec<J>> { let mut v = vec![]; for e in ev { if when(&e, false)? <= cut { v.push(e) } } Ok(v) }
 
-/// 청산 하나. 이상한 값은 읽을 때 막는다.
+/// One exit. Odd values are stopped when reading.
 #[derive(Clone, Debug)]
 pub struct Trade { pub id: String, pub coin: String, pub dir: f64, pub sure: i64, pub entry: i64, pub exit: i64, pub gross: f64, pub cost: f64, pub funding: f64, pub pnl: f64, pub flip: f64 }
-/// 청산 줄을 청산 시각순으로(같은 시각은 적힌 순서).
+/// Exit rows in order of exit time (at the same time, as written).
 pub fn trades(ev: &[J]) -> Res<Vec<Trade>> {
     let mut v = ev.iter().filter(|e| kind(e) == "exit").map(|e| {
         let n = |k: &str| e.num(k).and_then(|x| if x.is_finite() { Ok(x) } else { Err(format!("{k} odd value")) });
@@ -74,7 +74,7 @@ pub fn trades(ev: &[J]) -> Res<Vec<Trade>> {
 }
 fn pnl(t: &[Trade]) -> Vec<f64> { t.iter().map(|x| x.pnl).collect() }
 
-/// 절단 회차(M61·M62 §4): 첫 쓸 수 있는 판단부터 90일 이상 그리고 청산 150건 이상이 처음 함께 찬 회차. → (첫 회차, 절단)
+/// Cutoff cycle (M61, M62 §4): the first cycle with both 90 days or more since the first usable decision and 150 exits or more. → (first cycle, cutoff)
 pub fn cutoff(js: &[J], tr: &[Trade], us: bool) -> Res<Option<(i64, i64)>> {
     let Some(first) = js.iter().find(|j| judged(j)).map(at).transpose()? else { return Ok(None) };
     for j in js {
@@ -84,14 +84,14 @@ pub fn cutoff(js: &[J], tr: &[Trade], us: bool) -> Res<Option<(i64, i64)>> {
     Ok(None)
 }
 
-/// 운영 점검의 창 = 첫 기록부터 30일(M61·M62 §4). 성과가 아니라 한쪽 쏠림·쉬기만 함·실패를 본다.
+/// Window of the operation check = 30 days from the first record (M61, M62 §4). It looks at one-sidedness, only resting and failures, not at results.
 const CHECK_DAYS: i64 = 30;
 pub fn stop_check(js: &[J], ev: &[J], now: i64, us: bool) -> Res<J> {
     let Some(first) = js.first() else { return Err("not one record".into()) };
     let t0 = at(first)?;
     let mut win = vec![];
     for j in js { if at(j)? - t0 < CHECK_DAYS * DAY { win.push(j) } }
-    // 분모 = 창 끝(또는 지금)까지의 예정 회차 — 조용히 멈춘 뒤도, 줄이 없는 회차도 누락이다
+    // Denominator = planned cycles up to the end of the window (or now) — after a silent stop, or without a line, a cycle is missed too
     let planned = if us { let d = |t: i64| t.div_euclid(DAY); (d(t0)..=(d(t0) + CHECK_DAYS - 1).min(d(now))).filter(|d| cal::is_trading_day(*d)).count() } else { ((CHECK_DAYS * DAY).min(now - t0).max(0) as u64).div_ceil(STEP as u64) as usize };
     let (n, planned) = (if us { SYMBOLS.len() } else { COINS.len() }, planned.max(win.len()));
     let (mut fails, mut dirs) = ((planned - win.len()) * n, vec![]);
@@ -101,7 +101,7 @@ pub fn stop_check(js: &[J], ev: &[J], now: i64, us: bool) -> Res<J> {
         for (c, d) in j.get("decisions").ok_or("a decision line has no decisions")?.obj() { if *d == J::Null || bad(c) { fails += 1 } else { dirs.push(d.str("direction")?) } }
     }
     let names: Vec<&J> = win.iter().filter_map(|j| j.get("cycle")).collect();
-    fails += ev.iter().filter(|e| kind(e) == "entry_failed" && e.get("cycle").is_some_and(|c| names.contains(&c))).count();      // 미국은 다음 날 시가가 없던 것을 사건으로 적는다
+    fails += ev.iter().filter(|e| kind(e) == "entry_failed" && e.get("cycle").is_some_and(|c| names.contains(&c))).count();      // the US ledger records it as an event when the next day's open was not there
     let count = |d: &str| dirs.iter().filter(|x| **x == d).count() as f64;
     let (long, short, flat, all) = (count("long"), count("short"), count("flat"), dirs.len() as f64);
     let top = if long + short > 0.0 { long.max(short) / (long + short) } else { 1.0 };
@@ -109,10 +109,10 @@ pub fn stop_check(js: &[J], ev: &[J], now: i64, us: bool) -> Res<J> {
     let rate = fails as f64 / (planned * n) as f64;
     Ok(obj! {"fail_rate" => rate, "top_direction_share" => top, "flat_share" => flat, "expected_cycles" => planned as i64, "stop" => top >= 0.85 || flat >= 0.95 || rate > 0.20})
 }
-/// 30일이 찬 장부가 운영 규칙에 걸렸나(걸리면 그 장부는 판정 없음).
+/// Did a ledger with its 30 days full break an operation rule (if so, it gets no verdict)?
 fn stopped(js: &[J], ev: &[J], now: i64, us: bool) -> Res<bool> { Ok(stop_check(js, ev, now, us)?.get("stop") == Some(&true.into())) }
 
-/// 주 영분포: 판단 순서를 시간축으로 k 회차 원형 이동해 같은 시세에서 다시 돌린다. 실제 값도 같은 재생(k = 0).
+/// Main null distribution: shifts the order of decisions in a circle by k cycles along time and runs it again on the same quotes. The real value is the same replay (k = 0).
 pub struct Shift { pub pnl: f64, pub mdd: f64, pub n: usize, pub shifts: usize, pub p: f64, pub null_median: f64, pub null_mdd: f64 }
 pub fn shift(n: usize, min_off: usize, sim: &dyn Fn(usize) -> Res<Vec<J>>) -> Res<Shift> {
     let one = |k| -> Res<(f64, f64, usize)> { let v = pnl(&trades(&sim(k)?)?); Ok((np::sum(&v), np::mdd(&v), v.len())) };
@@ -123,11 +123,11 @@ pub fn shift(n: usize, min_off: usize, sim: &dyn Fn(usize) -> Res<Vec<J>>) -> Re
     Ok(Shift { pnl: real.0, mdd: real.1, n: real.2, shifts: a.len(), p: (a.iter().filter(|x| **x >= real.0).count() + 1) as f64 / (a.len() + 1) as f64, null_median: med, null_mdd: med_mdd })
 }
 
-/// 보고만 하는 두 무작위 검정: 방향 부호 · 방향 이름표 순열. 지속·쏠림에 약해 판정에서 뺐다(M61 §4).
+/// Two random tests that are only reported: signs of the sides · permuting the labels of the sides. Weak against persistence and one-sidedness, so not part of the verdict (M61 §4).
 fn chance(tr: &[Trade], actual: f64) -> (f64, f64) {
     let core: Vec<f64> = tr.iter().map(|t| t.gross - t.funding).collect();
     let mut at: Vec<i64> = vec![];
-    let group: Vec<usize> = tr.iter().map(|t| at.iter().position(|x| *x == t.entry).unwrap_or_else(|| { at.push(t.entry); at.len() - 1 })).collect();      // 같은 때 들어간 거래는 같은 부호
+    let group: Vec<usize> = tr.iter().map(|t| at.iter().position(|x| *x == t.entry).unwrap_or_else(|| { at.push(t.entry); at.len() - 1 })).collect();      // trades entered at the same time share a sign
     let mut r = np::Rng::new(61);
     let share = |n: usize| n as f64 / N_NULL as f64;
     let sign = (0..N_NULL).filter(|_| { let s: Vec<f64> = at.iter().map(|_| [-1.0, 1.0][r.below(2)]).collect(); tr.iter().zip(&core).zip(&group).fold(0.0, |a, ((t, c), g)| a + (s[*g] * c - t.cost)) >= actual }).count();
@@ -136,7 +136,7 @@ fn chance(tr: &[Trade], actual: f64) -> (f64, f64) {
     (share(sign), share(label))
 }
 
-/// M61·M62 §4 의 판정 네 줄과 보고. ev = 절단까지의 기록.
+/// The four verdict lines of M61, M62 §4 and the report. ev = records up to the cutoff.
 pub fn verdict(ev: &[J], js: &[J], days: f64, s: &Shift, us: bool) -> Res<J> {
     let tr = trades(ev)?;
     let v = pnl(&tr);
@@ -146,7 +146,7 @@ pub fn verdict(ev: &[J], js: &[J], days: f64, s: &Shift, us: bool) -> Res<J> {
     let rules = [("1_pnl_pos", total > 0.0), ("2_shift_p<=0.05", s.p <= 0.05), ("3_halves_pos", h1 > 0.0 && h2 > 0.0), ("4_mdd_shallower_than_shift_median", mdd > s.null_mdd)];
     let (sign, label) = chance(&tr, total);
     let of = |f: &dyn Fn(&Trade) -> bool| np::mean(&tr.iter().filter(|t| f(t)).map(|t| t.pnl).collect::<Vec<_>>());
-    // 모델별: 그 거래를 연 회차의 판단(미국은 하루 앞 판단의 for)을 낸 모델
+    // By model: the one that gave the decision of the cycle which opened the trade (US: `for` of the decision a day before)
     let mut llm: Vec<(&str, &str)> = vec![];
     for j in js { if let (Some(c), Some(m)) = (j.get(if us { "for" } else { "cycle" }).and_then(J::s), j.some("llm").and_then(J::s)) { llm.push((c, m)) } }
     let opened = |t: &Trade| ev.iter().find(|e| kind(e) == "entry" && e.get("position").and_then(|p| p.get("trade_id")).and_then(J::s) == Some(&t.id)).and_then(|e| e.get("cycle")).and_then(J::s);
@@ -162,14 +162,14 @@ pub fn verdict(ev: &[J], js: &[J], days: f64, s: &Shift, us: bool) -> Res<J> {
     let gap = total - s.pnl;
     let out = obj! {"timing_met" => timing, "days" => days, "n_trades" => v.len() as i64, "pnl_usd" => total,
         "shift" => obj! {"actual_pnl" => s.pnl, "actual_mdd" => s.mdd, "actual_n" => s.n as i64, "n_shifts" => s.shifts as i64, "p" => s.p, "null_median" => s.null_median, "null_mdd_median" => s.null_mdd},
-        "family_p" => s.p,      // M69 장부(docs/m69_ledger.csv)에 넣는 p(M65·M66 §5 추가 4 ⑯)
+        "family_p" => s.p,      // the p for the M69 ledger (docs/m69_ledger.csv; M65, M66 §5 addition 4, item 16)
         "half1" => h1, "half2" => h2, "mdd_usd" => mdd, "rules" => J::Obj(rules.iter().map(|(k, x)| (k.to_string(), J::from(*x))).collect()), "pass" => timing && rules.iter().all(|r| r.1),
         "report_signflip_p" => sign, "report_perm_p" => label, "report_conf_hi_mean" => of(&|t| t.sure >= 4), "report_conf_lo_mean" => of(&|t| t.sure <= 2), "report_flip_pnl_usd" => np::sum(&tr.iter().map(|t| t.flip).collect::<Vec<_>>()),
         "by_llm" => by_llm, "ledger_minus_replay_usd" => gap};
     Ok(if us { out.with("by_group", by_group).with("ledger_replay_gap_flag", gap.abs() > 50.0) } else { out })
 }
 
-/// 안건 A 의 비교(§3): UTC 날짜마다 (규칙 있음 − 없음)의 손익 합, 날짜를 되풀이 뽑은 하루 평균 차의 2.5~97.5% 구간. from·to = 날(1970-01-01 부터).
+/// Comparison for proposal A (§3): per UTC day the sum of profit (with the rule − without); the 2.5–97.5 % interval of the mean difference per day from redrawing days. from, to = days (since 1970-01-01).
 pub fn compare(with: &[Trade], without: &[Trade], from: i64, to: i64) -> Res<(f64, f64, f64)> {
     let mut d = vec![0.0; usize::try_from(to - from + 1).map_err(|_| "the span is the wrong way round")?];
     for (l, sign) in [(with, 1.0), (without, -1.0)] { for t in l { *d.get_mut((t.exit.div_euclid(DAY) - from) as usize).ok_or("an exit outside the sample span")? += sign * t.pnl } }
@@ -179,7 +179,7 @@ pub fn compare(with: &[Trade], without: &[Trade], from: i64, to: i64) -> Res<(f6
     m.sort_by(f64::total_cmp);
     Ok((d.iter().sum::<f64>() / n as f64, m[249], m[9_749]))
 }
-/// 안건 A: 같은 판단·같은 시세로 규칙 없이 한 번, 규칙을 씌워 한 번(둘 다 빈손에서). cut 뒤의 청산은 '절단 때 열려 있는 거래' 라 뺀다.
+/// Proposal A: with the same decisions and quotes, once without the rule and once with it (both from empty hands). Exits after cut are left out as 'trades open at the cutoff'.
 pub fn rule_a(js: &[J], m: &Market, cut: i64) -> Res<J> {
     let seq = replay::seq(js)?;
     let mut n = Blocked::default();
@@ -189,7 +189,7 @@ pub fn rule_a(js: &[J], m: &Market, cut: i64) -> Res<J> {
     let (mean, lo, hi) = compare(&with, &without, day(seq.first().ok_or("no cycles")?.0), day(cut))?;
     let at = parse_iso(RULE_A_AT)?.div_euclid(1000);
     let late = seq.iter().map(|x| x.0).find(|t| *t > at);
-    let after = match late {      // 등록 뒤 회차에서 들어간 거래만(§3.1 의 5)
+    let after = match late {      // only trades entered in cycles after the registration (§3.1, 5)
         Some(t) => { let f = |l: &[Trade]| l.iter().filter(|x| x.entry > t).cloned().collect::<Vec<_>>(); let (a, b) = (f(&with), f(&without)); let (mean, lo, hi) = compare(&a, &b, day(t), day(cut))?;
             obj! {"from" => iso_ms(t), "mean_daily_diff_usd" => mean, "lo_2.5" => lo, "hi_97.5" => hi, "with" => side(&a), "without" => side(&b)} }
         None => J::Null,
@@ -200,7 +200,7 @@ pub fn rule_a(js: &[J], m: &Market, cut: i64) -> Res<J> {
 fn cost(t: &[Trade]) -> f64 { np::sum(&t.iter().map(|x| x.cost).collect::<Vec<_>>()) }
 fn side(t: &[Trade]) -> J { let v = pnl(t); obj! {"n_trades" => v.len() as i64, "pnl_usd" => np::sum(&v), "mdd_usd" => np::mdd(&v), "cost_usd" => cost(t)} }
 
-/// 장부 폴더 하나. 끊긴 사슬·깨진 줄은 읽을 때 오류.
+/// One ledger folder. A broken chain or a broken line is an error when reading.
 pub struct Ledger { pub dir: PathBuf, pub js: Vec<J>, pub ev: Vec<J> }
 impl Ledger {
     pub fn read(dir: PathBuf) -> Res<Ledger> {
@@ -212,7 +212,7 @@ impl Ledger {
 }
 
 pub struct Ask<'a> { pub which: String, pub stop: bool, pub rule_a: bool, pub data: PathBuf, pub root: PathBuf, pub now: i64, pub get: Fetch<'a> }
-/// → (마지막 줄, 종료 코드): 0 = 통과·계속 · 2 = 불통과·중단·아직 때가 아님.
+/// → (last line, exit code): 0 = pass, go on · 2 = fail, stop, or not yet time.
 pub fn run(a: &Ask) -> Res<(String, i32)> {
     let (name, task) = match a.which.as_str() { "coin" => ("live_judge", "m61"), "us" => ("live_judge_us", "m62"), "pos" => ("live_judge_pos", "m65"), "sns" => ("live_judge_sns", "m66"), x => return Err(format!("unknown ledger {x} — coin|us|pos|sns")) };
     if a.rule_a && (a.which != "coin" || a.stop) { return Err("--rule-a goes only with the verdict of coin".into()) }
@@ -247,7 +247,7 @@ pub fn run(a: &Ask) -> Res<(String, i32)> {
             let seq = replay::seq(&js)?;
             let s = shift(seq.len(), if us { 5 } else { 6 }, &|k| if us { replay::us(&seq, k, &m) } else { replay::coins(&seq, k, &m, None) })?;
             let v = verdict(&kept, &js, (cut - first) as f64 / DAY as f64, &s, us)?;
-            let v = if us { v } else { v.with("recheck", obj! {"replay" => pair::replay_check(&kept, &m)?, "funding" => pair::funding_check(&kept, &m)?}) };      // 12-27 전 기록기의 두 결함이 실제로 있었는지 센다(M61 §7)
+            let v = if us { v } else { v.with("recheck", obj! {"replay" => pair::replay_check(&kept, &m)?, "funding" => pair::funding_check(&kept, &m)?}) };      // counts whether the two defects of the recorder before 12-27 really happened (M61 §7)
             let word = if v.get("pass") == Some(&true.into()) { "pass" } else { "fail" };
             obj! {"verdict" => word, "clock_from" => from.as_str(), "cutoff" => if us { cal::iso(cut / DAY) } else { iso_ms(cut) }}.merge(v).with("stop_check", stop_check(&js, &kept, a.now, us)?).with("inputs", pair::fingerprint(&[&l], &cache)?)
         }

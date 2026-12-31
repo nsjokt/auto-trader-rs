@@ -1,34 +1,34 @@
-//! at-lab — 전략 후보를 거래소·시장·종목·주기 칸으로 한꺼번에 잰다. 측정만 한다(매매·설정은 그대로, data/ 는 `data --fetch` 만 고친다).
+//! at-lab — measures strategy candidates in many cells at once: exchange, market, symbols, interval. It only measures (trading and config stay as they are; only `data --fetch` changes data/).
 //!   at-lab list
-//!   at-lab plugins [--root 저장소]
-//!     strategies/ 의 전략 파일마다 한 줄: refused(까닭과 줄 번호) · ready · judged(판정과 날) · changed since the judgement · unknown. 거부된 파일이 있거나 빌드한 뒤 폴더가 바뀌었으면 종료 코드 1.
-//!     파일을 넣고 빌드하면 후보가 된다(이름 = 파일 이름). 판정은 results/lab/<이름>/ 에서 읽는다 — judge 에 --out 을 주면 여기 보이지 않는다.
-//!   at-lab <후보|운영 전략> --venues binance --markets spot --targets BTC+ETH,SOL --tfs 2h,1d
-//!          [--sets 이름,…] [--start 날짜] [--end 날짜] [--no-common] [--min-trades 20] [--workers N] [--data 폴더] [--out 폴더] [--trades 파일] [--root 저장소]
-//!   at-lab judge <후보> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets 이름] [--settle 결산 폴더] [--workers N] [--data 폴더] [--out 폴더] [--root 저장소]
-//!     승격 판정(한 칸, 첫 거래소 = 운영할 곳). 기간은 늘 자료 전부 — 고를 수 없다. 종료 코드 0 합격 · 2 불합격·모름·주의 · 1 실행 실패. 설정·대기 목록에는 쓰지 않는다.
-//!     --targets 는 쉼표 = 칸, + = 한 칸의 종목 묶음 · --no-common = 겹치는 기간으로 자르지 않고 칸마다 자기 자료 전부 · --trades = 거래를 한 줄씩
-//!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data 폴더] [--workers N] [--root 저장소]
-//!     재기 전에 칸이 읽을 봉·펀딩 파일을 본다: 끝 시각 · 빠진 봉 · 값 결함. 낡았거나 없거나 결함이 있으면 종료 코드 1.
-//!     --fetch = 낡은 파일을 거래소에서 이어 받고 다시 본다. 겹치는 봉이 거래소 값과 다르면 말하고 바꾼다
-//!     종목을 안 고르면 결함은 모든 파일에서, 낡음·없음은 BTC·ETH·SOL 에서만 센다(상장폐지로 멈춘 파일이 섞여 있다). 운영 전략 재생의 입력(시세 저장소 사본·1분봉)은 at-ops settle 이 본다
-//!   at-lab pine-survey <원문 폴더> --bars 봉폴더 --out 표.csv [--gt TV결과.json] [--only 글] [--workers N] [--root 저장소]
-//!     Pine 파일을 하나씩 바꿔 빌드하고 돌려 본 표. TV 결과가 있으면 순이익을 견준다(2% 또는 1.0 이내).
-//!   at-lab import <파일.pine | https://www.tradingview.com/script/…> [--name 이름] [--long 조건] [--short 조건] [--exit 조건] [--hold 봉수] [--venues … --markets … --targets … --tfs … 그 밖의 행렬 인자] [--settle 결산 폴더]
-//!     주소면 그 공개 페이지에 실린 소스를 results/pine/ 에 받아 쓴다. 보호된 스크립트처럼 소스가 안 실린 페이지는 '못 받음'.
-//!     Pine 하나를 후보로 옮기고 빌드한 뒤 행렬, 시장·종목 칸·주기가 하나씩이면 이어서 judge 까지. strategy() 는 자기 진입·청산, indicator() 는 조건('RSI<30' · 'Buy' · 'Fast>Slow')으로.
-//!   at-lab ledger <coin|us|pos|sns> [--stop] [--rule-a] [--data 폴더] [--root 저장소]
-//!     LLM 판단 장부의 판정(M61·M62·M65·M66 등록 문서 그대로, 시계 = 첫 Opus 회차부터). 때가 안 됐으면 며칠·몇 건이 찼는지만 말한다. 때가 되면 시세를 받아 한 번만 판정하고 results/m61·m62·m65·m66/verdict.json 에 남긴다.
-//!     --stop = 30일이 찬 뒤의 운영 점검(쏠림·쉼·실패) · --rule-a = 안건 A(coin 만, M61 이 판정에 이른 뒤에만) → results/m61/rule_a.json. 종료 코드 0 통과·계속 · 2 불통과·중단·아직 · 1 실행 실패
-//!   at-lab llm data [--data 폴더] [--root 저장소]
-//!   at-lab llm check [--bundle 이름] [--data 폴더] [--root 저장소]
-//!     새 지표 묶음(config/llm_trials.yaml)의 등록을 본다: 겹친 칸·설명 어긋남을 거절하고, 모델이 볼 값과 단순 규칙의 지난 2년 성과(참고)를 보인다. 모델은 부르지 않는다.
-//!   at-lab llm ask --variant <이름|all> --cycle 2026-11-20T08:02:00+00:00 [--dry] · at-lab llm guess --n 2 [--dry]
+//!   at-lab plugins [--root repository]
+//!     One line per strategy file in strategies/: refused (reason and line number) · ready · judged (verdict and day) · changed since the judgement · unknown. Exit code 1 when a file is refused or the folder changed after the build.
+//!     Put a file in and build, and it is a candidate (name = file name). Verdicts are read from results/lab/<name>/ — one made with judge --out does not show here.
+//!   at-lab <candidate|operating strategy> --venues binance --markets spot --targets BTC+ETH,SOL --tfs 2h,1d
+//!          [--sets name,…] [--start date] [--end date] [--no-common] [--min-trades 20] [--workers N] [--data folder] [--out folder] [--trades file] [--root repository]
+//!   at-lab judge <candidate> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets name] [--settle settlement folder] [--workers N] [--data folder] [--out folder] [--root repository]
+//!     Promotion verdict (one cell, first exchange = where it would run). The period is always all of the data — it cannot be chosen. Exit code 0 pass · 2 fail, unknown or caution · 1 the run failed. Writes neither config nor waiting list.
+//!     --targets: a comma = another cell, + = the symbols of one cell · --no-common = each cell uses all its own data instead of the common period · --trades = one line per trade
+//!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data folder] [--workers N] [--root repository]
+//!     Before measuring, looks at the bar and funding files the cells will read: end time · missing bars · bad values. Exit code 1 when one is stale, missing or faulty.
+//!     --fetch = continues stale files from the exchange and looks again. When an overlapping bar differs from the exchange's value it says so and replaces it
+//!     Without chosen symbols, faults count in every file, but stale and missing only for BTC, ETH and SOL (files that stopped with a delisting are among them). The inputs for replaying operating strategies (copy of the quote store, 1m bars) are checked by at-ops settle
+//!   at-lab pine-survey <source folder> --bars bar folder --out table.csv [--gt TV results.json] [--only text] [--workers N] [--root repository]
+//!     A table of Pine files converted, built and run one by one. With TV results the net profit is compared (within 2 % or 1.0).
+//!   at-lab import <file.pine | https://www.tradingview.com/script/…> [--name name] [--long condition] [--short condition] [--exit condition] [--hold bars] [--venues … --markets … --targets … --tfs … other arguments of the matrix] [--settle settlement folder]
+//!     For an address, the source on that public page is saved in results/pine/ and used. A page without its source, such as a protected script, is 'not received'.
+//!     Turns one Pine file into a candidate, builds it and runs the matrix, and with one market, one symbol cell and one interval goes on to judge. strategy() uses its own entries and exits, indicator() the conditions ('RSI<30' · 'Buy' · 'Fast>Slow').
+//!   at-lab ledger <coin|us|pos|sns> [--stop] [--rule-a] [--data folder] [--root repository]
+//!     Verdict of an LLM judgement ledger (exactly the registered documents of M61, M62, M65 and M66; the clock starts at the first Opus cycle). Before its time it only says how many days and trades there are. When the time has come it fetches quotes, judges once and leaves results/m61, m62, m65 or m66/verdict.json.
+//!     --stop = the operation check after 30 days (one-sided, resting, failing) · --rule-a = proposal A (coin only, and only after M61 has its verdict) → results/m61/rule_a.json. Exit code 0 pass or go on · 2 fail, stop or not yet · 1 the run failed
+//!   at-lab llm data [--data folder] [--root repository]
+//!   at-lab llm check [--bundle name] [--data folder] [--root repository]
+//!     Looks at the registration of new indicator bundles (config/llm_trials.yaml): refuses repeated cells and explanations that do not fit, and shows the values the model would see and how the simple rule did over the last 2 years (for reference). Does not call the model.
+//!   at-lab llm ask --variant <name|all> --cycle 2026-11-20T08:02:00+00:00 [--dry] · at-lab llm guess --n 2 [--dry]
 //!   at-lab llm score [--confirm]
-//!     LLM 매매 연구(M105, docs/2026-12-28-m105-llm-rnd-design.md). data = 과거 원자료를 results/lab/llm/raw/ 에 받고 등록된 물음 글을 모두 만들어 본다. ask = 회차 하나를 변형마다 한 번씩 묻는다, guess = 가린 자료로 종목과 달을 맞혀 보게 한다.
-//!     부름은 config/llm_variants.yaml 의 calls_total 까지(지금까지 모두 합친 수, 실패도 셈, 어느 작업 폴더에서든 본 폴더의 results/lab/llm/ask/calls.jsonl 에서 센다). 이미 답이 있으면 건너뛰고, 장부 회차 앞뒤는 쉬고, 다른 모델이 답하거나 실패하면 멈춘다. --dry = 부르지 않고 몇 번·몇 글자인지만.
-//!     score = 등록된 판정. 답이 다 차기 전에는 '아직' 이라고만 한다. --confirm = 확인 구간(고르는 구간을 통과한 변형이 있을 때, 한 번만).
-//! 결과 = results/lab/<이름>/<날짜>/{cells.csv,summary.md}. 마지막 줄 = 판정, 실패한 칸이 있거나 돈 칸이 없으면 종료 코드 1.
+//!     LLM trading research (M105, docs/2026-12-28-m105-llm-rnd-design.md). data = fetches past raw data into results/lab/llm/raw/ and builds every registered prompt. ask = asks one cycle once per variant, guess = lets the model guess symbol and month from the masked data.
+//!     Calls go up to calls_total of config/llm_variants.yaml (all so far together, failed ones too, counted from any working folder in results/lab/llm/ask/calls.jsonl of the main folder). Skips what has an answer, rests around the ledgers' cycles, and stops when another model answers or a call fails. --dry = only how many calls and characters, without calling.
+//!     score = the registered verdict. Until all answers are there it only says 'not yet'. --confirm = the confirmation span (only once, when a variant passed the selection span).
+//! Result = results/lab/<name>/<date>/{cells.csv,summary.md}. Last line = verdict; exit code 1 when a cell failed or none was run.
 use at_engines::spec::days;
 use at_lab::fetch;
 use at_lab::{candidates, matrix, Res};
@@ -52,13 +52,13 @@ fn go() -> Res<(String, i32)> {
     }
     if name == "ledger" {
         let (mut a, mut data) = (at_lab::ledger::Ask { which: it.next().ok_or("usage: at-lab ledger coin|us|pos|sns [--stop] [--rule-a]")?, stop: false, rule_a: false, data: PathBuf::new(), root: PathBuf::new(), now: (at_ops::now_s() * 1000.0) as i64,
-            get: &|u| { std::thread::sleep(std::time::Duration::from_millis(300)); at_jobs::ledger::collect::http_get(u) } }, None);      // 1분봉 90일 = 요청 수백 번 — 운영 봇과 같은 주소의 호출 한도를 나눠 쓴다
+            get: &|u| { std::thread::sleep(std::time::Duration::from_millis(300)); at_jobs::ledger::collect::http_get(u) } }, None);      // 90 days of 1m bars = hundreds of requests — the call limit is shared with the operating bot, which has the same address
         let mut root = None;
         while let Some(x) = it.next() {
             match x.as_str() { "--stop" => a.stop = true, "--rule-a" => a.rule_a = true, "--data" => data = Some(it.next().ok_or("--data has no value")?), "--root" => root = Some(it.next().ok_or("--root has no value")?), _ => return Err(format!("ledger does not take {x}")) }
         }
         a.root = at_ops::root(root.as_ref())?;
-        if root.is_none() { a.root = at_lab::llm::main_tree(&a.root)? }      // 판정은 한 번만 — 다른 작업 폴더에서 다시 재지 못하게 본 폴더의 결과를 본다
+        if root.is_none() { a.root = at_lab::llm::main_tree(&a.root)? }      // judged only once — looks at the results of the main folder, so that another working folder cannot measure it again
         a.data = data.map_or(a.root.join("data"), PathBuf::from);
         return at_lab::ledger::run(&a);
     }
@@ -77,7 +77,7 @@ fn go() -> Res<(String, i32)> {
         at_lab::pine::import::go(&a)?;
         println!("candidate {} registered and built → rust/at-lab/src/{{candidates,pine}}/{}.rs", a.name, a.name);
         if rest.is_empty() { return Ok((format!("next: at-lab {} --venues … --markets … --targets … --tfs …", a.name), 0)) }
-        // 방금 빌드한 새 실행 파일로 — 지금 도는 것에는 이 후보가 없다
+        // With the executable just built — the running one does not have this candidate
         let run = |judge: bool| -> Res<i32> {
             let mut c = std::process::Command::new(a.root.join("rust/target/release/at-lab"));
             if judge { c.arg("judge"); }

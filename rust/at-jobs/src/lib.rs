@@ -1,4 +1,4 @@
-//! 예약 작업과 그 실행기(M102.4 단계 2). 시각표 = sched.rs.
+//! The scheduled jobs and their runner (M102.4 step 2). Timetable = sched.rs.
 pub mod alerts;
 pub mod backup;
 pub mod book;
@@ -24,11 +24,11 @@ pub mod web;
 
 pub type Res<T> = Result<T, String>;
 
-/// 파일을 통째로 바꾼다 — 읽는 쪽이 반쪽을 보지 않고, 쓰다 죽어도 옛것이 남는다.
+/// Replaces a file whole — a reader never sees half of it, and a death in mid-write leaves the old one.
 pub fn replace(p: &std::path::Path, text: &str) -> Res<()> {
     use std::io::Write;
     let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
     let r = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all())).and_then(|_| std::fs::rename(&tmp, p));
-    if r.is_err() { std::fs::remove_file(&tmp).ok(); }      // 치우기까지 안 되어도 알릴 것은 쓰기 오류다
+    if r.is_err() { std::fs::remove_file(&tmp).ok(); }      // even if this fails too, the thing to report is the write error
     r.map_err(|e| format!("{}: {e}", p.display()))
 }

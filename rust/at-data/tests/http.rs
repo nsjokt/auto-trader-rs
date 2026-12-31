@@ -1,4 +1,4 @@
-//! 주소와 답 모양 — 실제로 읽는 쪽이 쓰는 칸을 고정한다: 봇(at-runtime/src/quotes.rs)은 그 코드를 그대로 불러서, core/marketdata/client.py·dashboard/board.py 는 읽는 칸 이름으로.
+//! Addresses and the shape of the answers — fixes the fields the readers really use: for the bot (at-runtime/src/quotes.rs) by calling its own code.
 mod common;
 use at_data::{collect::Cfg, door::Raw, httpd, http};
 use common::*;
@@ -48,14 +48,14 @@ fn the_bot_reads_every_price_it_asks_for() {
     w.s.poll_prices();
     let q = at_runtime::quotes::Quotes::new(&serve(&w));
     assert_eq!([BTC, "BINANCE:XRPUSDT.SPOT", "OKX:ETHUSDT.PERP"].map(|i| q.price(i).unwrap()), [48000.5, 1.95, 1567.7]);
-    assert_eq!(q.price("UPBIT:KRW-XRP.SPOT"), Ok(2859.0));           // 처음엔 하나만 묻고, 그다음부터 함께 받는다
+    assert_eq!(q.price("UPBIT:KRW-XRP.SPOT"), Ok(2859.0));           // the first time only this one is asked, after that they come together
     w.s.poll_prices();
     assert_eq!(q.price("UPBIT:KRW-XRP.SPOT"), Ok(2860.0));
     let (b, a) = q.book("OKX:ETHUSDT.PERP").unwrap();
-    assert_eq!((b[0].price, b[0].size, b.len(), a[0].size), (1567.0, 1.0, 2, 2.0));      // 계약 수 → 코인 수
+    assert_eq!((b[0].price, b[0].size, b.len(), a[0].size), (1567.0, 1.0, 2, 2.0));      // contracts → coins
     assert_eq!(q.book("UPBIT:KRW-XRP.SPOT").unwrap().0[0].size, 20.0);
     assert_eq!((q.fx(), q.funding("BINANCE:SOLUSDT.PERP", 1798128000000, 1798156800001).unwrap()), (Ok(1467.2), vec![(1798128000000, 0.0001), (1798156800001, 0.00003413)]));
-    assert!(q.price("BINANCE:NOPEUSDT.PERP").unwrap_err().contains(": 404 "));      // 없는 종목은 404 — 봇이 거래소에 직접 묻지 않는다
+    assert!(q.price("BINANCE:NOPEUSDT.PERP").unwrap_err().contains(": 404 "));      // an unknown symbol is a 404 — the bot does not ask the exchange itself
 }
 fn same<T>(x: T) -> T { x }
 
@@ -71,7 +71,7 @@ fn a_price_older_than_ten_seconds_is_never_given() {
     w.s.poll_prices();
     assert_eq!(get(&w, sol), (200, json!({"px": 60.1, "source": "all"})));
     at(T0 + 10_001);
-    assert_eq!(get(&w, sol), (200, json!({"px": 61.5, "source": "rest"})));      // 낡으면 그 종목만 새로 묻는다
+    assert_eq!(get(&w, sol), (200, json!({"px": 61.5, "source": "rest"})));      // when it is stale only that symbol is asked again
     let p = get(&w, "/prices").1;
     assert_eq!((p["prices"][BTC]["recv"].as_i64(), p["watch"]["binance_perp"]["errors"].as_u64()), (Some(T0), Some(1)));
 }
@@ -105,7 +105,7 @@ fn a_series_being_filled_says_so_and_a_missing_bar_is_a_gap() {
     assert_eq!((b["gaps"].clone(), b["bars"].as_array().unwrap().len()), (json!([[T0 - 3 * H, T0 - 3 * H, "MISSING"]]), 4));
 }
 
-/// 기다리던 봉이 저장되는 즉시 답한다.
+/// Answers the moment the awaited bar is stored.
 #[test]
 fn waiting_for_a_bar_ends_when_it_is_stored() {
     let w = world("wait", &[(BTC, "1h")], Some(T0), same, market);
@@ -135,17 +135,17 @@ fn a_passing_look_registers_nothing_and_is_remembered_ten_seconds() {
     let u = "/pass?venue=upbit&kind=klines&symbol=XRP&tf=1d&limit=500";
     let (c, v) = get(&w, u);
     let t: Vec<i64> = v["candles"].as_array().unwrap().iter().map(|x| x[4].as_i64().unwrap_or(x[4].as_f64().unwrap() as i64)).collect();
-    assert_eq!((c, t.len(), t[0], t[499], N.load(Relaxed)), (200, 500, 501, 1000, 3));      // 200개씩 세 번, 시각순, 겹치지 않음
+    assert_eq!((c, t.len(), t[0], t[499], N.load(Relaxed)), (200, 500, 501, 1000, 3));      // three times 200, by time, no overlap
     assert!(t.windows(2).all(|x| x[1] == x[0] + 1));
     let sent = w.sent.lock().unwrap()[1].1.clone();
-    assert!(sent.contains("&to=1972-03-12T00%3A00%3A00Z") && sent.contains("count=200"), "{sent}");      // 둘째 쪽은 받은 첫 봉(801일째) 앞
+    assert!(sent.contains("&to=1972-03-12T00%3A00%3A00Z") && sent.contains("count=200"), "{sent}");      // the second page is before the first bar received (day 801)
     at(t0 + 9_999);
     get(&w, u);
     assert_eq!(N.load(Relaxed), 3);
     at(t0 + 10_001);
     get(&w, u);
     assert_eq!(N.load(Relaxed), 6);
-    assert_eq!(get(&w, "/pass?venue=binance_perp&kind=klines&symbol=SOL&tf=2h&limit=1").1["candles"], json!([[T0, 1.0, 2.0, 1.0, 2.0, 3.0]]));      // 안 끝난 봉도 준다
+    assert_eq!(get(&w, "/pass?venue=binance_perp&kind=klines&symbol=SOL&tf=2h&limit=1").1["candles"], json!([[T0, 1.0, 2.0, 1.0, 2.0, 3.0]]));      // gives the running bar too
     assert_eq!(get(&w, "/pass?venue=binance&kind=ticker24&symbol=XRP"), (200, json!({"price": 1.95, "chg_pct": -1.25})));
     assert_eq!(w.s.count(), 1);
     for bad in ["venue=bybit&kind=klines&symbol=XRP&tf=1d", "venue=binance&kind=klines&symbol=XRP%26limit&tf=1d", "venue=binance&kind=klines&symbol=xrp&tf=1d", "venue=binance&kind=klines&symbol=&tf=1d", "venue=binance&kind=klines&symbol=AAAAAAAAAAAAAAAAAAAAA&tf=1d",
@@ -166,7 +166,7 @@ fn bad_requests_get_an_answer_and_an_unknown_address_is_404() {
     assert_eq!(get(&w, "/bars?inst_id=nope&tf=1h").1["error"], "REJECTED");
 }
 
-/// 환율: 네이버가 죽으면 다음 출처, 다 죽으면 일봉 파일, 그것도 없으면 엔진이 거부하는 고정값. 알림은 한 번.
+/// Exchange rate: when Naver is down the next source, when all are down the daily file, and without that the fixed value engines refuse. Told once.
 #[test]
 fn the_exchange_rate_falls_back_in_order() {
     let dead = |_: &str| Raw { status: 500, ..Default::default() };
@@ -180,7 +180,7 @@ fn the_exchange_rate_falls_back_in_order() {
     f.write(&b).unwrap();
     f.close().unwrap();
     let w = world("fx2", &[(BTC, "1h")], Some(T0), |c| Cfg { fx: Some(file), ..c }, dead);
-    assert_eq!(get(&w, "/fx").1, json!({"rate": 1465.0, "source": "parquet"}));      // 아직 안 끝난 날의 빈 값은 건너뛴다
+    assert_eq!(get(&w, "/fx").1, json!({"rate": 1465.0, "source": "parquet"}));      // the empty value of a day not finished yet is skipped
     let w = world("fx3", &[(BTC, "1h")], Some(T0), |c| Cfg { state: Some(c.root.parent().unwrap().into()), ..c }, dead);
     for k in 0..3 { at(T0 + k * 301_000); assert_eq!(get(&w, "/fx").1, json!({"rate": 1400.0, "source": "constant"})); }
     assert_eq!(std::fs::read_dir(w.d.join("alert_outbox")).unwrap().count(), 1);

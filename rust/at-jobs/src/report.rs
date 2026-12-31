@@ -1,7 +1,7 @@
-//! 주간·월간 보고 하나 — 옛 보고 다섯(weeklybrief · evaluation_weekly/monthly · paper_validation · paper_monthly)을 합쳤다. 파일 = reports/evaluation/<기간>_<한국 날짜>.md, 메신저에는 요약 + 그 파일.
-//! 기간은 UTC 로 막 끝난 주(월~일)·달이다: 월요일·1일 09:00(한국) = 00:00 UTC 에 도니 '이번 주' 는 늘 비어 있다.
-//! 일일(D22) = 막 끝난 UTC 하루. 봇의 일일 보고를 대신한다 — 자본·고점은 데스크(desk/account.rs)가 원장에 적은 값, 장세와 거시 지표는 뺐다. 봇이 도는 동안은 시각표에서 꺼 둔다(sched.rs).
-//! 숫자는 원장(data/trades.db)과 마지막 결산(reports/settlement)에서만 — 여기서 백테를 돌리지 않는다.
+//! One weekly/monthly report in place of five old ones (weeklybrief, evaluation_weekly/monthly, paper_validation, paper_monthly). File = reports/evaluation/<period>_<Korean date>.md; the messenger gets a summary + that file.
+//! The period is the week (Mon–Sun) or month that has just ended in UTC: it runs on Monday or the 1st at 09:00 Korean time = 00:00 UTC, so 'this week' is always empty.
+//! Daily (D22) = the UTC day that has just ended, in place of the old bot's daily report — capital and peak are what the desk (at-runtime desk/account.rs) wrote to the ledger; market state and macro figures were left out.
+//! Numbers come only from the ledger (data/trades.db) and the last settlement (reports/settlement) — no backtest is run here.
 use crate::judge::{progress, Engine, TRADES_ONLY};
 use at_runtime::replay::iso_naive;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub type Res<T> = Result<T, String>;
-const BRIEF_MAX: usize = 1900;      // 디스코드 글 한도 2,000자
+const BRIEF_MAX: usize = 1900;      // Discord's limit is 2,000 characters
 
-/// brief = 메신저 글, bad = 못 만든 절의 까닭(있으면 작업은 실패로 끝난다).
+/// brief = the messenger text, bad = why a section could not be made (if there is any, the job ends as failed).
 pub struct Report { pub path: PathBuf, pub text: String, pub brief: String, pub bad: Vec<String> }
 
 fn date(day: i64) -> String { iso_naive(day * 86_400_000_000)[..10].into() }
-/// 막 끝난 것부터 넷: (이름, 첫날, 끝 다음 날).
+/// The latest four that have ended: (name, first day, day after the last).
 fn spans(period: &str, now: f64) -> Res<Vec<(String, String, String)>> {
     let day = (now / 86400.0) as i64;
     let start = |k: i64| match period {
@@ -28,7 +28,7 @@ fn spans(period: &str, now: f64) -> Res<Vec<(String, String, String)>> {
     Ok((0..4).map(|k| (if k == 0 { last.into() } else { format!("{} {unit} ago", k + 1) }, start(k + 1), start(k))).collect())
 }
 fn before(d: &str) -> Res<String> { Ok(date(at_runtime::replay::parse_iso(&format!("{d}T00:00:00"))? / 86_400_000_000 - 1)) }
-/// 폴더의 파일 가운데 이름이 end 로 끝나는 것.
+/// The files of a folder whose name ends with `end`.
 pub(crate) fn files(dir: &Path, end: &str) -> Res<Vec<PathBuf>> {
     let mut v = std::fs::read_dir(dir).and_then(|l| l.map(|e| Ok(e?.path())).collect::<std::io::Result<Vec<_>>>()).map_err(|e| format!("{}: {e}", dir.display()))?;
     v.retain(|p| p.to_string_lossy().ends_with(end));
@@ -37,7 +37,7 @@ pub(crate) fn files(dir: &Path, end: &str) -> Res<Vec<PathBuf>> {
 
 #[derive(Default)]
 struct Perf { name: String, n: i64, pnl: f64, wins: i64, worst: f64, best: f64, turn: f64, usd_days: f64 }
-/// 전략 거래만, 청산 시각 기준, 손익 큰 순. usd_days = Σ 금액 × 기간 안의 보유일(tied).
+/// Strategy trades only, by time of closing, largest profit first. usd_days = Σ amount × days held inside the period (tied).
 fn perf(c: &Connection, from: &str, to: &str) -> Res<Vec<Perf>> {
     let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let mut q = c.prepare(&format!("SELECT engine, COUNT(*), SUM(pnl_usd), SUM(pnl_usd > 0), MIN(pnl_usd), MAX(pnl_usd), SUM(size_usd)
@@ -46,7 +46,7 @@ fn perf(c: &Connection, from: &str, to: &str) -> Res<Vec<Perf>> {
     let v = q.query_map(params![from, to], |r| Ok(Perf { name: r.get(0)?, n: r.get(1)?, pnl: r.get(2)?, wins: r.get(3)?, worst: r.get(4)?, best: r.get(5)?, turn: r.get(6)?, usd_days: held.get(&r.get::<_, String>(0)?).copied().unwrap_or(0.0) })).map_err(e)?.collect::<Result<_, _>>().map_err(e);
     v
 }
-/// 전략마다 기간 안에 묶여 있던 돈 × 날 — 그 뒤에 닫힌 것과 아직 들고 있는 것도.
+/// Per strategy, money tied up inside the period × days — including trades closed later and those still open.
 fn tied(c: &Connection, from: &str, to: &str) -> Res<BTreeMap<String, f64>> {
     let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let mut q = c.prepare(&format!("SELECT engine, SUM(size_usd * (MIN(julianday(z), julianday(?2)) - MAX(julianday(opened_at), julianday(?1)))) FROM
@@ -57,14 +57,14 @@ fn tied(c: &Connection, from: &str, to: &str) -> Res<BTreeMap<String, f64>> {
 fn sum(v: &[Perf]) -> Perf { v.iter().fold(Perf::default(), |a, p| Perf { n: a.n + p.n, pnl: a.pnl + p.pnl, wins: a.wins + p.wins, ..a }) }
 fn win(p: &Perf) -> String { if p.n == 0 { "—".into() } else { format!("{:.0}%", p.wins as f64 / p.n as f64 * 100.0) } }
 
-/// config.yaml 의 숫자 하나. shortcut: 두 칸 들여쓴 `키: 숫자` 만 읽는다, 설정 해석기(yaml.rs)가 합쳐지면 바꾼다.
+/// One number of config.yaml. shortcut: reads only `key: number` indented by two spaces, use at_runtime::yaml when another form is needed.
 pub(crate) fn setting(root: &Path, section: &str, key: &str) -> Res<f64> {
     let t = std::fs::read_to_string(root.join("config.yaml")).map_err(|e| format!("config.yaml: {e}"))?;
     t.lines().skip_while(|l| !l.starts_with(&format!("{section}:"))).skip(1).take_while(|l| l.is_empty() || l.starts_with([' ', '#']))
         .find_map(|l| l.strip_prefix(&format!("  {key}:"))?.split('#').next()?.trim().parse().ok()).ok_or_else(|| format!("config.yaml has no number {section}.{key}"))
 }
 
-/// 도는 코인 엔진(명세): 따로 원장을 쓰는 것(state_dir)·주식(시드 없음)·꺼진 것(window 끝 = 0)은 뺀다.
+/// The running coin engines (specs): those with their own ledger (state_dir), stocks (no seed) and ones switched off (window end = 0) are left out.
 fn engines(root: &Path) -> Res<Vec<Engine>> {
     let dir = root.join("data/rust");
     let mut out = vec![];
@@ -79,7 +79,7 @@ fn engines(root: &Path) -> Res<Vec<Engine>> {
     if out.is_empty() { Err(format!("{}: not one coin engine is running", dir.display())) } else { Ok(out) }
 }
 
-/// 따옴표 안의 쉼표·줄바꿈·"" 를 아는 CSV.
+/// CSV that knows commas, line breaks and "" inside quotes.
 pub(crate) fn csv(t: &str) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut cell, mut quoted) = (vec![], vec![], String::new(), false);
     let mut it = t.chars().peekable();
@@ -100,7 +100,7 @@ pub(crate) fn csv(t: &str) -> Vec<Vec<String>> {
 fn usd(v: f64) -> String { format!("{}${:.2}", if v < 0.0 { "-" } else { "+" }, v.abs()) }
 fn pct(v: &Value) -> String { v.as_f64().map_or("—".into(), |x| format!("{x:+.2}%")) }
 
-/// 마지막 결산(운영과 같은 엔진으로 과거를 다시 돈 결과) → (본문, 요약 줄들).
+/// The last settlement (the past run again with the engines used in operation) → (body, summary lines).
 fn settlement(root: &Path, today: &str) -> Res<(String, Vec<String>)> {
     let dir = root.join("reports/settlement");
     let e = |p: &Path, x: String| format!("{}: {x}", p.display());
@@ -149,7 +149,7 @@ fn outside(c: &Connection, from: &str, to: &str) -> Res<String> {
         WHERE closed_at >= ? AND closed_at < ? AND trade_type IN ('floor', 'floor_anchor', 'adjustment')", params![from, to], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|x| format!("ledger read: {x}"))?;
     Ok(format!("Outside the strategies: interest {interest:+.2} USD · adjustments {moved:+.2} USD"))
 }
-/// 메신저 글 길이로 줄 단위로 자른다.
+/// Cuts at a line break to the length of a messenger text.
 fn clip(lines: &[String]) -> String {
     let mut b = String::new();
     for l in lines {
@@ -159,11 +159,11 @@ fn clip(lines: &[String]) -> String {
     b.trim_end().into()
 }
 
-/// 자산 기록 한 줄(그날 00:00 UTC): (자본, 평가손익까지 — 가격을 모르면 None).
+/// One row of the asset record (that day 00:00 UTC): (capital, with open profit and loss — None when a price is unknown).
 fn asset(c: &Connection, day: &str) -> Res<Option<(f64, Option<f64>)>> {
     c.query_row("SELECT capital, equity FROM equity_snapshots WHERE at = ? AND engine = 'TOTAL'", [format!("{day}T00:00:00+00:00")], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|x| format!("reading the asset record: {x}"))
 }
-/// 오늘의 자산 기록을 기다려야 하나 — 데스크가 자정 직후에 적는다. 5분이 지나면 없는 채로 보고한다.
+/// Is today's asset record still to be waited for? The desk writes it right after midnight. After 5 minutes the report goes out without it.
 pub fn wait(root: &Path, now: f64) -> Res<bool> {
     let day = (now / 86400.0) as i64;
     Ok(now - (day * 86400) as f64 <= 300.0 && asset(&ledger(root)?, &date(day))?.is_none())
@@ -227,7 +227,7 @@ pub fn make(root: &Path, period: &str, now: f64) -> Res<Report> {
     md += &format!("- {} {extra}\n", spans[0].0);
     brief.push(extra);
 
-    // 전략별 — 막 끝난 기간, 주간이면 30일도(한 주는 거래가 몇 건뿐이다)
+    // By strategy — the period that has just ended, and for a weekly report 30 days too (a week has only a few trades)
     let capital = setting(root, "account", "initial_capital_usd")?;
     let mine = perf(&c, from, to)?;
     let mut tables = vec![(spans[0].0.clone(), from.clone())];
@@ -248,7 +248,7 @@ pub fn make(root: &Path, period: &str, now: f64) -> Res<Report> {
         brief.push(format!("• {} {:+.2} USD, {} trades, win rate {} {mark}", p.name, p.pnl, p.n, win(p)));
     }
 
-    // 보유와 조용한 전략
+    // Holdings and quiet strategies
     let open: Vec<(String, String, f64, String)> = c.prepare("SELECT engine, symbol, size_usd, opened_at FROM open_positions ORDER BY engine, opened_at").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).map_err(err)?;
     md += &format!("\n## Coin strategies hold now: {}\n", open.len());
     for (e, s, usd, at) in &open { md += &format!("- {e} {s} ${usd:.2} · since {}\n", at.get(..16).unwrap_or(at).replace('T', " ")) }

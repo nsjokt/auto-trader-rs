@@ -1,4 +1,4 @@
-//! 알림 보내기: 남긴 순서·재시도·멈춤·버림 · 두 번 보내지 않음 · 비밀값 가림 · curl 로 나가는 요청의 모양(가짜 서버).
+//! Sending alerts: the order left, trying again, stopping, dropping · nothing sent twice · secrets hidden · the shape of the request curl sends (fake server).
 use at_jobs::alerts::{flush, put, redact, Discord, Reply};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -32,7 +32,7 @@ fn sends_in_order_and_only_once() {
     let r = flush(&d, T, Some(&post)).unwrap();
     assert_eq!((r.sent, r.left, r.dropped, r.busy), (4, 0, 0, false));
     assert_eq!(*sent.borrow(), ["auto_trader|error|⏪ delivered late (written 12-26 08:58 KST) first", "auto_trader|info|⏪ delivered late (written 12-26 08:59 KST) second",
-                                "auto_trader|warning|desk", "auto_trader|warning|⏪ delivered late (written 12-26 08:48 KST) late desk"]);      // 데스크의 알림은 10분 안이면 제때다
+                                "auto_trader|warning|desk", "auto_trader|warning|⏪ delivered late (written 12-26 08:48 KST) late desk"]);      // an alert of the desk is on time within 10 minutes
     assert_eq!(flush(&d, T, Some(&post)).unwrap().sent, 0);
     assert_eq!(sent.borrow().len(), 4);
 }
@@ -44,7 +44,7 @@ fn urgent_retries_once_and_failed_stays() {
     let n = RefCell::new(0);
     let r = flush(&d, T, Some(&|_: &str, _: &str, _: &str| { *n.borrow_mut() += 1; code(if *n.borrow() == 1 { 502 } else { 200 }) })).unwrap();
     assert_eq!((r.sent, *n.borrow()), (1, 2));
-    // 급하지 않은 것·429 가 오래 기다리라 할 때·답을 못 받음(시간 초과 = 갔을 수도 있다) = 이번에는 다시 안 한다. 파일은 남는다
+    // Not urgent, a 429 that asks for a long wait, no answer (a timeout may have arrived) = not tried again this time. The file stays
     for (level, reply) in [("warning", code(502)), ("error", Reply { code: 429, wait: Some("5.1".into()), ..Default::default() }), ("error", code(0))] {
         letter(&d, "1.json", T, level, "a");
         let n = RefCell::new(0);
@@ -63,23 +63,23 @@ fn outage_stops_but_one_bad_letter_does_not() {
     for i in 1..=5 { letter(&d, &format!("{i}.json"), T, "info", &i.to_string()) }
     let n = RefCell::new(0);
     let r = flush(&d, T, Some(&|_: &str, _: &str, _: &str| { *n.borrow_mut() += 1; code(0) })).unwrap();
-    assert_eq!((r.left, *n.borrow()), (5, 2));                    // 연속 두 번 실패 = 장애로 보고 멈춘다
-    // 디스코드가 글 자체를 거절(400)하는 것은 장애가 아니다: 앞에 둘이 있어도 뒤의 것은 간다
+    assert_eq!((r.left, *n.borrow()), (5, 2));                    // two failures in a row = taken for an outage, stop
+    // Discord refusing the text itself (400) is not an outage: the ones behind go out even after two of these
     let r = flush(&d, T, Some(&|_: &str, _: &str, t: &str| code(if t.ends_with('1') || t.ends_with('2') { 400 } else { 204 }))).unwrap();
     assert_eq!((r.sent, r.left), (3, 2));
-    // 실패가 이어지지 않으면 멈추지 않는다
+    // It does not stop when failures are not in a row
     for i in 3..=6 { letter(&d, &format!("{i}.json"), T, "info", &i.to_string()) }
     let r = flush(&d, T, Some(&|_: &str, _: &str, t: &str| code(if t.ends_with('4') || t.ends_with('6') { 204 } else { 503 }))).unwrap();
     assert_eq!((r.sent, r.left), (0, 6));
     std::fs::remove_file(d.join("2.json")).unwrap();
     let r = flush(&d, T, Some(&|_: &str, _: &str, t: &str| code(if t.ends_with('3') || t.ends_with('5') { 204 } else { 503 }))).unwrap();
-    assert_eq!((r.sent, r.left), (2, 3));                         // 1 실패 → 3 성공 → 4 실패 → 5 성공 → 6 실패
+    assert_eq!((r.sent, r.left), (2, 3));                         // 1 fails → 3 sent → 4 fails → 5 sent → 6 fails
 }
 
 #[test]
 fn broken_and_old_letters_do_not_block() {
     let d = dir("bad");
-    std::fs::write(d.join("1.json"), "{\"t\": 1").unwrap();                                   // 반쯤 쓰임
+    std::fs::write(d.join("1.json"), "{\"t\": 1").unwrap();                                   // half written
     letter(&d, "2.json", T, "nope", "odd level");
     letter(&d, "3.json", 1e17, "info", "odd time");
     std::fs::write(d.join("4.json"), json!({"t": T, "level": "info", "text": "odd sender", "source": 3}).to_string()).unwrap();
@@ -116,10 +116,10 @@ fn put_keeps_the_python_format_and_the_limit() {
     let n = names(&d);
     assert!(n.len() == 2 && n[0].starts_with("1766707200500_jobs") && n[0].ends_with(".json"), "{n:?}");
     let v: Value = serde_json::from_slice(&std::fs::read(d.join(&n[0])).unwrap()).unwrap();
-    assert_eq!(v, json!({"t": T + 0.5, "level": "error", "text": "job `x` failed", "source": "scheduler"}));      // 남긴 순서 = 이름 순서
+    assert_eq!(v, json!({"t": T + 0.5, "level": "error", "text": "job `x` failed", "source": "scheduler"}));      // order left = order of names
     let sent = RefCell::new(vec![]);
     flush(&d, T + 60.0, Some(&|u: &str, _: &str, t: &str| { sent.borrow_mut().push(format!("{u}|{t}")); code(204) })).unwrap();
-    assert_eq!(*sent.borrow(), ["scheduler|job `x` failed", "scheduler|the same millisecond"]);      // 실행기의 알림은 이 길 하나뿐이다 = 늦은 것이 아니다
+    assert_eq!(*sent.borrow(), ["scheduler|job `x` failed", "scheduler|the same millisecond"]);      // the runner's alerts have only this way = not late
     for i in 0..200 { letter(&d, &format!("{i}.json"), T, "info", "") }
     assert!(put(&d, T, "s", "error", "x").unwrap_err().contains("full"));
     assert_eq!(names(&d).len(), 200);
@@ -138,7 +138,7 @@ fn secrets_are_masked() {
     assert_eq!(redact(plain), plain);
 }
 
-/// 요청 하나를 받아 적고 정한 답을 주는 서버.
+/// A server that writes down one request and gives a set answer.
 fn server(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/api/webhooks/1/sec\"ret", l.local_addr().unwrap());

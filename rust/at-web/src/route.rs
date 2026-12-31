@@ -1,28 +1,28 @@
-//! 주소 표와 나눠 주기. 묶음마다 자기 파일의 ROUTES 만 고친다.
+//! The address table and how requests are handed out. Each group changes only ROUTES in its own file.
 use crate::{ctx::Ctx, guard, read_bars, read_board, read_chart, read_ledger, read_ops, stat, write};
 use at_data::httpd::{Limits, Req, Resp};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Mutex;
 
-/// 읽기 · 화면 기억(알림·그림, 토큰 없음) · 제어(토큰).
+/// Read · screen memory (alerts, drawings; no token) · control (token).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grade { Read, Screen, Control }
-/// Heavy = 모두 합쳐 동시에 HEAVY_MAX, Solo = 그 주소만 한 번에 하나(겹치면 적힌 코드)·1분에 SOLO_PER_MIN(넘으면 429).
+/// Heavy = at most HEAVY_MAX of them all at once; Solo = that address one at a time (the code given when they overlap) and SOLO_PER_MIN a minute (429 beyond).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Weight { Light, Heavy, Solo(u16) }
 pub const HEAVY_MAX: usize = 4;
 pub const SOLO_PER_MIN: usize = 6;
 
-/// path 의 `{이름}` = 조각 하나, 끝의 `{*}` = 나머지 전부. call 의 셋째 = 그 자리에 온 글자들.
+/// `{name}` in path = one piece, `{*}` at the end = all the rest. The third argument of call = the texts found there.
 pub struct Route { pub method: &'static str, pub path: &'static str, pub grade: Grade, pub weight: Weight, pub call: fn(&Ctx, &Req, &[&str]) -> Resp }
 pub const fn get(path: &'static str, weight: Weight, call: fn(&Ctx, &Req, &[&str]) -> Resp) -> Route { Route { method: "GET", path, grade: Grade::Read, weight, call } }
 
 pub fn all() -> Vec<&'static [Route]> { vec![stat::ROUTES, read_ledger::ROUTES, read_ops::ROUTES, read_chart::ROUTES, read_bars::ROUTES, read_board::ROUTES, write::ROUTES] }
 
-/// 시세 서비스가 답 없이 매달리면 시세를 묻는 요청마다 일꾼 하나가 몇 초씩 묶인다. 브라우저 하나는 동시에 여섯까지 잇는다 → 다섯이 한꺼번에 보아도 원장 칸이 답한다.
+/// When the quote service hangs without an answer, every request for quotes ties up one worker for seconds. One browser opens up to six at once → the ledger panels answer even with five people watching.
 pub fn limits() -> Limits { Limits { workers: 32, ..Limits::default() } }
-/// 본문 상한(바이트). 지표 계산은 봉 20,000개가 들어갈 크기.
+/// Body limit (bytes). For indicators large enough for 20,000 bars.
 pub fn body_cap(_method: &str, path: &str) -> usize {
     match path { "/api/indicators/compute" => 3 << 20, "/api/tv/drawings" => 300 << 10, _ => 64 << 10 }
 }
@@ -76,5 +76,5 @@ impl App {
         }
     }
 }
-struct Free<'a>(&'a App, &'static str);      // 함수가 패닉해도 자리를 비운다
+struct Free<'a>(&'a App, &'static str);      // frees the place even when the function panics
 impl Drop for Free<'_> { fn drop(&mut self) { if let Some(s) = self.0.solo.lock().unwrap_or_else(|e| e.into_inner()).get_mut(self.1) { s.0 = false } } }

@@ -1,15 +1,15 @@
-//! 판단 이유에 적힌 숫자가 그 주기의 입력에 있었는가(scripts/live_judge/check_reasons.py 의 규칙). 손익은 보지 않는다.
-//! 입력 = 스냅샷 + 프롬프트에 보여 준 보유. 그대로 없으면 그 코인 봉에서 계산해 낼 수 있는 값인지 본다. 그래도 없으면 '근거를 못 찾은 숫자'.
+//! Were the numbers written in a judgement's reason in the input of that cycle? Profit is not looked at.
+//! Input = the snapshot + the holdings shown in the prompt. A number not there as it is may be one that can be computed from that coin's bars. If not even that, it is a 'number without a source'.
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-const FRAME: [f64; 9] = [1.0, 2.0, 3.0, 4.0, 7.0, 12.0, 24.0, 30.0, 72.0];      // 봉 주기·보유 시간·손절 폭 이름에 쓰는 수
-const UNITS: [f64; 5] = [1.0, 0.01, 1e3, 1e6, 1e9];                               // 그대로 · % · k · M · B
-const LEVELS: [f64; 3] = [0.02, 0.03, 0.05];                                      // 틀의 손절·익절·트레일 폭
+const FRAME: [f64; 9] = [1.0, 2.0, 3.0, 4.0, 7.0, 12.0, 24.0, 30.0, 72.0];      // numbers used to name bar intervals, holding times and stop widths
+const UNITS: [f64; 5] = [1.0, 0.01, 1e3, 1e6, 1e9];                               // as it is · % · k · M · B
+const LEVELS: [f64; 3] = [0.02, 0.03, 0.05];                                      // stop, take-profit and trail widths of the exit rules
 
 fn digits(b: &[u8], i: usize) -> usize { b[i.min(b.len())..].iter().take_while(|c| c.is_ascii_digit()).count() }
 
-/// 글에 적힌 숫자들(앞에 붙은 부호·$, 자리 쉼표, 소수, 지수까지). 낱말에 붙은 숫자(sma20)는 아니다.
+/// The numbers in a text (with leading sign and $, thousands commas, decimals, exponent). A number stuck to a word (sma20) is not one.
 fn written(s: &str) -> Vec<&str> {
     let (b, mut i, mut out) = (s.as_bytes(), 0, vec![]);
     while i < b.len() {
@@ -32,7 +32,7 @@ fn written(s: &str) -> Vec<&str> {
 }
 fn plain(m: &str) -> String { m.replace([',', '$'], "") }
 
-/// i 에서 시작하는 날짜(2026-12-25, 2026-12, 뒤에 시각이 붙은 것)의 길이. 없으면 0.
+/// Length of a date starting at i (2026-12-25, 2026-12, with a time after it). 0 when there is none.
 fn date(b: &[u8], i: usize) -> usize {
     let two = |at: usize, lo: u8, hi: u8| digits(b, at) >= 2 && (lo..=hi).contains(&((b[at] - b'0') * 10 + b[at + 1] - b'0'));
     let is = |at: usize, c: u8| b.get(at) == Some(&c);
@@ -65,7 +65,7 @@ fn numbers(v: &Value, out: &mut Vec<f64>) {
     }
 }
 
-/// 그 코인 봉에서 흔히 계산해 쓰는 값: 봉마다 등락률 · 지난 종가 대비 등락률 · 마지막 종가의 ±2·3·5% 가격.
+/// Values often computed from that coin's bars: change per bar · change against past closes · prices ±2, 3, 5 % from the last close.
 fn derived(market: &Value) -> Vec<f64> {
     let mut out = vec![];
     for k in ["bars_4h", "bars_1d", "bars_1w"] {
@@ -82,7 +82,7 @@ fn hit(x: f64, tol: f64, pool: &[f64], units: &[f64]) -> bool {
     units.iter().any(|u| [x * u, -x * u].iter().any(|y| pool.get(pool.partition_point(|p| *p < y - tol * u)).is_some_and(|p| *p <= y + tol * u)))
 }
 
-/// 근거를 못 찾은 숫자들. 적은 자릿수만큼의 반올림은 같은 값으로 본다('1440' = 1435~1445). pool = 입력에 있는 값, calc = 봉에서 계산한 값(단위를 바꾸지 않고 견준다), 둘 다 작은 것부터.
+/// The numbers without a source. Rounded to the digits written they count as the same ('1440' = 1435–1445). pool = values in the input, calc = values computed from bars (compared without changing units), both from the smallest up.
 pub fn missing(reason: &str, pool: &[f64], calc: &[f64]) -> Vec<String> {
     let text = without_dates(reason);
     written(&text).into_iter().filter(|m| {
@@ -97,7 +97,7 @@ pub fn missing(reason: &str, pool: &[f64], calc: &[f64]) -> Vec<String> {
     }).map(String::from).collect()
 }
 
-/// 이유 글 → 근거를 못 찾은 숫자들. since(ISO) 뒤의 주기만, 스냅샷이 남은 것만.
+/// Text of the reason → its numbers without a source. Only cycles after since (ISO) whose snapshot is still there.
 pub fn by_reason(snapshots: &[Value], judgments: &[Value], since: &str) -> Map<String, Value> {
     let snaps: HashMap<&str, &Value> = snapshots.iter().filter_map(|r| Some((r["cycle"].as_str()?, &r["snapshot"]))).collect();
     let sorted = |mut v: Vec<f64>| { v.sort_by(f64::total_cmp); v };

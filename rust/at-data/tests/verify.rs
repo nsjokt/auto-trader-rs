@@ -1,4 +1,4 @@
-//! 결과값 검증 — 실패·빈 답·짧은 답·이상한 값을 넣어, 조용히 지나가지 않고 오류·알림으로 보이는지.
+//! Checking results — failures, empty, short and odd answers go in: do they show as an error or alert instead of passing in silence?
 mod common;
 use at_data::{collect::Cfg, day::Days, door::Raw, equity::{self, Daily, Day}, httpd, price::No, snapshot, store::{Series, Store}, venue::{us as cal, Place}};
 use common::*;
@@ -21,7 +21,7 @@ fn one_broken_series_does_not_stop_the_others() {
     let two = [(BTC, "1h"), (ETH, "1h")];
     fill(&d.join("market"), &two, T0, 30);
     let m = d.join("market/binance/perp/BTC/1h/manifest.json");
-    std::fs::write(&m, r#"{"generation": 3}"#).unwrap();             // 읽히지만 목록이 없다 — 빈 저장소로 보고 새로 쓰면 있던 봉을 모두 잃는다
+    std::fs::write(&m, r#"{"generation": 3}"#).unwrap();             // it can be read but has no list — taking it for an empty store and writing anew would lose every bar
     let s = Series::new("binance", "perp", "BTC", "1h").unwrap();
     assert!(Store { root: d.join("market") }.read(&s).is_err());
     let w = open(d.clone(), registry(&d, &two), told, good);
@@ -47,14 +47,14 @@ fn a_hole_inside_an_answer_is_told() {
     assert!(a.iter().any(|x| x.contains("missing inside an exchange's answer: 1 so far")), "{a:?}");
 }
 
-/// 못 남긴 알림은 알린 것이 아니다 — 보관함을 다시 쓸 수 있게 되면 나간다.
+/// An alert that could not be written has not been told — it goes out once the outbox can be written again.
 #[test]
 fn an_alert_that_could_not_be_left_is_tried_again() {
     let w = world("lostalert", &[(BTC, "1m")], Some(T0), told, |u| if u.contains("klines") { ok(klines(u, &|t, c| (t != T0 + M).then_some(c))) } else { good(u) });
     w.step();
     at(T0 + 3 * M + 8_000);
     w.step();
-    std::fs::write(w.d.join("alert_outbox"), b"").unwrap();                 // 보관함 자리에 파일 — 남길 수 없다
+    std::fs::write(w.d.join("alert_outbox"), b"").unwrap();                 // a file in the outbox's place — nothing can be left there
     w.s.send(&w.s.alerts(now()));
     std::fs::remove_file(w.d.join("alert_outbox")).unwrap();
     at(now() + M);
@@ -62,7 +62,7 @@ fn an_alert_that_could_not_be_left_is_tried_again() {
     assert!(outbox(&w).contains("missing inside an exchange's answer"), "{:?}", outbox(&w));
     assert!(w.s.alerts(now()).is_empty(), "once noted it is not repeated");
 }
-/// 200 + 빈 목록만 오는 새 시리즈를 '받는 중'으로만 두지 않는다. 첫 봉이 닫힐 만큼(한 봉 + 5분)은 기다린다.
+/// A new series that only gets 200 + empty lists does not stay 'being fetched' for ever. It waits long enough for a first bar to close (one bar + 5 min).
 #[test]
 fn a_series_that_never_gets_a_bar_is_told() {
     let w = world("neverbar", &[(BTC, "1h")], None, told, |u| if u.contains("klines") { ok(json!([])) } else { good(u) });
@@ -113,7 +113,7 @@ fn a_stock_that_keeps_failing_is_told() {
             "indicators": {"quote": [{"open": [9, 9], "high": [9, 9], "low": [9, 9], "close": [9, 9], "volume": [1, 1]}], "adjclose": [{"adjclose": [9, 9]}]}}]}}))
     });
     std::fs::create_dir_all(w.d.join("ohlcv")).unwrap();
-    equity::write_files(cal::NY, &w.d.join("ohlcv"), "XLE", &Daily { days: vec![day(21), day(22)], ..Default::default() }, T0).unwrap();      // 옛 파일에 21일이 있는데 답에는 없다 → 쓰지 않고 오류
+    equity::write_files(cal::NY, &w.d.join("ohlcv"), "XLE", &Daily { days: vec![day(21), day(22)], ..Default::default() }, T0).unwrap();      // the old file has the 21st but the answer does not → nothing written, an error
     for _ in 0..60 { at(now() + 1_000); w.step(); }
     let s = w.stat(&key(id, "1d"));
     assert!(s["errors_run"].as_u64() >= Some(3), "{s}");
@@ -175,7 +175,7 @@ fn a_backup_of_nothing_is_a_failure_and_is_told() {
     let d = dir("nobackup");
     std::fs::create_dir_all(d.join("empty")).unwrap();
     assert!(snapshot::export(&d.join("empty"), &d.join("to"), T0, false).is_err());
-    let w = world("badcopy", &[(BTC, "1h")], Some(T0), |c| Cfg { snapshot: Some(c.root.parent().unwrap().join("instruments.yaml/x")), ..told(c) }, good);      // 파일 아래에는 폴더를 못 만든다
+    let w = world("badcopy", &[(BTC, "1h")], Some(T0), |c| Cfg { snapshot: Some(c.root.parent().unwrap().join("instruments.yaml/x")), ..told(c) }, good);      // no folder can be made below a file
     w.s.keep_house(T0 / D * D + 16 * M);
     assert!(outbox(&w).contains("cleaning up failed"), "{}", outbox(&w));
 }
@@ -225,7 +225,7 @@ fn a_file_we_cannot_open_is_not_a_missing_page() {
     assert_eq!([get("none"), get("shut")], ["404", "500"]);
 }
 
-/// 첫 등록은 10년 치다 — 나눠 쓰되 하나도 빠지지 않고, 배당은 그 봉과 함께.
+/// A first registration is 10 years long — written in parts, but nothing is left out and each dividend comes with its bar.
 #[test]
 fn a_long_first_fill_is_taken_in_parts() {
     let days: Vec<i64> = (cal::day(2026, 6, 1)..=cal::day(2026, 12, 23)).filter(|d| cal::is_trading_day(*d)).collect();

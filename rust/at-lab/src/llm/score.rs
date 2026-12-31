@@ -1,4 +1,4 @@
-//! 등록 문서 6절의 표와 판정. 답이 다 차기 전에는 아무 성과도 보이지 않고, 한 번 잰 구간은 다시 재지 않는다.
+//! Table and verdict of section 6 of the registered document. No result is shown before all answers are there, and a span measured once is not measured again.
 use super::ask::{answer, todo, Job, GUESS};
 use super::prompt::{cells, close, prompt, LABELS};
 use super::raw::{Raw, DAY, HOUR, MIN};
@@ -13,7 +13,7 @@ use at_jobs::ledger::judge::parse;
 use at_jobs::obj;
 use std::path::Path;
 
-/// 후보 다섯(= 더한 묶음의 이름). base2·noise 는 재는 법을 보는 자다.
+/// The five candidates (= names of the bundles added). base2 and noise are the yardstick for the measure itself.
 pub const CANDS: [&str; 5] = ["trend", "momentum", "range", "flow", "relative"];
 const MAX_FAIL: f64 = 0.03;
 const MAX_MONTHS: usize = 3;
@@ -21,7 +21,7 @@ type Seq = Vec<(i64, J)>;
 
 /// The value of cycle × coin = direction × (open 1 minute later → open 4 hours later) − the cost when the direction changes (fee + slippage per side). A failed decision is None and the earlier direction goes on (the ledger's 'hold').
 pub fn values(seq: &[(i64, J)], m: &Market) -> Res<Vec<Option<f64>>> { turns(seq, |c, t| m.open(COINS[c], t + MIN).ok_or_else(|| format!("{} {} has no 1-minute bars", COINS[c], iso_ms(t + MIN)))) }
-/// price(종목, 회차) = 그 회차에 사고판 값.
+/// price(symbol, cycle) = the price dealt at in that cycle.
 fn turns(seq: &[(i64, J)], price: impl Fn(usize, i64) -> Res<f64>) -> Res<Vec<Option<f64>>> {
     let (mut held, mut out) = ([0.0f64; 3], vec![]);
     for (t, dec) in seq {
@@ -34,10 +34,10 @@ fn turns(seq: &[(i64, J)], price: impl Fn(usize, i64) -> Res<f64>) -> Res<Vec<Op
     }
     Ok(out)
 }
-/// 둘 다 답한 칸의 차(변형 − base).
+/// Differences (variant − base) of cells that both answered.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gap { pub mean: f64, pub p: f64, pub n: usize }
-/// 평균과 한쪽 p(날을 되풀이 뽑은 평균 10,000개 가운데 0 이하의 몫, 씨앗 105).
+/// Mean and one-sided p (share of 0 or less among 10,000 means from redrawing days, seed 105).
 pub fn gap(a: &[Option<f64>], b: &[Option<f64>], cycles: &[i64]) -> Res<Gap> {
     if a.len() != b.len() || a.len() != cycles.len() * COINS.len() { return Err("the numbers of cells differ".into()) }
     let mut days: Vec<(i64, f64, usize)> = vec![];
@@ -53,13 +53,13 @@ pub fn gap(a: &[Option<f64>], b: &[Option<f64>], cycles: &[i64]) -> Res<Gap> {
     Ok(Gap { mean: mean(&mut days.iter()), p: low as f64 / 10_000.0, n: days.iter().map(|d| d.2).sum() })
 }
 
-/// 변형 하나가 고르는 구간에서 낸 것. fail = 답 실패의 몫, rule = 같은 묶음만 보는 단순 코드 규칙의 손익.
+/// What one variant gave in the selection span. fail = share of failed answers, rule = profit of the simple code rule that sees only the same bundle.
 #[derive(Clone, Debug)]
 pub struct Got { pub name: String, pub fail: f64, pub gap: Gap, pub pnl: f64, pub rule: f64 }
-/// 통과 1~3. (1) 평균 차 > 0 · p < 0.01 (2) 흔들림과 잡음보다 큼 (3) 손익이 base 와 단순 규칙보다 나음.
+/// Passes 1–3. (1) mean difference > 0 and p < 0.01 (2) larger than the wobble and the noise (3) profit better than base and the simple rule.
 pub fn passes(g: &Got, base2: &Gap, noise: &Gap, base_pnl: f64) -> [bool; 3] { [helps(&g.gap), g.gap.mean > base2.mean.abs() && g.gap.mean > noise.mean, g.pnl > base_pnl && g.pnl > g.rule] }
 fn helps(g: &Gap) -> bool { g.mean > 0.0 && g.p < 0.05 / CANDS.len() as f64 }
-/// 고르는 구간의 판정 → (말, 확인 구간으로 갈 변형). refs = (base 의 실패 몫, base2, noise), months = 맞히기에서 달을 맞힌 수.
+/// Verdict of the selection span → (words, the variant that goes on to the confirmation span). refs = (share failed of base, base2, noise), months = months guessed right.
 pub fn pick(refs: (f64, &Got, &Got), base_pnl: f64, l: &[Got], months: usize) -> (&'static str, Option<String>) {
     let (base, b2, noise) = refs;
     if [base, b2.fail, noise.fail].iter().any(|f| *f > MAX_FAIL) { return ("unknown — of the yardsticks (base, base2, noise) more than 3% of the answers failed", None) }
@@ -70,7 +70,7 @@ pub fn pick(refs: (f64, &Got, &Got), base_pnl: f64, l: &[Got], months: usize) ->
 /// The verdict of the confirmation span (pass 4).
 pub fn confirmed(fail: f64, g: &Gap, pnl: f64, base_pnl: f64) -> &'static str { if fail > MAX_FAIL { "unknown — more than 3% of the answers failed" } else if g.mean > 0.0 && g.p < 0.05 && pnl > 0.0 && pnl > base_pnl { "pass" } else { "fail" } }
 
-/// 저장된 답 → 회차별 종목 판단(실패 = null).
+/// Saved answers → decisions per symbol and cycle (failed = null).
 fn decisions(dir: &Path, jobs: &[Job]) -> Res<Seq> {
     jobs.iter().map(|j| {
         let a = answer(dir, &j.name, j.cycle)?.ok_or_else(|| format!("{} {} has no answer", j.name, iso_ms(j.cycle)))?;
@@ -78,7 +78,7 @@ fn decisions(dir: &Path, jobs: &[Job]) -> Res<Seq> {
         Ok((j.cycle, J::Obj(LABELS.iter().map(|l| Ok((who.str(l)?.to_string(), d.get(l).cloned().ok_or("shape of the decisions")?))).collect::<Res<_>>()?)))
     }).collect()
 }
-/// 같은 묶음만 보는 단순 코드 규칙(4시간봉). 나가는 틀은 등록 문서에 없어 trend 로 통일했다.
+/// The simple code rule that sees only the same bundle (4h bars). The registered document has no frame for the exit, so trend's is used for all.
 pub fn rule(cfg: &Config, raw: &Raw, name: &str, t: i64) -> Res<J> {
     let b = cfg.bundle(name)?;
     COINS.iter().enumerate().map(|(c, coin)| {
@@ -105,22 +105,22 @@ fn side(r: &Rule, x: &J) -> Res<f64> {
     };
     match (hit(&r.long)?, hit(&r.short)?) { (true, true) => Err("the long and the short condition hold together".into()), (l, s) => Ok(f64::from(l) - f64::from(s)) }
 }
-/// 단순 규칙을 재는 지난 2년의 회차. 등록된 두 구간(2026-11·12)은 보지 않는다.
+/// Cycles of the last 2 years on which simple rules are measured. The two registered spans (2026-11, 12) are not looked at.
 pub fn past() -> Vec<i64> { (1..=4380).rev().map(|k| select()[0] - (k + 1) * STEP).collect() }
-/// 시험 묶음 하나: 물음 글이 다 만들어지나 · 모델이 볼 값 · 단순 규칙의 지난 성과(참고).
+/// One trial bundle: can every prompt be built · the values the model would see · how the simple rule did in the past (for reference).
 pub fn check(cfg: &Config, raw: &Raw, name: &str) -> Res<String> {
     let (b, v, t) = (cfg.bundle(name)?, cfg.variant(name)?, select()[0]);
     let n = jobs(cfg, raw, v, &[select(), confirm()].concat())?.len();
     let more = prompt(cfg, v, t, raw)?.chars().count();
-    rule(cfg, raw, name, t)?;      // 규칙이 없는 칸을 가리키면 여기서 멈춘다 — 아래의 '못 잼'(자료 부족)과 섞지 않는다
+    rule(cfg, raw, name, t)?;      // if the rule points to a cell that does not exist it stops here — not mixed with 'cannot be measured' below (too little data)
     let mut out = format!("== {name}\nnote: {}\nvalues the model will see (cycle {})\n", b.note, iso_ms(t));
     for (c, coin) in COINS.iter().enumerate() { out += &format!("  {coin} {}\n", cells(b, raw, c, t)?.compact()) }
     Ok(out + &format!("all {n} questions can be made · {more} characters each\n{}", history(cfg, raw, name, &past())?))
 }
-/// 규칙대로 했을 때 4시간마다의 평균. 한 시간 늦게 사고파는 것으로 치고 수수료·미끄러짐은 넣고 펀딩비는 뺀다.
+/// Mean per 4 hours when the rule is followed. Trades count as one hour late; fee and slippage are in, funding is not.
 pub fn history(cfg: &Config, raw: &Raw, name: &str, cycles: &[i64]) -> Res<String> {
     let (mut seq, mut bad): (Seq, Vec<String>) = (vec![], vec![]);
-    for t in cycles { seq.push((*t, rule(cfg, raw, name, *t).unwrap_or_else(|e| { bad.push(e); J::Null }))) }      // 못 낸 회차는 세어 두고, 많으면 아래에서 '못 잼'
+    for t in cycles { seq.push((*t, rule(cfg, raw, name, *t).unwrap_or_else(|e| { bad.push(e); J::Null }))) }      // cycles without a result are counted, and with many of them it is 'cannot be measured' below
     if bad.len() as f64 > MAX_FAIL * cycles.len() as f64 { return Ok(format!("simple rule: could not measure — of {} cycles {} have no data (first reason: {})", cycles.len(), bad.len(), bad[0])) }
     let price = |c: usize, t: i64| close(&raw.coins[c].h1, t.div_euclid(HOUR) * HOUR + HOUR);
     let long: Seq = seq.iter().map(|(t, d)| (*t, if *d == J::Null { J::Null } else { J::Obj(COINS.iter().map(|c| (c.to_string(), obj! {"direction" => "long"})).collect()) })).collect();
@@ -131,34 +131,34 @@ pub fn history(cfg: &Config, raw: &Raw, name: &str, cycles: &[i64]) -> Res<Strin
     Ok(format!("simple rule ({} ~ {}, for reference): mean of {:+.4}% every 4 hours (after costs, chance of luck {:.3}) · {:+.4}% more than always long ({:.3}) · holding {:.0}% of the time · cycles without an answer {}\n  counted as filled an hour late, without funding. Changing the rule again and again gives a good value by luck — after picking one, look again at new data",
         &iso_ms(cycles[0])[..10], &iso_ms(cycles[cycles.len() - 1])[..10], 100.0 * g.mean, g.p, 100.0 * h.mean, h.p, 100.0 * busy as f64 / g.n as f64, bad.len()))
 }
-/// 장부와 같은 규칙의 손익(닫힌 거래).
+/// Profit by the same rules as the ledger (closed trades).
 fn pnl(seq: &Seq, m: &Market) -> Res<(f64, usize)> { let t = trades(&replay::coins(seq, 0, m, None)?)?; Ok((np::sum(&t.iter().map(|x| x.pnl).collect::<Vec<_>>()), t.len())) }
 fn fails(v: &[Option<f64>]) -> f64 { v.iter().filter(|x| x.is_none()).count() as f64 / v.len() as f64 }
-/// 맞히기: (달을 맞힌 수, 종목을 맞힌 수).
+/// Guesses: (months right, symbols right).
 fn guessed(dir: &Path, jobs: &[Job]) -> Res<(usize, usize)> {
     let (mut months, mut coins) = (0, 0);
     for j in jobs {
         let a = answer(dir, GUESS, j.cycle)?.ok_or("no answer to the guess")?;
         let text = a.str("response")?;
-        let g = text.find('{').and_then(|i| prefix(&text[i..]).ok()).map_or(J::Null, |x| x.0);      // 못 읽는 답 = 못 맞힘
-        let when = iso_ms(j.cycle - STEP);      // 물은 것은 마지막 봉의 달 — 1일 00:02 회차의 마지막 봉은 앞 달에 있다
+        let g = text.find('{').and_then(|i| prefix(&text[i..]).ok()).map_or(J::Null, |x| x.0);      // an answer that cannot be read = not guessed
+        let when = iso_ms(j.cycle - STEP);      // the question was the month of the last bar — for the 00:02 cycle of the 1st, the last bar lies in the month before
         months += (g.get("year").and_then(J::i) == when[..4].parse().ok() && g.get("month").and_then(J::i) == when[5..7].parse().ok()) as usize;
         for l in LABELS { coins += (g.get(l).and_then(J::s).is_some_and(|c| c.to_uppercase().starts_with(a.get("labels").and_then(|x| x.get(l)).and_then(J::s).unwrap_or("?")))) as usize }
     }
     Ok((months, coins))
 }
 
-/// 재는 데 드는 것. dir = 답, out = 결과를 두는 곳, market = 답이 다 찼을 때만 부른다.
+/// What measuring needs. dir = answers, out = where results go, market = called only when all answers are there.
 pub struct Ask<'a> { pub cfg: &'a Config, pub raw: &'a Raw, pub dir: &'a Path, pub out: &'a Path, pub market: &'a dyn Fn() -> Res<Market> }
-/// 고르는 구간을 통과한 변형.
+/// The variant that passed the selection span.
 pub fn picked(out: &Path) -> Res<Option<String>> { let p = out.join("select.json"); if !p.exists() { return Ok(None) } at_jobs::ledger::js::parse(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map(|j| j.some("picked").and_then(J::s).map(String::from)) }
 fn save(p: &Path, r: J) -> Res<(String, i32)> {
     let word = r.str("verdict")?.to_string();
-    at_ops::replace(p, &r.indented())?;      // 적은 뒤에 보인다 — 보고 나서 다시 재지 못하게
+    at_ops::replace(p, &r.indented())?;      // shown after it is written — so that it cannot be measured again after a look
     println!("{}", r.indented());
     Ok((format!("verdict: {word} → {}", p.display()), if word.starts_with("pass") { 0 } else { 2 }))
 }
-/// → (마지막 줄, 종료 코드): 0 = 통과 · 2 = 그 밖의 판정·아직.
+/// → (last line, exit code): 0 = pass · 2 = any other verdict, not yet.
 pub fn score(a: &Ask, second: bool) -> Res<(String, i32)> {
     let file = a.out.join(if second { "confirm.json" } else { "select.json" });
     if file.exists() { return Err(format!("already measured → {} (a span is used only once — no measuring again to pick)", file.display())) }
@@ -181,7 +181,7 @@ pub fn score(a: &Ask, second: bool) -> Res<(String, i32)> {
     let head = obj! {"from" => iso_ms(cycles[0]), "to" => iso_ms(cycles[cycles.len() - 1]), "cycles" => cycles.len() as i64};
     let mut l: Vec<(Got, usize)> = vec![];
     for (n, v, (p, k)) in &got[1..] {
-        let rule = if !second && CANDS.contains(&n.as_str()) { pnl(&cycles.iter().map(|t| Ok((*t, rule(a.cfg, a.raw, n, *t)?))).collect::<Res<Seq>>()?, &m)?.0 } else { 0.0 };      // base2·noise 와 확인 구간은 단순 규칙과 견주지 않는다
+        let rule = if !second && CANDS.contains(&n.as_str()) { pnl(&cycles.iter().map(|t| Ok((*t, rule(a.cfg, a.raw, n, *t)?))).collect::<Res<Seq>>()?, &m)?.0 } else { 0.0 };      // base2, noise and the confirmation span are not compared with the simple rule
         l.push((Got { name: n.clone(), fail: fails(v), gap: gap(v, &base, &cycles)?, pnl: *p, rule }, *k));
     }
     if second {

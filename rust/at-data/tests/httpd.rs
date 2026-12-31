@@ -1,4 +1,4 @@
-//! 서버 몸통: 깨진·큰·느린 요청에 죽지 않는다(설계 4.1). 날 요청을 소켓으로 보낸다.
+//! The server body: broken, large or slow requests do not kill it (design 4.1). Raw requests are sent over a socket.
 use at_data::httpd::*;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -14,7 +14,7 @@ fn start(l: Limits, f: impl Fn(Req) -> Resp + Send + Sync + 'static) -> u16 {
     std::thread::spawn(move || serve(s, l, |_, p| if p == "/big" { 300 << 10 } else { 64 << 10 }, f));
     port
 }
-/// 요청을 그대로 되돌려 주는 서버.
+/// A server that sends the request back as it is.
 fn echo(l: Limits) -> u16 {
     start(l, |q| if q.path == "/panic" { panic!("panic for the test") } else { Resp::json(200, &json!({"m": q.method, "p": q.path, "q": q.query, "h": q.headers, "n": q.body.len(), "b": String::from_utf8_lossy(&q.body[..q.body.len().min(99)])})) })
 }
@@ -30,7 +30,7 @@ fn head_too_big() {
     let head = |n: usize| { let h = "GET / HTTP/1.1\r\nHost: t\r\nX: "; format!("{h}{}\r\n\r\n", "a".repeat(n - h.len())) };
     assert_eq!(code(&raw(p, head(8 << 10))), 200);
     assert_eq!(code(&raw(p, head((8 << 10) + 1))), 431);
-    assert_eq!(code(&raw(p, "a".repeat(9 << 10))), 431);      // 끝나지 않는 머리말
+    assert_eq!(code(&raw(p, "a".repeat(9 << 10))), 431);      // headers that never end
     assert_eq!(code(&get(p, "/")), 200);
 }
 
@@ -41,7 +41,7 @@ fn body_over_cap_refused_before_read() {
     assert_eq!(code(&raw(p, "POST /x HTTP/1.1\r\nContent-Length: 70000\r\n\r\n")), 413);
     assert_eq!(code(&raw(p, "POST /x HTTP/1.1\r\nContent-Length: 99999999999999999999999999\r\n\r\n")), 413);
     assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-    let body = "b".repeat(70_000);                             // 상한은 주소마다. 이미 다 보낸 큰 본문도 413 이 끊기지 않고 닿는다
+    let body = "b".repeat(70_000);                             // the limit differs by address. The 413 arrives unbroken even for a large body that was sent whole
     let post = |path: &str| {
         let (mut s, mut b) = (open(p), String::new());
         s.write_all(format!("POST {path} HTTP/1.1\r\nContent-Length: 70000\r\n\r\n{body}").as_bytes()).unwrap();
@@ -58,12 +58,12 @@ fn slow_or_short_requests_give_the_worker_back() {
     let t = Instant::now();
     assert_eq!(code(&raw(p, "POST /x HTTP/1.1\r\nContent-Length: 100\r\n\r\n0123456789")), 408);
     assert!((900..3000).contains(&t.elapsed().as_millis()), "{:?}", t.elapsed());
-    let mut s = open(p);                                       // 한 바이트씩 보내면 소켓 제한은 매번 다시 시작한다 — 전체 시간으로 끊어야 한다
+    let mut s = open(p);                                       // sent byte by byte, the socket timeout starts anew every time — it must be cut by total time
     let t = Instant::now();
     for b in "GET / HTTP/1.1\r\nHost: slow-slow-slow".bytes() { if s.write_all(&[b]).is_err() || t.elapsed() > Duration::from_secs(3) { break } std::thread::sleep(Duration::from_millis(100)) }
     assert_eq!(code(&get(p, "/")), 200);
     assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
-    let s = open(p);                                           // 아무것도 안 보내고 닫기, 중간에 닫기
+    let s = open(p);                                           // close without sending anything, close in the middle
     drop(s);
     let mut s = open(p);
     s.write_all(b"POST /x HTTP/1.1\r\nContent-Length: 100\r\n\r\nabc").unwrap();
@@ -100,7 +100,7 @@ fn queue_full_503() {
     assert!(code(&r) == 503 && r.contains("Retry-After: 1\r\n"), "{r}");
     *gate.0.lock().unwrap() = true;
     gate.1.notify_all();
-    assert!(held.iter().all(|s| code(&rest(s)) == 200));       // 줄에 선 것은 모두 답을 받는다
+    assert!(held.iter().all(|s| code(&rest(s)) == 200));       // everyone in the queue gets an answer
     assert_eq!(code(&get(p, "/")), 200);
 }
 
@@ -124,7 +124,7 @@ fn one_request_per_connection() {
 #[test]
 fn what_the_handler_sees_and_sends() {
     let p = echo(small());
-    assert!(get(p, "/a%252e%252e/b").contains(r#""p":"/a%2e%2e/b""#));      // 한 번만 푼다
+    assert!(get(p, "/a%252e%252e/b").contains(r#""p":"/a%2e%2e/b""#));      // decoded only once
     let r = get(p, "/x+y?a=1+2&b=%EA%B0%80&c&a=3");
     assert!(r.contains(r#""p":"/x+y""#) && r.contains(r#""q":[["a","1 2"],["b","가"],["c",""],["a","3"]]"#), "{r}");
     let r = raw(p, "DELETE /d HTTP/1.1\r\nX-One:  v \r\nContent-Length: 2\r\n\r\nhi and more");
@@ -136,12 +136,12 @@ fn what_the_handler_sees_and_sends() {
     let g = f.clone();
     let p = start(small(), move |q| Resp { status: if q.path == "/304" { 304 } else { 200 }, headers: vec![("Location", format!("/{}", q.arg("to").unwrap_or("")))], body: Body::File(if q.path == "/no" { "/no/such".into() } else { g.clone() }, 10) });
     let r = get(p, "/f?to=a%0d%0aSet-Cookie:%20x=1");
-    assert!(r.contains("Content-Length: 10\r\n") && r.ends_with("\r\n\r\n0123456789") && !r.contains("\nSet-Cookie"), "{r}");      // 값의 줄바꿈이 머리말이 되지 않는다
+    assert!(r.contains("Content-Length: 10\r\n") && r.ends_with("\r\n\r\n0123456789") && !r.contains("\nSet-Cookie"), "{r}");      // a line break in a value does not become a header
     assert_eq!((code(&get(p, "/no")), get(p, "/304").ends_with("\r\n\r\n")), (404, true));
     std::fs::remove_file(f).unwrap();
 }
 
-/// 조금씩만 읽는 상대도 write_s 가 지나면 끊는다(파일이든 바이트든).
+/// A peer that reads a little at a time is cut off after write_s too (file or bytes).
 #[test]
 fn a_reader_that_trickles_cannot_hold_the_only_worker() {
     let big = std::env::temp_dir().join(format!("at_httpd_big_{}", std::process::id()));

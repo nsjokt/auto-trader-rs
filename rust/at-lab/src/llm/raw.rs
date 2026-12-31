@@ -1,4 +1,4 @@
-//! 과거 원자료: 받아서 results/lab/llm/raw/ 에 두고(운영 data/ 에는 쓰지 않는다), 본 폴더 data/ 의 봉·펀딩·업비트·환율은 읽기만 한다. 두었던 것도 읽을 때 다시 검사한다.
+//! Past raw data: fetched into results/lab/llm/raw/ (nothing is written to the operating data/); bars, funding, Upbit and exchange rates in data/ of the main folder are only read. Stored files are checked again when read.
 use crate::data::{funding, load, merge, Bars, No};
 use crate::ledger::{iso_ms, replay};
 use crate::Res;
@@ -11,17 +11,17 @@ use std::path::Path;
 pub const MIN: i64 = 60_000;
 pub const HOUR: i64 = 60 * MIN;
 pub const DAY: i64 = 24 * HOUR;
-/// 받는 구간(등록 1절): 2026-09-20 ~ 12-27. 미결제약정 파일은 12-26 까지 — 마지막 회차가 12-26 20:02 이고, 12-27 것은 다음 날에야 나온다.
+/// The span fetched (registration, section 1): 2026-09-20 ~ 12-27. Open interest files go up to 12-26 — the last cycle is 12-26 20:02, and the file of 12-27 comes out only the day after.
 pub const FROM: i64 = 1_789_862_400_000;
 pub const TO: i64 = 1_798_333_200_000;
 const ROWS: usize = 288;
-/// 하루에 이보다 적게 온 파일은 짧은 답이다. 그 위의 빠진 줄은 세어서 말하고, 값을 쓰는 자리가 낡음을 따로 본다.
+/// A day's file with fewer rows than this is a short answer. Rows missing above it are counted and told, and whoever uses a value looks at its age.
 const ENOUGH: usize = 260;
 
-/// 5분마다의 미결제약정·롱숏 계정 비율·시장가 매수/매도 비율. t = 적힌 시각(ms).
+/// Open interest, ratio of long to short accounts and ratio of market buys to sells, every 5 minutes. t = time written (ms).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metric { pub t: i64, pub oi: f64, pub ls: f64, pub taker: f64 }
-/// 하루 파일 하나(줄 순서가 뒤섞여 있다) → 시간순.
+/// One day's file (its rows are out of order) → oldest first.
 pub fn metrics(csv: &str, sym: &str, day: i64) -> Res<Vec<Metric>> {
     let mut l = csv.lines();
     let head: Vec<&str> = l.next().unwrap_or("").split(',').collect();
@@ -40,7 +40,7 @@ pub fn metrics(csv: &str, sym: &str, day: i64) -> Res<Vec<Metric>> {
     if out.len() < ENOUGH { return Err(format!("only {} of {ROWS} lines", out.len())) }
     Ok(out)
 }
-/// 공포탐욕: (그 값이 나온 시각 ms, 값, 이름) 시간순.
+/// Fear & Greed: (time the value came out, ms; value; name), oldest first.
 pub type Fear = (i64, i64, String);
 pub fn fear(v: &Value) -> Res<Vec<Fear>> {
     let mut l = v["data"].as_array().ok_or("shape of fear and greed")?.iter().map(|d| {
@@ -52,11 +52,11 @@ pub fn fear(v: &Value) -> Res<Vec<Fear>> {
     Ok(l)
 }
 
-/// 종목 하나의 원자료. 봉의 t 는 초, 펀딩·미결제약정은 ms.
+/// Raw data of one symbol. t of bars is in seconds, funding and open interest in ms.
 #[derive(Clone, Debug)]
 pub struct Coin { pub h1: Bars, pub h4: Bars, pub d1: Bars, pub funding: Vec<(i64, f64)>, pub krw: Bars, pub metrics: Vec<Metric> }
 impl Coin { pub fn new(h1: Bars, funding: Vec<(i64, f64)>, krw: Bars, metrics: Vec<Metric>) -> Coin { Coin { h4: merge(&h1, 14_400.0), d1: merge(&h1, 86_400.0), h1, funding, krw, metrics } } }
-/// 물음 글을 만드는 원자료 전부. coins = COINS 순서, fx = (날, 원/달러 종가).
+/// All raw data a prompt is made of. coins = in the order of COINS, fx = (day, close of won per dollar).
 #[derive(Clone, Debug)]
 pub struct Raw { pub coins: Vec<Coin>, pub fear: Vec<Fear>, pub fx: Vec<(i64, f64)> }
 
@@ -75,20 +75,20 @@ impl Raw {
         Ok(Raw { coins, fear, fx: read_daily(&data.join("fx/KRW_X_1d.parquet"))? })
     }
 }
-/// 답을 재는 1분봉과 펀딩. get 은 아직 안 받은 것이 있을 때만 불린다.
+/// 1m bars and funding to measure the answers with. get is called only when something has not been fetched yet.
 pub fn minutes(raw: &Path, get: Get) -> Res<replay::Market> {
     replay::load_coins(&|u| { let (code, body) = get(u)?; if code == 200 { Ok(body.into_bytes()) } else { Err(format!("{u}: HTTP {code} {}", body.chars().take(200).collect::<String>())) } }, &raw.join("1m"), FROM, TO)
 }
 
-/// 압축 파일 하나를 받아 푼 글. 시험은 이 자리에 글을 넣는다.
+/// Fetches one zip file and returns its text. Tests put their text in here.
 pub type Zip<'a> = &'a dyn Fn(&str) -> Res<String>;
 pub fn zip(url: &str) -> Res<String> {
     let p = std::env::temp_dir().join(format!("at-llm-{}.zip", std::process::id()));
     let r = at_ops::run(std::process::Command::new("curl").args(["-q", "-sSf", "--retry", "2", "-m", "60", "--max-filesize", "33554432", "-A", "generic-client", "-o"]).arg(&p).arg(url)).and_then(|_| at_ops::run(std::process::Command::new("unzip").arg("-p").arg(&p)));
-    std::fs::remove_file(&p).ok();      // 임시 파일 — 못 받았으면 애초에 없다
+    std::fs::remove_file(&p).ok();      // a temp file — if nothing was received it is not there at all
     r.map_err(|e| format!("{url}: {e}"))
 }
-/// 없는 것만 받는다. 검사를 통과한 것만 둔다. → 미결제약정의 (빠진 줄 수, 빠진 줄이 있는 파일 수).
+/// Fetches only what is missing and stores only what passed the checks. → (missing rows, files with missing rows) of the open interest.
 pub fn fetch(raw: &Path, zip: Zip, get: Get) -> Res<(usize, usize)> {
     let (mut gone, mut files) = (0, 0);
     for c in COINS {

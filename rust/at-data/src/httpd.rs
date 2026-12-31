@@ -1,4 +1,4 @@
-//! 작은 HTTP/1.1 서버 몸통 — 시세 서비스와 화면 서버(at-web)가 함께 쓴다. 연결마다 요청 하나, 답하면 닫는다(한가한 연결이 일하는 스레드를 붙들지 않게).
+//! The body of a small HTTP/1.1 server — shared by the quote service and the screen server (at-web). One request per connection, closed after the answer (so that an idle connection does not hold a worker thread).
 use at_runtime::data::Res;
 use serde_json::{json, Value};
 use std::io::{ErrorKind, Read, Write};
@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 const MAX_ARGS: usize = 32;
 const MAX_ARG: usize = 2048;
 
-/// head = 요청 줄 + 머리말 바이트, head_s·body_s = 다 읽을 때까지, write_s = 한 번 쓰기, queue = 일하는 스레드를 기다리는 줄. 본문 상한은 주소마다 달라 serve 의 body_cap 이 정한다.
+/// head = bytes of request line + headers, head_s and body_s = time to read all of it, write_s = one write, queue = how many may wait for a worker. The body limit differs by address and is set by body_cap of serve.
 #[derive(Clone, Debug)]
 pub struct Limits { pub head: usize, pub head_s: u64, pub body_s: u64, pub write_s: u64, pub workers: usize, pub queue: usize }
 impl Default for Limits { fn default() -> Self { Limits { head: 8 << 10, head_s: 5, body_s: 10, write_s: 30, workers: 16, queue: 64 } } }
 
-/// path = 퍼센트를 한 번만 푼 것, headers = 소문자 이름.
+/// path = percent-decoded exactly once, headers = lower-case names.
 #[derive(Clone, Debug)]
 pub struct Req { pub method: String, pub path: String, pub query: Vec<(String, String)>, pub headers: Vec<(String, String)>, pub body: Vec<u8>, pub peer: IpAddr }
 impl Req {
@@ -39,7 +39,7 @@ fn reason(s: u16) -> &'static str {
     }
 }
 
-/// 이 연결을 받아 끝없이 돈다(부른 스레드가 받는 스레드가 된다). body_cap(메서드, 경로) = 본문 상한 바이트. handle 이 패닉하면 그 요청만 500.
+/// Serves this listener for ever (the calling thread becomes the accepting one). body_cap(method, path) = body limit in bytes. A panic in handle gives 500 for that request only.
 pub fn serve(listener: TcpListener, limits: Limits, body_cap: impl Fn(&str, &str) -> usize + Send + Sync + 'static, handle: impl Fn(Req) -> Resp + Send + Sync + 'static) -> Res<()> {
     let (tx, rx) = mpsc::sync_channel::<TcpStream>(limits.queue);
     let (rx, job) = (Arc::new(Mutex::new(rx)), Arc::new((limits.clone(), body_cap, handle)));
@@ -48,17 +48,17 @@ pub fn serve(listener: TcpListener, limits: Limits, body_cap: impl Fn(&str, &str
         std::thread::Builder::new().name(format!("http-{i}")).spawn(move || loop {
             let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
             let Ok(s) = next else { return };
-            let _ = catch_unwind(AssertUnwindSafe(|| one(&s, &job.0, &job.1, &job.2)));      // 스레드가 죽으면 줄이 영영 안 빠진다. 패닉 까닭은 Rust 가 표준 오류에 적는다
+            let _ = catch_unwind(AssertUnwindSafe(|| one(&s, &job.0, &job.1, &job.2)));      // a dead worker would leave the queue stuck for good. Rust writes the reason of the panic to stderr
         }).map_err(|e| format!("http thread: {e}"))?;
     }
-    let mut bad = None;      // 같은 까닭은 한 번만 적는다
+    let mut bad = None;      // write the same reason only once
     for s in listener.incoming() {
         match s {
             Ok(s) => if let Err(mpsc::TrySendError::Full(s)) = tx.try_send(s) {
                 let mut r = Resp::error(503, "too many requests waiting");
                 r.headers.push(("Retry-After", "1".into()));
                 send(&s, 1, false, r);
-                linger(&s, 50);      // shortcut: 받는 스레드가 직접 거절한다(거절 하나에 최대 0.05초), 바깥에 여는 서버가 되면 거절 스레드를 따로 둔다
+                linger(&s, 50);      // shortcut: the accepting thread refuses by itself (up to 0.05 s per refusal), give refusals their own thread if this server is ever opened to the outside
             },
             Err(e) => { if bad.replace(e.kind()) != Some(e.kind()) { eprintln!("accepting a connection failed: {e}") } std::thread::sleep(Duration::from_millis(100)) }      // limit of open files and the like — looping without a pause would use the whole CPU
         }
@@ -68,7 +68,7 @@ pub fn serve(listener: TcpListener, limits: Limits, body_cap: impl Fn(&str, &str
 
 fn one(s: &TcpStream, l: &Limits, body_cap: &impl Fn(&str, &str) -> usize, handle: &impl Fn(Req) -> Resp) {
     let (r, head_only) = match read(s, l, body_cap) {
-        Ok(None) => return,      // 아무것도 보내지 않고 닫은 연결
+        Ok(None) => return,      // closed without sending anything
         Ok(Some(q)) => { let h = q.method == "HEAD"; (catch_unwind(AssertUnwindSafe(|| handle(q))).unwrap_or_else(|_| Resp::error(500, "server error")), h) }
         Err((code, why)) => { let mut r = Resp::error(code, why); if code == 405 { r.headers.push(("Allow", "GET, HEAD, POST, DELETE".into())) } (r, false) }
     };
@@ -78,16 +78,16 @@ fn one(s: &TcpStream, l: &Limits, body_cap: &impl Fn(&str, &str) -> usize, handl
 
 type Refuse = (u16, &'static str);
 
-/// 끝 시각까지만 읽는다 — 소켓 시간 제한은 한 바이트마다 다시 시작해서 느리게 보내는 쪽을 못 막는다.
+/// Reads only until the end time — a socket timeout starts anew with every byte and cannot stop a slow sender.
 fn some(mut s: &TcpStream, buf: &mut [u8], until: Instant) -> Result<usize, Refuse> {
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() { return Err((408, "the request was not sent in full")) }
-        let _ = s.set_read_timeout(Some(left));      // 끊긴 연결에서만 실패한다 — 바로 아래 읽기가 알아챈다
+        let _ = s.set_read_timeout(Some(left));      // fails only on a broken connection — the read just below notices
         match s.read(buf) {
             Ok(n) => return Ok(n),
             Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => return Ok(0),      // 상대가 끊음 = 더 올 것이 없음. 덜 온 요청은 부르는 쪽이 400 으로 답한다
+            Err(_) => return Ok(0),      // the other side hung up = nothing more to come. The caller answers an incomplete request with 400
         }
     }
 }
@@ -119,7 +119,7 @@ fn read(s: &TcpStream, l: &Limits, body_cap: &impl Fn(&str, &str) -> usize) -> R
     Ok(Some(q))
 }
 
-/// 요청 줄과 머리말. 조금이라도 어긋나면 None — 두 가지로 읽힐 수 있는 요청(같은 Host 둘, 이어진 줄)은 받지 않는다.
+/// Request line and headers. Anything irregular = None — a request that can be read in two ways (two Hosts, a folded line) is not accepted.
 fn parse(head: &[u8]) -> Option<Req> {
     let head = std::str::from_utf8(head).ok()?;
     if head.chars().any(|c| c.is_control() && !"\r\n\t".contains(c)) { return None }
@@ -142,7 +142,7 @@ fn parse(head: &[u8]) -> Option<Req> {
     Some(Req { method: method.into(), path, query, headers, body: vec![], peer: IpAddr::from([0, 0, 0, 0]) })
 }
 
-/// 퍼센트 풀기 한 번. 두 번 풀면 %252e%252e 가 경로 검사를 지나친 뒤 .. 이 된다.
+/// Percent-decodes once. Decoded twice, %252e%252e would pass the path check and then become `..`.
 fn unescape(s: &str, plus: bool) -> Option<String> {
     let (b, mut out, mut i) = (s.as_bytes(), Vec::with_capacity(s.len()), 0);
     while i < b.len() {
@@ -156,7 +156,7 @@ fn unescape(s: &str, plus: bool) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// 답 보내기. 받는 쪽이 먼저 끊은 것은 오류가 아니다.
+/// Sends the answer. The receiver hanging up first is not an error.
 fn send(s: &TcpStream, write_s: u64, head_only: bool, mut r: Resp) {
     let until = Instant::now() + Duration::from_secs(write_s);
     let mut file = None;
@@ -164,7 +164,7 @@ fn send(s: &TcpStream, write_s: u64, head_only: bool, mut r: Resp) {
     let len = match &r.body { Body::Bytes(b) => b.len() as u64, Body::File(_, n) => *n };
     let mut h = format!("HTTP/1.1 {} {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n", r.status, reason(r.status));
     if ![204, 304].contains(&r.status) { h += &format!("Content-Length: {len}\r\n") }
-    for (k, v) in &r.headers { h += &format!("{k}: {}\r\n", v.replace(|c: char| c.is_control(), "")) }      // 값에 줄바꿈이 섞이면 머리말을 지어 넣을 수 있다
+    for (k, v) in &r.headers { h += &format!("{k}: {}\r\n", v.replace(|c: char| c.is_control(), "")) }      // a line break in a value would let someone forge headers
     h += "\r\n";
     if !all(s, h.as_bytes(), until) || head_only || [204, 304].contains(&r.status) { return }
     match (&r.body, file) {
@@ -174,7 +174,7 @@ fn send(s: &TcpStream, write_s: u64, head_only: bool, mut r: Resp) {
     }
 }
 
-/// until 까지 모두 보낸다. 소켓 시간 제한만으로는 조금씩만 읽는 상대가 쓸 때마다 시간을 새로 받아 스레드를 끝없이 붙든다. 작게 나누는 까닭 = 큰 쓰기 하나 안에서도 자리가 날 때마다 시간이 새로 간다.
+/// Sends everything before `until`. With the socket timeout alone a peer that reads a little at a time gets new time on every write and holds the thread for ever. Cut into small pieces because even inside one large write the time starts anew whenever room appears.
 fn all(mut s: &TcpStream, b: &[u8], until: Instant) -> bool {
     b.chunks(16 << 10).all(|mut c| {
         while !c.is_empty() {
@@ -186,9 +186,9 @@ fn all(mut s: &TcpStream, b: &[u8], until: Instant) -> bool {
     })
 }
 
-/// 받지 않은 바이트를 남기고 닫으면 운영체제가 연결을 끊어 버려 답(413·503)이 받는 쪽에 닿기 전에 사라진다 — 쓰기를 닫고 상대가 닫을 때까지 잠깐 읽어 버린다.
+/// Closing with unread bytes makes the OS reset the connection, and the answer (413, 503) is lost before it arrives — so stop writing and read for a moment until the other side closes.
 fn linger(s: &TcpStream, ms: u64) {
-    let _ = s.shutdown(Shutdown::Write);      // 이미 끊긴 연결
+    let _ = s.shutdown(Shutdown::Write);      // already broken
     let (until, mut buf) = (Instant::now() + Duration::from_millis(ms), [0u8; 4096]);
     while matches!(some(s, &mut buf, until), Ok(n) if n > 0) {}
 }

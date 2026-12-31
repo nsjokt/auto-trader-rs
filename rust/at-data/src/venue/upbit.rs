@@ -1,4 +1,4 @@
-//! 업비트 원화 시장. 봉은 차트로 지나가기만 한다: 거래 없는 분을 빼고 준다 — 채워 넣는 규칙(synth.py)은 옮기지 않았다.
+//! Upbit's won market. Its bars only pass through to charts: minutes without a trade are left out, and the rule that fills them in (synth.py of the Python days) was not brought over.
 use super::*;
 use crate::calendar as cal;
 
@@ -29,7 +29,7 @@ impl Exchange for Upbit {
     fn chart_url(&self, base: &str, bar: &str, before: Option<i64>, n: i64) -> String {
         format!("{API}/candles/{bar}?market={}&count={n}{}", self.symbol(base), before.map_or(String::new(), |t| format!("&to={}Z", at_core::fill::py_naive_str(t * 1000)[..19].replace(' ', "T").replace(':', "%3A"))))
     }
-    /// open_too 는 쓰지 않는다: 차트만 읽는다.
+    /// open_too is not used: only charts read this.
     fn read_bars(&self, v: &Value, _open_too: bool, now_ms: i64) -> Res<Vec<Row>> {
         rows(v, v, |x| row(iso_ms(x["candle_date_time_utc"].as_str()?)?, [&x["opening_price"], &x["high_price"], &x["low_price"], &x["trade_price"], &x["candle_acc_trade_volume"]], now_ms).map(Some))
     }
@@ -37,7 +37,7 @@ impl Exchange for Upbit {
     fn clock_of(&self) -> Place { Place::Upbit }
     fn clock(&self) -> Feed<Option<i64>> { None }
     fn prices(&self) -> Feed<Prices> { Some((format!("{API}/ticker/all?quote_currencies=KRW"), |v| prices(v, ["market", "trade_price", "trade_timestamp"]))) }
-    /// 김프 엔진만 본다
+    /// Only the Korea premium engines look at it
     fn prices_on_request(&self) -> bool { true }
     fn day(&self, base: &str) -> Feed<Option<(f64, f64)>> { Some((format!("{API}/ticker?markets={}", self.symbol(base)), |v| moved(&v[0]["trade_price"], &v[0]["prev_closing_price"]))) }
     fn trades(&self, _base: &str, _n: i64) -> TradeFeed { None }
@@ -46,6 +46,6 @@ impl Exchange for Upbit {
 
 /// "2026-12-26T03:00:00" → ms
 fn iso_ms(s: &str) -> Option<i64> {
-    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();      // 수가 아님 = None → read_bars 가 답 전체를 오류로
+    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();      // not a number = None → read_bars makes the whole answer an error
     Some(cal::day(n(0, 4)?, n(5, 7)?, n(8, 10)?) * cal::DAY_MS + (n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?) * 1000)
 }

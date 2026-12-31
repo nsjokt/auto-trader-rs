@@ -1,4 +1,4 @@
-//! 정적 파일: 빌드된 화면(/app)·차트 모듈·결산 화면과 그 파일.
+//! Static files: the built screens (/app), chart modules, the settlement page and its files.
 use crate::ctx::{name, Ctx};
 use crate::route::{get, Route, Weight::Light};
 use at_data::httpd::{Body, Req, Resp};
@@ -24,7 +24,7 @@ pub const ROUTES: &[Route] = &[
     }),
 ];
 
-/// 뿌리 안의 보통 파일만. 점으로 시작하는 조각(.. 포함)과 밖으로 나가는 링크는 거절한다. rel 은 이미 한 번 푼 것 — 여기서 또 풀지 않는다.
+/// Only ordinary files inside the root. Pieces that start with a dot (.. included) and links leading outside are refused. rel is already decoded once — it is not decoded again here.
 pub fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     if rel.split('/').any(|s| s.starts_with('.')) { return None }
     let p = base.join(rel).canonicalize().ok()?;
@@ -41,9 +41,9 @@ fn kind(p: &Path) -> &'static str {
 fn file(q: &Req, p: PathBuf, cache: &str) -> Resp {
     let mut headers = vec![("Content-Type", kind(&p).to_string()), ("Cache-Control", cache.into())];
     let mut gz = p.clone().into_os_string();
-    gz.push(".gz");      // 이미지를 만들 때 미리 누른 것
+    gz.push(".gz");      // compressed beforehand when the image was made
     let mut p = p;
-    if Path::new(&gz).symlink_metadata().is_ok_and(|m| m.is_file()) {      // 링크는 폴더 밖을 가리킬 수 있다
+    if Path::new(&gz).symlink_metadata().is_ok_and(|m| m.is_file()) {      // a link may point outside the folder
         headers.push(("Vary", "Accept-Encoding".into()));
         if q.header("accept-encoding").is_some_and(|a| a.split(',').any(|e| e.trim() == "gzip")) { headers.push(("Content-Encoding", "gzip".into())); p = gz.into() }
     }
@@ -55,14 +55,14 @@ fn app(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
     let index = dist.join("index.html");
     if !index.is_file() { return Resp::error(503, "the screen is not built yet (no webapp/dist)") }
     match (safe_join(&dist, rel), rel.starts_with("assets/")) {
-        (Some(p), true) => file(q, p, "public, max-age=31536000, immutable"),      // 이름에 내용의 해시가 든다
+        (Some(p), true) => file(q, p, "public, max-age=31536000, immutable"),      // the name holds a hash of the contents
         (None, true) => Resp::error(404, "none"),      // with index.html an old screen looking for its files would read text as code
         (Some(p), false) => file(q, p, "no-cache"),
-        (None, false) => file(q, index, "no-cache"),      // 화면 안의 주소(/app/board 등)
+        (None, false) => file(q, index, "no-cache"),      // addresses inside the screens (/app/board and so on)
     }
 }
 
-/// 그리기 도구 표 + 차트 그리기를 이어 한 주소로.
+/// The table of drawing tools + the chart drawing, joined at one address.
 fn chart_view(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let mut parts = vec![];
     for f in ["chart_tools.js", "chart_view.js"].map(|f| cx.root.join("dashboard").join(f)) {

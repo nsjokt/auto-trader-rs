@@ -1,4 +1,4 @@
-//! 수집 규칙 — 가짜 거래소와 가짜 시계로 시간을 돌려 본다.
+//! The rules of collection — time is run through with a fake exchange and a fake clock.
 mod common;
 use at_data::{collect::Cfg, door::Raw, store::{Series, Store}};
 use common::*;
@@ -20,9 +20,9 @@ fn a_bar_is_asked_three_seconds_after_it_closes_and_the_open_one_is_never_stored
     assert_eq!((w.step(), w.asked() - n), (vec![], 0));
     at(T0 + H + 8_000);
     let u = w.step();
-    assert!(u.len() == 1 && u[0].contains("symbol=BTCUSDT") && u[0].ends_with(&format!("startTime={T0}&limit=3")), "{u:?}");      // 모자란 만큼만
-    assert_eq!(w.bars(&b).last().unwrap(), &json!([T0, px(T0), px(T0), px(T0), px(T0), 10.0, 0]));      // 진행 중인 봉(T0+1h)은 안 넣는다
-    assert_eq!(w.step(), Vec::<String>::new());                      // 받았으면 다시 묻지 않는다
+    assert!(u.len() == 1 && u[0].contains("symbol=BTCUSDT") && u[0].ends_with(&format!("startTime={T0}&limit=3")), "{u:?}");      // only what is missing
+    assert_eq!(w.bars(&b).last().unwrap(), &json!([T0, px(T0), px(T0), px(T0), px(T0), 10.0, 0]));      // the running bar (T0+1h) does not go in
+    assert_eq!(w.step(), Vec::<String>::new());                      // what has come is not asked again
     at(T0 + 2 * H + 8_000);
     assert_eq!(w.step().len(), 2);
     assert_eq!((w.bars(&e).last().unwrap()[0].as_i64(), w.stat(&e)["last_closed"].as_i64(), w.stat(&b)["appended"].as_u64()), (Some(T0), Some(T0), Some(2)));
@@ -30,17 +30,17 @@ fn a_bar_is_asked_three_seconds_after_it_closes_and_the_open_one_is_never_stored
     assert_eq!((kept.len(), kept[30].open_time, kept[30].source.as_str(), kept[30].ingested_at), (31, T0, "rest", T0 + 2 * H + 8_000));
 }
 
-/// 답이 늦게 와도 물었을 때 진행 중이던 봉은 확정이 아니다.
+/// A bar that was still running when asked is not final, however late the answer comes.
 #[test]
 fn a_bar_that_closed_while_the_answer_travelled_is_not_taken() {
     let w = world("travel", &[(BTC, "1m")], Some(T0), same, |u| { let r = good(u); if u.contains("klines") { at(now() + 4_500) } r });
     w.step();
-    at(T0 + M + 58_900);                                             // T0 분은 닫힘, T0+1분은 진행 중 → 답은 T0+2분+3.4초에 도착
+    at(T0 + M + 58_900);                                             // the minute T0 is closed, T0+1min is running → the answer arrives at T0+2min+3.4s
     w.step();
     assert_eq!(w.bars(&key(BTC, "1m")).last().unwrap()[0], T0);
 }
 
-/// 60개가 한꺼번에 닫히고 거래소가 무슨 답을 하든, 한 시간 동안 1분 무게가 상한 아래다.
+/// 60 bars close at once and, whatever the exchange answers, the weight per minute stays under the cap for an hour.
 #[test]
 fn whatever_the_exchange_answers_an_hour_stays_under_our_share() {
     let names: Vec<String> = (0..60).map(|i| format!("BINANCE:S{i}USDT.PERP")).collect();
@@ -54,7 +54,7 @@ fn whatever_the_exchange_answers_an_hour_stays_under_our_share() {
     type Say = fn(&str) -> Raw;
     let cases: [(&str, i64, Say); 4] = [
         ("empty", 30, |u| if u.contains("klines") { ok(json!([])) } else { good(u) }),
-        ("gated", 2_000, |u| if u.contains("klines") { ok(klines(u, &|t, c| Some(if t == T0 - 960 * M { c * 9.0 } else { c }))) } else { good(u) }),      // 1,000봉 쪽 한가운데에 급변 하나
+        ("gated", 2_000, |u| if u.contains("klines") { ok(klines(u, &|t, c| Some(if t == T0 - 960 * M { c * 9.0 } else { c }))) } else { good(u) }),      // one jump in the middle of a page of 1,000 bars
         ("429", 30, |u| if u.contains("klines") { Raw { status: 429, body: b"{}".to_vec(), ..Default::default() } } else { good(u) }),
         ("fine", 30, good),
     ];
@@ -68,7 +68,7 @@ fn whatever_the_exchange_answers_an_hour_stays_under_our_share() {
         println!("{what}: {n} requests, highest weight in 1 minute {top}");
         assert!(top <= 960, "{what} {top}");
         match what {
-            "429" => { let mut t: Vec<i64> = w.sent.lock().unwrap().iter().filter(|x| x.1.contains("klines")).map(|x| x.0).collect(); t.dedup(); assert!(t.len() <= 61 && t.windows(2).all(|x| x[1] - x[0] >= 60_000), "{t:?}") }      // 한꺼번에 나간 묶음 하나 뒤로는 1분 동안 아무것도
+            "429" => { let mut t: Vec<i64> = w.sent.lock().unwrap().iter().filter(|x| x.1.contains("klines")).map(|x| x.0).collect(); t.dedup(); assert!(t.len() <= 61 && t.windows(2).all(|x| x[1] - x[0] >= 60_000), "{t:?}") }      // after one batch sent together, nothing for a minute
             "fine" => assert!((0..60).all(|i| { let (id, tf) = series[i]; w.stat(&key(id, tf))["late"] == 0 && w.stat(&key(id, tf))["last_closed"] == if i < 20 { T0 + 59 * M } else { T0 } }), "{}", w.s.status()),
             _ => assert!(series.iter().all(|(id, tf)| w.stat(&key(id, tf))["appended"].as_u64() < Some(2_100))),
         }
@@ -84,7 +84,7 @@ fn a_wrong_clock_stops_the_venue_after_three_and_three_good_ones_bring_it_back()
     let run = |w: &World, mins: i64| { let to = now() + mins * M; while now() < to { at(now() + 1_000); w.step(); } };
     run(&w, 2);
     assert_eq!(last(&w), T0);
-    OFF.store(-5_000, Relaxed);                                      // 우리 시계가 5초 빠르다 → 확정은 거래소 시각으로
+    OFF.store(-5_000, Relaxed);                                      // our clock is 5 s fast → final is judged by exchange time
     run(&w, 2);
     assert_eq!((w.s.venues()["binance_perp"]["paused"].as_bool(), w.s.venues()["binance_perp"]["drift_ms"].as_i64()), (Some(false), Some(-5_000)));
     let before = last(&w);
@@ -115,7 +115,7 @@ fn a_jump_is_held_until_a_person_says_it_is_real() {
     at(now() + 61_000);
     w.step();
     let b = w.bars(&k);
-    assert_eq!((b[b.len() - 2][0].as_i64(), b[b.len() - 2][6].as_u64(), b[b.len() - 1][6].as_u64()), (Some(T0), Some(1), Some(0)));      // 경고 표시는 그 봉에만, 기억해 둔 것도 저장된 것과 같다
+    assert_eq!((b[b.len() - 2][0].as_i64(), b[b.len() - 2][6].as_u64(), b[b.len() - 1][6].as_u64()), (Some(T0), Some(1), Some(0)));      // only that bar has the warning mark, and what is remembered equals what is stored
 }
 
 #[test]
@@ -136,12 +136,12 @@ fn a_value_the_exchange_changed_later_is_only_written_down() {
     assert_eq!(kept.iter().find(|r| r.open_time == T0 - 5 * H).unwrap().close, px(T0 - 5 * H));
 }
 
-/// 재확인이 찾은 빈 칸도 관문을 지난다: 이웃과 동떨어진 값이면 저장하지 않고 알린다.
+/// A hole found by the re-check also goes through the gate: a value far from its neighbours is not stored but told.
 #[test]
 fn a_hole_is_filled_by_the_hourly_look_only_if_it_fits_its_neighbours() {
     static BAD: AtomicBool = AtomicBool::new(true);
     let k = key(BTC, "1h");
-    let day = T0 / D * D;                                            // 00·02·03시만 저장돼 있다(01시가 비었다)
+    let day = T0 / D * D;                                            // only 00, 02 and 03 h are stored (01 h is missing)
     let d = dir("hole");
     for (to, n) in [(day + H, 1), (day + 4 * H, 2)] { fill(&d.join("market"), &[(BTC, "1h")], to, n) }
     let w = open(d.clone(), registry(&d, &[(BTC, "1h")]), same, move |u| if u.contains("klines") { ok(klines(u, &|t, c| Some(if t == day + H && BAD.load(Relaxed) { c * 5.0 } else { c }))) } else { good(u) });
@@ -158,14 +158,14 @@ fn a_hole_is_filled_by_the_hourly_look_only_if_it_fits_its_neighbours() {
 #[test]
 fn a_late_bar_keeps_its_day_open_and_the_day_locks_once_passed() {
     static HOLD: AtomicBool = AtomicBool::new(true);
-    let day = (T0 / D + 1) * D;                                      // 다음 자정
+    let day = (T0 / D + 1) * D;                                      // the next midnight
     let k = key(BTC, "1h");
     let w = world("day", &[(BTC, "1h")], Some(day - H), same, move |u| if u.contains("klines") { ok(klines(u, &|t, c| (!HOLD.load(Relaxed) || t < day - H).then_some(c))) } else { good(u) });
     at(day - 1_000);
     w.run(day + 25_000);
     w.s.keep_house(day + 6 * M);
     let locked = || serde_json::from_slice::<Value>(&std::fs::read(w.d.join("market/binance/perp/BTC/1h/manifest.json")).unwrap()).unwrap()["files"][&format!("day/{}.parquet", at_data::calendar::iso(day / D - 1))]["locked"] == true;
-    assert!(!locked());                                              // 23시 봉이 아직 안 왔다
+    assert!(!locked());                                              // the 23 h bar has not come yet
     HOLD.store(false, Relaxed);
     w.run(day + 40_000);
     let s = w.stat(&k);
@@ -179,7 +179,7 @@ fn new_series_are_checked_filled_kept_across_restarts_and_dropped_when_idle() {
     let w = world("auto", &[(BTC, "1h")], Some(T0), same, say);
     at(T0 + 10_000);
     for (id, tf) in [("BINANCE:OLDUSDT.PERP", "1h"), ("BINANCE:NOPEUSDT.PERP", "1h"), ("UPBIT:KRW-XRP.SPOT", "1h"), ("OKX:ETHUSDT.PERP", "8h"), ("junk", "1h"), ("BINANCE:NEWUSDT.PERP", "7h")] { assert!(w.s.ensure(id, tf).is_err(), "{id}") }
-    assert_eq!(w.sent.lock().unwrap().iter().filter(|x| x.1.ends_with("exchangeInfo")).count(), 1);      // 1.2MB 목록은 한 시간에 한 번
+    assert_eq!(w.sent.lock().unwrap().iter().filter(|x| x.1.ends_with("exchangeInfo")).count(), 1);      // the 1.2 MB list once an hour
     for id in ["OKX:NOUSDT.PERP", "BINANCE:NOUSDT.SPOT"] { assert!(w.s.ensure(id, "1h").unwrap_err().contains("has no"), "{id}") }
     let k = key("BINANCE:NEWUSDT.PERP", "1h");
     assert_eq!(w.s.ensure(&k.0, &k.1), Ok(false));
@@ -209,13 +209,13 @@ fn at_most_twenty_new_series_a_minute() {
     assert_eq!((w.s.count(), w.s.ensure("BINANCE:N299USDT.PERP", "1h").unwrap_err()), (201, "limit of automatic registrations 200".into()));
 }
 
-/// OKX 는 물은 창만 답한다 — 상장 전 창이 비었다고 멈추지 않는다.
+/// OKX answers only for the window asked — an empty window before the listing does not stop it.
 #[test]
 fn empty_windows_before_listing_are_stepped_over() {
     let listed = T0 / D * D - 40 * D;
     let w = world("listed", &[(ETH, "1d")], None, same, move |u| if u.contains("candles") { ok(okx(u, listed)) } else { good(u) });
     at(T0 + H + 5_000);
-    for _ in 0..30 { at(now() + 2_100); w.step(); }                   // 거래소 한도(2초당 횟수)의 우리 몫이 다시 차게
+    for _ in 0..30 { at(now() + 2_100); w.step(); }                   // let our share of the exchange's limit (requests per 2 s) fill up again
     let s = w.stat(&key(ETH, "1d"));
     assert_eq!((s["appended"].as_u64(), s["last_closed"].as_i64()), (Some(40), Some(T0 / D * D - D)), "{s}");
 }
@@ -231,7 +231,7 @@ fn an_exchange_that_blocks_us_is_reported_once_and_when_it_ends() {
     assert_eq!((w.s.alerts(now() + 1_000), w.s.venues()["binance_perp"]["paused"].as_bool()), (vec![], Some(true)));
     let n = w.sent.lock().unwrap().len();
     w.run(T0 + 3 * M);
-    assert_eq!(w.sent.lock().unwrap().len(), n);                     // 시계 재기까지 하나도 안 나간다
+    assert_eq!(w.sent.lock().unwrap().len(), n);                     // nothing goes out, not even the clock question
     at(T0 + M + 129_000);
     assert!(w.s.alerts(now()).iter().any(|x| x.contains("cleared: rest")));
     w.s.send(&a);
@@ -241,7 +241,7 @@ fn an_exchange_that_blocks_us_is_reported_once_and_when_it_ends() {
 }
 
 
-/// 미국 일봉 하나를 받아 저장소와 엔진 파일을 함께 채운다. 야후가 아직 안 준 날은 길어지는 간격으로만.
+/// One daily US bar fills both the store and the engine file. A day Yahoo does not give yet is asked for only at growing intervals.
 #[test]
 fn a_stock_day_goes_to_the_store_and_to_the_engine_file() {
     use at_data::venue::us as cal;
@@ -257,19 +257,19 @@ fn a_stock_day_goes_to_the_store_and_to_the_engine_file() {
             "indicators": {"quote": [{"open": col(90.0), "high": col(92.0), "low": col(88.0), "close": col(91.0), "volume": d.iter().map(|_| 5).collect::<Vec<_>>()}], "adjclose": [{"adjclose": col(91.0)}]}}]}}))
     });
     let k = key(id, "1d");
-    let close = cal::session(cal::day(2026, 12, 24)).unwrap().1 + cal::CLOSE_DELAY_MS;      // 12/24 = 13시 마감
+    let close = cal::session(cal::day(2026, 12, 24)).unwrap().1 + cal::CLOSE_DELAY_MS;      // 12/24 closes at 13:00
     at(close - 1_000);
     assert_eq!((w.step().len(), w.step().len(), w.bars(&k).len()), (1, 0, 5));
     at(close);
     while now() < close + 2 * H { at(now() + 1_000); w.step(); }
-    assert!((8..30).contains(&w.asked()), "{}", w.asked());          // 두 시간 동안 빈손: 1·2·4…512·600초
+    assert!((8..30).contains(&w.asked()), "{}", w.asked());          // two hours with nothing: 1, 2, 4 … 512, 600 s
     READY.store(true, Relaxed);
     at(now() + 600_000);
     w.step();
     assert_eq!(w.bars(&k).last().unwrap()[0].as_i64(), Some(cal::session(cal::day(2026, 12, 24)).unwrap().0));
     let (f, _) = at_runtime::data::read_open_close(&w.d.join("ohlcv/XLE_1d.parquet")).unwrap();
     assert_eq!((f.len(), f.last().unwrap().0.as_str()), (days.len(), "2026-12-24"));
-    std::fs::remove_file(w.d.join("ohlcv/XLE_1d.parquet")).unwrap();      // 저장소는 다 찼어도 엔진 파일이 없으면 다시 받는다
+    std::fs::remove_file(w.d.join("ohlcv/XLE_1d.parquet")).unwrap();      // the store is full, but with the engine file missing it is fetched again
     let (d, reg) = (w.d.clone(), w.d.join("instruments.yaml"));
     drop(w);
     let n = Arc::new(AtomicI64::new(0));
@@ -294,7 +294,7 @@ fn a_bad_registry_does_not_start() {
     assert_eq!(w.s.count(), listed, "not one symbol of the registry is left out silently");
 }
 
-/// 새 봉이 없는 답·관문이 모두 막은 답은 소용없는 답이다 — 0.2초마다가 아니라 벌어지는 간격으로만 다시 묻는다.
+/// An answer without a new bar, or with every bar stopped by the gate, is of no use — it is asked again only at growing intervals, not every 0.2 s.
 #[test]
 fn an_answer_that_stores_nothing_is_asked_again_more_and_more_slowly() {
     let k = key("BINANCE:BTCUSDT.PERP", "1h");
@@ -311,13 +311,13 @@ fn an_answer_that_stores_nothing_is_asked_again_more_and_more_slowly() {
     }
 }
 
-/// 봇(at-runtime/src/store.rs)은 정정 기록이 있는 시리즈를 읽지 않는다 — 누가 정정을 적으면 그 종목의 매매가 멈춘다. 봇이 정정을 읽게 될 때까지 운영에서 정정을 적는 곳은 없어야 한다.
+/// The bot (at-runtime/src/store.rs) does not read a series that has corrections — writing one stops the trading of that symbol. Until the bot can read corrections, nothing in operation may write one.
 #[test]
 fn nothing_in_production_writes_a_correction() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (mut dirs, mut seen, mut found) = (["core", "engines", "exchanges", "scripts", "dashboard", ".claude/skills", "rust"].map(|d| root.join(d)).to_vec(), 0, vec![]);
     while let Some(d) = dirs.pop() {
-        let Ok(all) = std::fs::read_dir(&d) else { continue };      // 파이썬 폴더는 지워질 수 있다
+        let Ok(all) = std::fs::read_dir(&d) else { continue };      // the Python folders may be gone
         for p in all.map(|e| e.unwrap().path()) {
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             if p.is_dir() { if !["target", "tests", "node_modules", "__pycache__"].contains(&name.as_str()) { dirs.push(p) } continue }

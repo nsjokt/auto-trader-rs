@@ -1,4 +1,4 @@
-//! 마지막 결산(운영하는 엔진을 과거에 다시 돌린 거래 원장) → 화면의 백테. 여기서 다시 돌리지 않는다.
+//! The last settlement (trades of the operating engines run again over the past) → the backtest on the screen. Nothing is run again here.
 use super::round;
 use crate::ctx::stamp;
 use at_runtime::data::{Candle, Res};
@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 pub type Row = Map<String, Value>;
-/// 쉼표 표 → 줄마다 {머리글: 글자}. 칸 안의 쉼표·줄바꿈·겹따옴표("")를 안다.
+/// A comma-separated table → {heading: text} per row. Knows commas, line breaks and doubled quotes ("") inside a cell.
 pub fn csv(text: &str) -> Res<Vec<Row>> {
     let (mut rows, mut row, mut cell, mut quoted) = (vec![], vec![], String::new(), false);
     let mut it = text.chars().peekable();
@@ -27,11 +27,11 @@ pub fn csv(text: &str) -> Res<Vec<Row>> {
 }
 fn s<'a>(r: &'a Row, k: &str) -> &'a str { r.get(k).and_then(Value::as_str).unwrap_or("") }
 fn f(r: &Row, k: &str) -> Option<f64> { s(r, k).parse().ok().filter(|v: &f64| v.is_finite()) }
-/// 초까지, UTC. 원장에는 소수 초가 섞여 있다.
+/// To the second, UTC. Some times in the ledger have decimals.
 fn at(r: &Row, k: &str) -> String { s(r, k).chars().take(19).collect::<String>().replace(' ', "T") }
 fn secs(t: &str) -> Res<f64> { Ok(at_runtime::replay::parse_iso(&if t.len() == 10 { format!("{t}T00:00:00") } else { t.into() })? as f64 / 1e6) }
 
-/// 엔진 하나의 누적 손익 곡선·낙폭·월별·거래. 거래가 없으면 null.
+/// Running profit, drawdown, months and trades of one engine. null without trades.
 pub fn detail(rows: &[Row], engine: &str) -> Res<Value> {
     let mut t: Vec<&Row> = rows.iter().filter(|r| s(r, "engine") == engine).collect();
     if t.is_empty() { return Ok(Value::Null) }
@@ -46,41 +46,41 @@ pub fn detail(rows: &[Row], engine: &str) -> Res<Value> {
         *m = json!(round(m.as_f64().unwrap_or(0.0) + p, 2));
         curve.push(json!({"t": day, "v": round(sum, 2), "dd": round(sum - top, 2)}));
     }
-    // 점이 많으면 고르게 솎되 끝과 가장 깊은 낙폭은 남긴다
+    // With many points, thin them out evenly but keep the end and the deepest drawdown
     let (step, end) = (curve.len().div_ceil(400), curve.len() - 1);
     let curve: Vec<Value> = curve.into_iter().enumerate().filter(|(i, _)| i % step == 0 || *i == end || *i == low_at).map(|x| x.1).collect();
     Ok(json!({"n": t.len(), "pnl_usd": round(sum, 2), "max_dd_usd": round(low, 2), "curve": curve, "monthly": months,
         "trades": t.iter().rev().map(|r| json!({"opened_at": at(r, "opened_at"), "closed_at": at(r, "closed_at"), "symbol": s(r, "symbol"), "side": s(r, "side"), "pnl_usd": round(f(r, "pnl_usd").unwrap_or(0.0), 2), "reason": s(r, "exit_reason")})).collect::<Vec<_>>()}))
 }
 
-/// 결산 요약에서 그 엔진의 줄.
+/// That engine's row of the settlement summary.
 pub fn row(snap: &Value, engine: &str) -> Value {
     let hit = snap["engines"].as_array().into_iter().flatten().find(|e| e["engine"] == engine).or_else(|| snap["equity"].as_object()?.iter().find(|(k, _)| engine.starts_with(k.as_str())).map(|x| x.1));
     hit.map_or(Value::Null, |r| { let mut r = r.clone(); r["date"] = snap["date"].clone(); r })
 }
 
-/// 그 전략·종목의 엔진 이름. 같은 종목을 두 설정으로 굴리면 이름이 짧은 쪽(기본 설정).
+/// The engine name for that strategy and symbol. When one symbol runs on two settings, the shorter name (the default setting).
 pub fn engine<'a>(rows: &'a [Row], strategy: &str, coin: &str) -> Res<&'a str> {
     rows.iter().filter(|r| s(r, "symbol") == coin).map(|r| s(r, "engine")).filter(|e| !e.ends_with("_rebalance") && crate::strategy::of(e).is_some_and(|p| p.id == strategy)).min_by_key(|e| (e.len(), *e))
         .ok_or_else(|| format!("{strategy} {coin}: no trades in the settlement (the backtest covers only strategies and symbols in operation, without stock strategies that have no P&L per trade)"))
 }
 
-const MAX_BARS: usize = 2500;      // 이보다 많은 봉을 한 번에 그리면 브라우저가 멈춘다 — 몇 개씩 묶는다
-/// 차트 위에 겹치는 백테: 거래·자본 곡선·성과·봉·같은 기간의 비교 기준. apr = 예금 이자율.
+const MAX_BARS: usize = 2500;      // more bars than this at once freeze the browser — group a few into one
+/// The backtest laid over the chart: trades, equity curve, results, bars, and what the same period is compared with. apr = interest rate of a deposit.
 pub fn replay(rows: &[Row], snap: &Value, engine: &str, coin: &str, bars: Option<&[Candle]>, apr: f64) -> Res<Value> {
     let seed = row(snap, engine)["seed_usd"].as_f64().filter(|v| *v > 0.0).ok_or(format!("{engine}: the settlement has no starting capital"))?;
     let mine: Vec<&Row> = rows.iter().filter(|r| s(r, "engine") == engine).collect();
     let coins = mine.iter().map(|r| s(r, "symbol")).collect::<BTreeSet<_>>().len();
     let mut t = mine.into_iter().filter(|r| s(r, "symbol") == coin).map(|r| Ok((secs(&at(r, "closed_at"))?, f(r, "pnl_usd").ok_or("a settled trade has no P&L")?, secs(&at(r, "opened_at"))?, r))).collect::<Res<Vec<_>>>()?;
-    t.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));      // 같은 시각에 닫힌 것은 손실 먼저
+    t.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));      // of those closed at the same time, losses first
     let mut cap = seed;
     let mut curve = vec![(t.iter().map(|x| x.2).min_by(f64::total_cmp).ok_or("no trades")?, seed)];
     for x in &t { cap += x.1; curve.push((x.0, cap)) }
-    // 결산 표와 같은 기간(첫 거래 ~ 결산 끝)으로 연 수익을 낸다
+    // The yearly return uses the same period as the settlement table (first trade ~ end of the settlement)
     if let Some(end) = snap["crypto"]["end"].as_str().map(secs).transpose()?.filter(|e| *e > curve[curve.len() - 1].0) { curve.push((end, cap)) }
     let (from, to) = (curve[0].0, curve[curve.len() - 1].0);
-    let m = at_core::perf::from_run(&curve.iter().map(|x| (x.0 as i64, x.1)).collect::<Vec<_>>(), &t.iter().map(|x| Some(x.1)).collect::<Vec<_>>(), seed, cap).ok().flatten();      // 오류는 하나뿐: 기간이 아주 짧아 연으로 못 늘림 → 성과 칸이 빈다
-    // 한 해가 안 되는 거래를 연으로 늘리면 한 건 −15% 가 '연 −100%' 가 된다
+    let m = at_core::perf::from_run(&curve.iter().map(|x| (x.0 as i64, x.1)).collect::<Vec<_>>(), &t.iter().map(|x| Some(x.1)).collect::<Vec<_>>(), seed, cap).ok().flatten();      // the only error: the period is too short to be stretched to a year → the results stay empty
+    // Stretching trades of less than a year to a year would turn one −15 % into '−100 % a year'
     let yearly = |v: f64, d: usize| m.as_ref().filter(|m| m.years >= 1.0).map(|_| round(v, d));
     let stats = m.as_ref().map_or(json!({"n": t.len()}), |m| json!({"cagr": yearly(m.cagr, 1), "cum": round(m.cum_return, 1), "mdd": round(m.mdd, 1), "calmar": yearly(m.calmar, 3), "sharpe": yearly(m.sharpe, 2), "sortino": yearly(m.sortino, 2), "wr": round(m.win_rate, 1), "n": m.n_trades}));
     let mut out = json!({"engine": engine, "source": snap["date"], "interval": crate::strategy::tf(engine), "initial": seed, "final_capital": cap, "seed_coins": coins, "years": m.as_ref().map(|m| round(m.years, 1)), "stats": stats, "bench": null, "candles": null, "candles_step": 1,
@@ -92,11 +92,11 @@ pub fn replay(rows: &[Row], snap: &Value, engine: &str, coin: &str, bars: Option
     out["candles_step"] = json!(step);
     out["candles"] = b.chunks(step).map(|g| json!({"t": stamp(g[0].t), "o": g[0].open, "h": g.iter().map(|x| x.high).fold(f64::MIN, f64::max), "l": g.iter().map(|x| x.low).fold(f64::MAX, f64::min), "c": g[g.len() - 1].close, "v": g.iter().map(|x| x.volume).sum::<f64>()})).collect();
     out["bench"] = bench(&b.iter().filter(|x| (from..=to).contains(&x.t)).map(|x| (x.t, x.close)).collect::<Vec<_>>(), apr);
-    if crate::strategy::of(engine).is_some_and(|p| p.hedge()) && !out["bench"].is_null() { out["bench"]["hold"] = Value::Null }      // 두 시장의 가격 차를 사는 전략은 보유와 견주지 않는다
+    if crate::strategy::of(engine).is_some_and(|p| p.hedge()) && !out["bench"].is_null() { out["bench"]["hold"] = Value::Null }      // a strategy that buys the price difference of two markets is not compared with holding
     Ok(out)
 }
 
-/// 같은 기간 그냥 들고 있기와 예금. 이틀이 안 되면 null.
+/// Simply holding, and a deposit, over the same period. null under two days.
 pub fn bench(c: &[(f64, f64)], apr: f64) -> Value {
     let (Some(a), Some(z)) = (c.first(), c.last()) else { return Value::Null };
     let years = (z.0 - a.0) / 86_400.0 / 365.25;

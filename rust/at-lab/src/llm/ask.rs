@@ -1,4 +1,4 @@
-//! 모델 부르기. 구독 한도를 도는 장부 넷과 함께 쓴다 — 한도가 차면 그쪽이 다른 모델로 넘어가 2027-03 판정이 더러워진다. 그래서 통틀어 정해진 수까지만, 하나씩, 장부 회차 앞뒤는 쉬고, 하나라도 이상하면 멈춘다.
+//! Calling the model. The subscription's limit is shared with the four live ledgers — when it runs out they fall over to another model and the verdict of 2027-03 is spoiled. So: only up to a fixed number in total, one at a time, resting around the ledgers' cycles, and stopping at the first odd thing.
 use super::prompt::LABELS;
 use super::raw::MIN;
 use super::STEP;
@@ -12,12 +12,12 @@ use at_jobs::obj;
 use std::io::Write;
 use std::path::Path;
 
-/// 부를 것 하나. name = 답 파일의 이름(변형 또는 guess).
+/// One thing to ask. name = name of the answer file (a variant or guess).
 pub struct Job { pub name: String, pub cycle: i64, pub prompt: String }
-/// 바깥 세상. dir = 답과 부름 기록의 자리, cap = 지금까지 모두 합친 부름의 상한.
+/// The world outside. dir = where answers and the record of calls are, cap = highest number of calls, all so far together.
 pub struct World<'a> { pub bin: &'a str, pub dir: &'a Path, pub cap: usize, pub clock: &'a dyn Fn() -> i64, pub nap: &'a dyn Fn(f64) }
 
-/// 아직 답이 없는 것. 답이 있는데 물음 글이 달라졌으면 오류 — 다른 자료로 물은 답이 섞인다.
+/// Those without an answer yet. An error when an answer exists but the prompt has changed — answers asked on different data would be mixed.
 pub fn todo<'a>(dir: &Path, jobs: &'a [Job]) -> Res<Vec<&'a Job>> {
     let mut out = vec![];
     for j in jobs {
@@ -26,7 +26,7 @@ pub fn todo<'a>(dir: &Path, jobs: &'a [Job]) -> Res<Vec<&'a Job>> {
     Ok(out)
 }
 pub fn answer(dir: &Path, name: &str, cycle: i64) -> Res<Option<J>> { let c = J::from(iso_ms(cycle)); Ok(lines(&dir.join(format!("{name}.jsonl")))?.into_iter().find(|r| r.get("cycle") == Some(&c))) }
-/// 지금까지 부른 수(실패한 것도). 답이 부름보다 많으면 부름 기록이 지워진 것 — 0 부터 다시 세지 않는다.
+/// Number of calls so far (failed ones too). More answers than calls = the record of calls was deleted — it does not start from 0 again.
 pub fn used(dir: &Path) -> Res<usize> {
     let (n, mut answers) = (lines(&dir.join(CALLS))?.len(), 0);
     let list = match std::fs::read_dir(dir) { Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(n), l => l.map_err(|e| format!("{}: {e}", dir.display()))? };
@@ -36,14 +36,14 @@ pub fn used(dir: &Path) -> Res<usize> {
 }
 const CALLS: &str = "calls.jsonl";
 
-/// 장부 회차(4시간마다 02분) 앞 10분 ~ 뒤 20분이면 끝날 때까지의 초.
+/// From 10 minutes before a ledger cycle (minute 02 every 4 hours) to 20 after it: seconds until that is over.
 pub fn quiet(now: i64) -> Option<f64> { let x = (now + 8 * MIN).rem_euclid(STEP); (x < 30 * MIN).then(|| (30 * MIN - x) as f64 / 1000.0) }
 
 fn add(p: &Path, row: J) -> Res<()> {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     f.write_all(format!("{}\n", row.dumps()).as_bytes()).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", p.display()))
 }
-/// 하나씩 부르고 답을 적는다. → 이번에 부른 수. 부르기 바로 앞에 세고 먼저 적으므로, 도중에 죽어도 그 부름은 센 것으로 남는다.
+/// Calls one at a time and writes the answers. → number of calls this time. Counted and written right before the call, so a call stays counted even when this dies on the way.
 pub fn ask(w: &World, jobs: &[Job]) -> Res<usize> {
     let Some(_lock) = enter(w.dir)? else { return Err("another llm ask is running — nothing was called".into()) };
     let (left, n) = (todo(w.dir, jobs)?, used(w.dir)?);
@@ -66,7 +66,7 @@ pub fn ask(w: &World, jobs: &[Job]) -> Res<usize> {
     }
     Ok(left.len())
 }
-/// 답의 모양.
+/// The form of the answer.
 fn shape(name: &str) -> J {
     if name != GUESS { return schema(&LABELS) }
     let (coin, int) = (obj! {"type" => "string"}, obj! {"type" => "integer"});

@@ -1,5 +1,5 @@
-//! 작업 폴더 만들기·치우기: 잃을 것이 있으면 하나도 안 지우고, 고리 너머의 본 자료는 그대로다.
-//! CI 에서도 돈다 — data/snapshots 는 임시 저장소에 만든 가짜다(.github/ci-rust.sh).
+//! Making and removing working folders: with something to lose nothing is deleted, and the real data behind the links stays as it is.
+//! Runs in CI too — data/snapshots is a fake one made in a temp repository (.github/ci-rust.sh).
 use at_ops::tree::{add, list, rm};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,14 +20,14 @@ fn a_tree_goes_only_when_nothing_is_lost() {
     assert!(add(&r, &a, None).is_err());
     put(a.join("rust/target/o"), "can be made again");
     assert_eq!(list(&r).unwrap().matches("may be removed").count(), 2, "{}", list(&r).unwrap());
-    // 커밋 안 된 것 · git 이 안 보는 결과물 · main 에 없는 커밋 → 거절, 함께 준 멀쩡한 폴더도 그대로
+    // Uncommitted files · results git does not look at · commits missing in main → refused, and a sound folder given along with them stays too
     for (f, why) in [("new.txt", "new.txt"), ("run.log", "run.log"), ("data/own.bin", "data/own.bin"), ("results/dist/t.json", "t.json"), ("reports/target/s.json", "s.json")] {
         put(a.join(f), "x");
         let e = rm(&r, &[s(&b), s(&a)]).unwrap_err();
         assert!(e.contains(why) && b.exists() && a.join(f).exists() && a.join("data/snapshots").is_symlink(), "{f}: {e}");
         std::fs::remove_file(a.join(f)).unwrap();
     }
-    // 추적 파일의 고침 — 변경을 숨기는 표시가 붙어 있어도
+    // Changes of tracked files — even with a mark that hides them
     for hide in [None, Some("assume-unchanged"), Some("skip-worktree")] {
         if let Some(h) = hide { git(&a, &["update-index", &format!("--{h}"), "x.txt"]) }
         put(a.join("x.txt"), "being edited");
@@ -36,7 +36,7 @@ fn a_tree_goes_only_when_nothing_is_lost() {
         if let Some(h) = hide { git(&a, &["update-index", &format!("--no-{h}"), "x.txt"]) }
         git(&a, &["checkout", "-q", "x.txt"]);
     }
-    // 잠긴 폴더 · 그 안에서 도는 프로그램
+    // A locked folder · a program running inside it
     git(&r, &["worktree", "lock", &s(&a)]);
     assert!(rm(&r, &[s(&b), s(&a)]).unwrap_err().contains("locked") && b.exists() && a.join("data/snapshots").is_symlink());
     git(&r, &["worktree", "unlock", &s(&a)]);
@@ -48,7 +48,7 @@ fn a_tree_goes_only_when_nothing_is_lost() {
     assert!(rm(&r, &[s(&a)]).unwrap_err().contains("not in main: 1") && list(&r).unwrap().contains("not in main: 1"));
     git(&r, &["merge", "-q", "--ff-only", "wt-a"]);
     assert!(rm(&r, &[s(&r)]).is_err() && rm(&r, &[]).is_err());
-    git(&r, &["checkout", "-q", "-b", "other", "HEAD~1"]);      // 본 폴더가 다른 가지에 있어도
+    git(&r, &["checkout", "-q", "-b", "other", "HEAD~1"]);      // even when the main folder is on another branch
     rm(&r, &[s(&a), s(&b)]).unwrap();
     assert!(!a.exists() && !b.exists() && list(&r).unwrap().is_empty());
     assert_eq!((std::fs::read_to_string(r.join("data/snapshots/s.bin")).unwrap().as_str(), r.join("webapp/node_modules/v.js").exists()), ("quotes", true));

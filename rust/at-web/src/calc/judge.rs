@@ -1,4 +1,4 @@
-//! LLM 판단 장부 하나의 상세: 마지막 판단·보유·청산과 그림 자료(누적 손익·판단 지도·종목 카드).
+//! Detail of one LLM judgement ledger: last judgement, holdings, exits, and the data of the pictures (running profit, map of judgements, symbol cards).
 use super::{chart, round};
 use crate::ctx::stamp;
 use at_runtime::data::Res;
@@ -6,14 +6,14 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 const CYCLES: usize = 30;
-/// 카드에 그리는 봉: 진입 앞·청산 뒤·적어도 최근.
+/// Bars drawn on a card: before the entry · after the exit · at least the most recent.
 const BEFORE: usize = 10;
 const AFTER: usize = 5;
 const RECENT: usize = 30;
-/// 주기 → 종목 → 초 → [초, 시, 고, 저, 종]
+/// interval → symbol → seconds → [s, open, high, low, close]
 type Bars = BTreeMap<&'static str, HashMap<String, BTreeMap<i64, Value>>>;
 
-/// 판단 때마다 모델에 보여 준 봉을 이어 붙인다. 같은 시각이면 뒤의 것 — 앞 판단 때 덜 끝난 봉이 끝난 값으로 바뀐다.
+/// Joins the bars shown to the model at each judgement. At the same time the later one wins — a bar unfinished at one judgement becomes the finished one.
 pub fn bars(snapshots: &[Value]) -> Bars {
     let mut out = Bars::new();
     for s in snapshots { for (coin, m) in s["snapshot"]["market"].as_object().into_iter().flatten() { for (tf, key) in [("1d", "bars_1d"), ("4h", "bars_4h")] {
@@ -27,18 +27,18 @@ pub fn bars(snapshots: &[Value]) -> Bars {
 
 /// A number that must be there. Counted without it, it is $0; drawn, it is the year 1970.
 fn num(x: &Value, k: &str) -> Res<f64> { x[k].as_f64().ok_or_else(|| { let e = format!("a record of the ledger has no {k}"); x["coin"].as_str().map_or(e.clone(), |c| format!("{c}: {e}")) }) }
-/// 90일 안에 청산한 것의 (수, 손익, 승률). now = 초.
+/// (number, profit, win rate) of what was closed within 90 days. now = seconds.
 pub fn ninety(ev: &[Value], now: f64) -> Res<(usize, f64, Option<f64>)> {
     let mut p = vec![];
     for x in ev.iter().filter(|x| x["type"] == "exit") { if num(x, "exit_ms")? >= (now - 90.0 * 86_400.0) * 1000.0 { p.push(num(x, "pnl_usd")?) } }
     Ok((p.len(), round(p.iter().sum(), 2), (!p.is_empty()).then(|| round(p.iter().filter(|x| **x > 0.0).count() as f64 / p.len() as f64, 3))))
 }
 
-/// 종목 → 결정. 모델 호출이 실패한 종목은 null 로 남는다 — 그것은 결정이 아니다(쉼도 아니다).
+/// Symbol → decision. A symbol whose model call failed stays null — that is no decision (not a rest either).
 fn decided(x: &Value) -> Map<String, Value> { x["decisions"].as_object().into_iter().flatten().filter(|d| d.1.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect() }
 fn side(d: &Value) -> &'static str { if d.as_f64() > Some(0.0) { "long" } else { "short" } }
 fn sign(d: &Value) -> f64 { if side(d) == "long" { 1.0 } else { -1.0 } }
-fn sec(ms: &Value) -> i64 { ms.as_i64().unwrap_or(0).div_euclid(1000) }      // 있는지는 detail 이 먼저 확인한다
+fn sec(ms: &Value) -> i64 { ms.as_i64().unwrap_or(0).div_euclid(1000) }      // detail checks first that it is there
 fn z(ms: &Value) -> String { stamp(sec(ms) as f64) + "Z" }
 
 pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: f64, us: bool) -> Res<Value> {
@@ -56,7 +56,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
     let mut exits: Vec<&Value> = of("exit").collect();
     exits.reverse();
     let (n, pnl, win) = ninety(ev, now)?;
-    // 미국 장부는 하루 한 번이라 주말·연휴를 넘긴다(나흘), 나머지는 네 시간마다(다섯 시간)
+    // The US ledger runs once a day, so it spans weekends and holidays (four days); the others run every four hours (five hours)
     let day = 86_400.0;
     let at = last["cycle"].as_str().and_then(|c| at_runtime::replay::parse_iso(&if c.len() == 10 { format!("{c}T00:00:00") } else { c.into() }).ok()).map(|v| v as f64 / 1e6);
     let fresh = at.is_some_and(|t| if us { (now / day).floor() - (t / day).floor() <= 4.0 } else { now - t < 5.0 * 3600.0 });
@@ -64,7 +64,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
     let pend = &st["pending"];
     let waiting: Vec<(String, Value)> = decided(pend).into_iter().filter(|(_, d)| d["direction"] == "long" || d["direction"] == "short").collect();
 
-    // ── 그림 ──
+    // ── pictures ──
     let tf = if joined.contains_key("4h") { "4h" } else { "1d" };
     let around = |coin: &Value, span: Option<(i64, Option<i64>)>| -> Vec<&Value> {
         let b: Vec<(&i64, &Value)> = joined.get(tf).and_then(|b| b.get(coin.as_str()?)).into_iter().flatten().collect();
@@ -72,7 +72,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
         let recent = b.len().saturating_sub(RECENT);
         let (i, j) = match span {
             None => (recent, b.len()),
-            Some((from, None)) => (after(from).saturating_sub(1 + BEFORE).min(recent), b.len()),      // 막 연 것도 앞뒤가 보이게
+            Some((from, None)) => (after(from).saturating_sub(1 + BEFORE).min(recent), b.len()),      // so that one just opened shows what is around it too
             Some((from, Some(to))) => (after(from).saturating_sub(1 + BEFORE), (after(to) + AFTER).min(b.len())),
         };
         b[i..j].iter().map(|x| x.1).collect()
@@ -96,7 +96,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
         if let (Some(m), Some(k)) = (e["coin"].as_str().and_then(|c| marks.get_mut(c)), e["cycle"].as_str()) { m.insert(k.into(), e["type"].clone()); }
     }
     let equity: Vec<Value> = of("mark").map(|e| {
-        // 시세를 못 받은 보유가 하나라도 있으면 그 점의 평가 손익은 모르는 것이다
+        // If even one holding has no price, the open profit of that point is unknown
         let (r, u) = (e["realized_usd"].as_f64(), e["unrealized_usd"].as_object().and_then(|m| m.values().map(Value::as_f64).sum::<Option<f64>>()));
         json!({"cycle": e["cycle"], "realized": r.map(|r| round(r, 2)), "unrealized": u.map(|u| round(u, 2)), "total": r.zip(u).map(|(r, u)| round(r + u, 2))})
     }).collect();
@@ -108,7 +108,7 @@ pub fn detail(js: &[Value], ev: &[Value], st: &Value, snapshots: &[Value], now: 
         "viz": {"bar_tf": (!joined.is_empty()).then_some(tf), "equity": equity, "map": {"cycles": window.iter().map(|j| &j["cycle"]).collect::<Vec<_>>(), "coins": cells.keys().collect::<Vec<_>>(), "cells": cells, "marks": marks}, "cards": cards}}))
 }
 
-/// 한 주기의 봉. step = 이어진 봉의 간격(초), 0 = 휴장이 있어 보지 않는다.
+/// Bars of one interval. step = spacing of consecutive bars (s), 0 = not checked because of market holidays.
 fn frame(tf: &str, rows: &Value, step: f64) -> Value {
     let read = || -> Res<Vec<[f64; 5]>> {
         let mut out: Vec<[f64; 5]> = vec![];
@@ -126,7 +126,7 @@ fn frame(tf: &str, rows: &Value, step: f64) -> Value {
     out
 }
 
-/// 판단 하나가 그때 본 자료. 저장된 스냅샷에서만 낸다 — 지금 시세를 섞지 않고, 손익은 싣지 않는다. null = 그 회차에 없던 값. 그 종목이 없으면 None.
+/// The data one judgement saw at that time. Only from the saved snapshot — no present prices are mixed in and no profit is given. null = a value that cycle did not have. None when the symbol is not there.
 pub fn seen(snap: &Value, judged: &Value, coin: &str, us: bool) -> Option<Value> {
     let m = snap["market"].get(coin).filter(|m| m.is_object())?;
     let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
@@ -138,7 +138,7 @@ pub fn seen(snap: &Value, judged: &Value, coin: &str, us: bool) -> Option<Value>
         also.push(match (n("top_engaged"), n("latest")) { (Some(a), Some(b)) => format!("Bluesky posts ({a} with the most reactions · {b} newest)"), _ => "that no Bluesky posts were found".into() });
     }
     if judged["positions_shown"].is_object() { also.push("the position held then".into()) }
-    let mut out = json!({"coin": coin, "shown": snap["bars_missing"].is_null(),      // 미국 장부는 봉이 모자란 종목이 하나라도 있으면 모델을 부르지 않는다(at-jobs us.rs)
+    let mut out = json!({"coin": coin, "shown": snap["bars_missing"].is_null(),      // the US ledger does not call the model when even one symbol lacks bars (at-jobs us.rs)
         "asof": snap["asof"].as_str(), "failure": failure, "also": also,
         "decision": d.map(|d| json!({"direction": d["direction"], "mode": d["mode"], "confidence": d["confidence"], "reason": d["reason"].as_str()})),
         "news": snap["news"].as_array().map(|l| l.iter().map(|n| json!({"source": n["source"].as_str(), "title": n["title"].as_str(), "published": n["published"].as_str()})).collect::<Vec<_>>()),

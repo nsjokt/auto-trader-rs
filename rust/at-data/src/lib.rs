@@ -1,4 +1,4 @@
-//! 시세 저장소·수집·현재가와 주식 달력·일봉, 그것을 내주는 HTTP(M102.4).
+//! Quote store, collection, prices, the stock calendar and daily bars, and the HTTP that serves them (M102.4).
 pub mod archive;
 pub mod calendar;
 pub mod collect;

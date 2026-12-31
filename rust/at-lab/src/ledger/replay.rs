@@ -1,4 +1,4 @@
-//! 적힌 판단을 시세 위에서 다시 돌린다. 체결·청산·비용은 도는 장부의 함수(at-jobs 의 book·us) 그대로이고, 회차마다 파일에 적는 일만 없다 — 이동 재생이 수백 번이라 적으면 몇 시간이 걸린다. 시험이 run_cycle·run_session 이 적은 장부와 견준다.
+//! Runs the recorded decisions again on quotes. Fills, exits and costs are the very functions of the live ledgers (book and us of at-jobs); only the writing of files per cycle is missing — with hundreds of shifted replays that would take hours. Tests compare it with the ledgers written by run_cycle and run_session.
 use super::{cycle_ms, iso_ms};
 use crate::Res;
 use at_jobs::ledger::book::{apply, bar_j, settle, Bar, Book, Event, M};
@@ -10,27 +10,27 @@ use std::path::Path;
 
 const DAY: i64 = 86_400_000;
 
-/// 판정에 쓰는 시세: 코인 = 1분봉과 펀딩, 미국 = 일봉.
+/// Quotes used for the verdict: coins = 1m bars and funding, US = daily bars.
 #[derive(Default)]
 pub struct Market { pub bars: Vec<(String, Vec<Bar>)>, pub funding: Vec<(String, Vec<(i64, f64)>)> }
 impl Market {
     fn all(&self, c: &str) -> &[Bar] { self.bars.iter().find(|x| x.0 == c).map_or(&[], |x| &x.1) }
-    /// [a, b) 의 봉
+    /// The bars of [a, b)
     pub fn cut(&self, c: &str, a: i64, b: i64) -> &[Bar] { let v = self.all(c); let i = v.partition_point(|x| x.0 < a); &v[i..v.partition_point(|x| x.0 < b).max(i)] }
     pub fn open(&self, c: &str, t: i64) -> Option<f64> { self.cut(c, t, t + 1).first().map(|b| b.1[0]) }
-    /// (a, b] 에 정산된 펀딩률의 합
+    /// Sum of the funding rates settled in (a, b]
     pub fn rate(&self, c: &str, a: i64, b: i64) -> Res<f64> {
         let v = &self.funding.iter().find(|x| x.0 == c).ok_or_else(|| format!("{c}: no funding data"))?.1;
         Ok(v.iter().filter(|x| x.0 > a && x.0 <= b).map(|x| x.1).sum())
     }
 }
 
-/// 안건 A 의 거절 규칙이 한 일.
+/// What the refusal rule of proposal A did.
 #[derive(Default, Debug, PartialEq)]
 pub struct Blocked { pub entries: i64, pub close_only: i64 }
-/// 안건 A(docs/2026-12-27-m98-rule-a-prereg.md §2): 확신도 1 은 안 들어가고, 들어갈 때보다 확신이 낮은 뒤집기는 닫기만 한다. held = 들고 있는 (방향, 들어갈 때의 확신도).
+/// Proposal A (docs/2026-12-27-m98-rule-a-prereg.md §2): confidence 1 does not enter, and a flip with less confidence than at the entry only closes. held = the (side, confidence at the entry) held now.
 pub fn rule_a(held: Option<(i64, i64)>, dec: J, n: &mut Blocked) -> Res<J> {
-    let want = match dec.get("direction").and_then(J::s) { Some("long") => 1, Some("short") => -1, _ => return Ok(dec) };      // flat 과 실패한 판단은 M61 그대로
+    let want = match dec.get("direction").and_then(J::s) { Some("long") => 1, Some("short") => -1, _ => return Ok(dec) };      // flat and failed decisions stay as in M61
     let sure = dec.int("confidence")?;
     let ok = match held { Some((d, _)) if d == want => true, Some((_, at)) => sure > 1 && sure >= at, None => sure > 1 };
     if ok { return Ok(dec) }
@@ -38,11 +38,11 @@ pub fn rule_a(held: Option<(i64, i64)>, dec: J, n: &mut Blocked) -> Res<J> {
     Ok(dec.with("direction", "flat").with("mode", "flat"))
 }
 
-/// 회차별 판단(실패·빠짐 = 빈 객체). k = 판단만 뒤로 미는 회차 수.
+/// Decisions per cycle (failed or missing = an empty object). k = how many cycles only the decisions are moved back.
 pub type Seq = [(i64, J)];
 fn decision(seq: &Seq, i: usize, k: usize, c: &str) -> J { seq[(i + k) % seq.len()].1.get(c).cloned().unwrap_or(J::Null) }
 
-/// 코인 장부 재생 → 청산 줄. 판단은 회차 시작 3분 뒤에 끝난 것으로 보고 그다음 분 시가에 체결한다(등록 때 정한 재생의 시각).
+/// Replay of a coin ledger → exit rows. A decision counts as finished 3 minutes after the cycle starts and fills at the open of the next minute (the timing fixed at registration).
 pub fn coins(seq: &Seq, k: usize, m: &Market, mut rule: Option<&mut Blocked>) -> Res<Vec<J>> {
     let (mut book, mut out): (Book, Vec<J>) = (vec![], vec![]);
     let fund = |c: &str, a: i64, b: i64| m.rate(c, a, b);
@@ -62,7 +62,7 @@ pub fn coins(seq: &Seq, k: usize, m: &Market, mut rule: Option<&mut Blocked>) ->
     if out.iter().any(|x| x.get("funding_missing") != Some(&false.into())) { return Err("replay: some exits have no funding data and count it as 0".into()) }
     Ok(out)
 }
-/// 미국 장부 재생: D 의 판단은 다음 거래일 시가에. 그날 회차가 없으면 그 판단은 버린다.
+/// Replay of the US ledger: the decision of D fills at the next session's open. Without a cycle on that day the decision is dropped.
 pub fn us(seq: &Seq, k: usize, m: &Market) -> Res<Vec<J>> {
     let (mut book, mut out, mut wait): (Book, Vec<J>, Option<(i64, J)>) = (vec![], vec![], None);
     for (i, (d, _)) in seq.iter().enumerate() {
@@ -81,8 +81,8 @@ pub fn us(seq: &Seq, k: usize, m: &Market) -> Res<Vec<J>> {
     Ok(out)
 }
 
-// ── 시세 받기 ──
-/// 한 번 받은 것은 cache 에 두고 다시 쓴다(판정 입력의 지문을 남긴다). 검사를 통과한 것만 두고, 두었던 것도 읽을 때 다시 검사한다.
+// ── fetching quotes ──
+/// What was fetched once stays in cache and is used again (the fingerprint of the verdict's inputs is kept). Only what passed the checks is stored, and stored files are checked again when read.
 fn kept<T>(p: &Path, get: &dyn Fn() -> Res<J>, read: &dyn Fn(&J) -> Res<T>) -> Res<T> {
     let e = |e: String| format!("{}: {e}", p.display());
     if !p.exists() { let j = get()?; read(&j).map_err(e)?; at_ops::replace(p, &j.compact())? }
@@ -92,21 +92,21 @@ fn rows(j: &J) -> Res<Vec<Bar>> {
     let v = j.arr().iter().map(|r| { let r = r.arr(); let mut b = [0.0; 5]; for (i, x) in b.iter_mut().enumerate() { *x = r.get(i + 1).and_then(J::n).ok_or("shape of a bar")? } Ok((r.first().and_then(J::i).ok_or("time of a bar")?, b)) }).collect::<Res<Vec<Bar>>>()?;
     match v.iter().find(|(_, x)| !(x[..4].iter().all(|x| x.is_finite() && *x > 0.0) && x[1] >= x[2])) { Some(b) => Err(format!("odd bar {}", iso_ms(b.0))), None => Ok(v) }
 }
-/// 1분봉이 [a, b) 를 빈틈없이 덮나. 빠진 분을 '손절에 안 걸림' 으로 세지 않는다.
+/// Do the 1m bars cover [a, b) without a gap? A missing minute does not count as 'the stop was not hit'.
 fn minutes(j: &J, a: i64, b: i64) -> Res<Vec<Bar>> {
     let v = rows(j)?;
     if let Some(t) = (a..b).step_by(M as usize).zip(v.iter().map(|x| Some(x.0)).chain(std::iter::repeat(None))).find(|(t, x)| Some(*t) != *x).map(|x| x.0) { return Err(format!("{} has no 1-minute bars", iso_ms(t))) }
     if v.last().is_some_and(|x| x.0 >= b) { return Err("1-minute bars go past the end".into()) }
     Ok(v)
 }
-/// 펀딩이 (a, b] 에 적어도 8시간마다 있나.
+/// Is there funding at least every 8 hours in (a, b]?
 fn payments(j: &J, a: i64, b: i64) -> Res<Vec<(i64, f64)>> {
     let v = j.arr().iter().map(|r| match r.arr() { [t, x] => t.i().zip(x.n().filter(|x| x.is_finite())).ok_or_else(|| format!("odd funding {}", r.dumps())), _ => Err(format!("shape of the funding {}", r.dumps())) }).collect::<Res<Vec<_>>>()?;
     let mut last = a;
     for t in v.iter().map(|x| x.0).chain([b]) { if t < last || t - last > 8 * 60 * M + M { return Err(format!("funding after {} is empty or out of order", iso_ms(last))) } last = t }
     Ok(v)
 }
-/// [a, b) 의 1분봉과 펀딩을 바이낸스 선물에서.
+/// 1m bars and funding of [a, b) from Binance futures.
 pub fn load_coins(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let mut m = Market::default();
@@ -123,7 +123,7 @@ pub fn load_coins(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
     }
     Ok(m)
 }
-/// 첫 회차 날부터 절단 날까지의 일봉(날의 UTC 자정 ms). 거래일이 하루라도 빠지면 오류.
+/// Daily bars from the day of the first cycle to the cutoff day (ms of UTC midnight). An error when even one session is missing.
 pub fn load_us(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let (a, b) = (a.div_euclid(DAY), b.div_euclid(DAY));
@@ -136,7 +136,7 @@ pub fn load_us(get: Fetch, cache: &Path, a: i64, b: i64) -> Res<Market> {
     }
     Ok(m)
 }
-/// 회차별 판단. 쓸 판단이 나온 회차(ok·partial)만 — 나머지는 실패로 둔다.
+/// Decisions per cycle. Only cycles with a usable one (ok, partial) — the rest stay as failed.
 pub fn seq(js: &[J]) -> Res<Vec<(i64, J)>> {
     let v = js.iter().map(|j| Ok((cycle_ms(j.str("cycle")?)?, if super::judged(j) { j.get("decisions").cloned().ok_or("a decision line has no decisions")? } else { J::Obj(vec![]) }))).collect::<Res<Vec<_>>>()?;
     if v.windows(2).any(|w| w[1].0 <= w[0].0) { return Err("the cycles are not in time order".into()) }      // going back would close an old holding at the price of a far day

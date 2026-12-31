@@ -1,9 +1,9 @@
-//! 맥 지킴이 — launchd 가 2분마다 한 번 부른다. 컨테이너 안에서는 도커가 죽을 때 같이 죽으므로 맥에서 돈다.
-//!   도커(OrbStack)가 멈춤 → `orbctl start`(12번 겪은 조용한 정지: 봇이 39분 멈춰도 알림이 없었다)
-//!   헬스체크가 약 20분 unhealthy 인 컨테이너 → 다시 시작
-//!   안 도는 컨테이너 · 되풀이해 죽는 컨테이너 · 모자란 디스크 → 알림만(고칠 것이 사람 몫이다)
-//! 데스크탑 아래(저장소·원장 백업·.env)는 열지 않는다: launchd 가 띄운 프로그램은 권한 대답을 기다리며 끝없이 매달리고, 앞 실행이 안 끝나면 launchd 는 다음을 띄우지 않아 감시가 통째로 죽는다(12-26). 백업은 예약 실행기와 화면이 본다.
-//! `~/.at_orbstack_paused` 가 있으면 손으로 만지는 중이라 아무것도 살리지 않는다.
+//! The Mac's watchdog — launchd calls it once every 2 minutes. It runs on the Mac, because inside a container it would die together with docker.
+//!   docker (OrbStack) stopped → `orbctl start` (a silent stop seen 12 times: the bot stood still for 39 minutes without an alert)
+//!   a container unhealthy for about 20 minutes → restarted
+//!   a container not running · one that dies over and over · too little disk → an alert only (fixing it is a person's job)
+//! Nothing under the desktop (repository, ledger backups, .env) is opened: a program started by launchd hangs without end waiting for the permission answer, and while one run has not ended launchd does not start the next, so the whole watch dies (12-26). The scheduler and the screen look after backups.
+//! With `~/.at_orbstack_paused` there, someone is working on it by hand and nothing is revived.
 use crate::{replace, stack, Res};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -11,16 +11,16 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const TICKS: u64 = 10;              // 이만큼 잇따라 unhealthy(깨어 있는 약 20분) — 맥이 깬 직후의 낡은 상태로는 움직이지 않는다
-const GAP_S: f64 = 300.0;           // 관측이 이보다 뜸하면(맥이 잠) 잇따른 것이 아니다
-const WINDOW_S: f64 = 1800.0;       // 같은 알림의 간격 · 되풀이 정지를 세는 창
+const TICKS: u64 = 10;              // unhealthy this many times in a row (about 20 minutes awake) — it does not act on the stale state right after the Mac wakes
+const GAP_S: f64 = 300.0;           // looks further apart than this (the Mac slept) are not in a row
+const WINDOW_S: f64 = 1800.0;       // time between equal alerts · the window in which repeated stops are counted
 const FLAPS: usize = 3;
-const GONE: u64 = 3;                // 이만큼 잇따라 안 돌고 있으면(약 6분) 알린다 — 배포로 갈아 끼우는 몇 초와 이어받기 훈련 90초는 지나간다
-const DISK_S: f64 = 21_600.0;       // 디스크 알림의 간격
-/// 한 번 실행의 끝(초) — 못 살릴 때의 가장 긴 길(물음 10 + 4 + 10, 켜기 60, 기다림 57, 다시 보기 16 = 157초)에 알림 보내기까지 더한 것보다 길게.
+const GONE: u64 = 3;                // an alert after not running this many times in a row (about 6 minutes) — the seconds of a deploy and the 90 s of the takeover drill pass
+const DISK_S: f64 = 21_600.0;       // time between disk alerts
+/// The end of one run (seconds) — longer than the longest way when it cannot be revived (asking 10 + 4 + 10, starting 60, waiting 57, looking again 16 = 157 s) plus sending the alert.
 pub const LIMIT_S: u64 = 240;
 
-/// dir = 상태·기록 폴더(데스크탑 밖). tell = (수준, 글).
+/// dir = folder of state and log (off the desktop). tell = (level, text).
 pub struct Dog<'a> { pub docker: String, pub orbctl: String, pub df: String, pub dir: PathBuf, pub pause: PathBuf, pub now: &'a dyn Fn() -> f64, pub sleep: &'a dyn Fn(f64), pub tell: &'a dyn Fn(&str, &str) -> Res<()> }
 
 impl Dog<'_> {
@@ -31,14 +31,14 @@ impl Dog<'_> {
         if std::fs::metadata(&f).is_ok_and(|m| m.len() > 1_000_000) { if let Err(e) = std::fs::rename(&f, self.dir.join("watchdog.log.1")) { println!("could not roll the record over: {e}") } }
         if let Err(e) = std::fs::File::options().append(true).create(true).open(&f).and_then(|mut f| writeln!(f, "{line}")) { println!("record {}: {e}", f.display()) }      // what goes to the screen is kept by launchd separately
     }
-    /// 갔나. 못 간 알림은 기록에 남기고, 부르는 쪽은 '알렸다'고 적지 않는다(다음 실행이 다시 보낸다).
+    /// Did it go out? An alert that did not is kept in the log, and the caller does not write 'told' (the next run sends it again).
     fn say(&self, level: &str, msg: &str) -> bool {
         self.log(&format!("[{level}] {msg}"));
         (self.tell)(level, msg).map_err(|e| self.log(&format!("could not leave the alert: {e}"))).is_ok()
     }
-    /// 도커가 답하나. 멈춘 도커는 답 없이 매달리므로 10초만 기다린다.
+    /// Does docker answer? A stopped docker hangs without an answer, so it waits only 10 s.
     fn up(&self) -> bool { within(Command::new(&self.docker).args(["version", "--format", "{{.Server.Version}}"]), 10).is_ok() }
-    /// 켜고, 잠깐 뒤에도 살아 있나까지 본다. `orbctl stop` 은 절대 부르지 않는다: 다시 뜨는 중을 고장으로 보고 멀쩡한 것을 끄는 되풀이가 있었다(07-14).
+    /// Starts it and looks whether it is still alive a moment later. `orbctl stop` is never called: a start in progress was once taken for a fault and a healthy one was switched off over and over (07-14).
     fn start(&self) -> &'static str {
         if let Err(e) = within(Command::new(&self.orbctl).arg("start"), 60) { self.log(&e) }
         let until = (self.now)() + 45.0;
@@ -62,7 +62,7 @@ impl Dog<'_> {
         (r != "stable") as i32
     }
     fn unhealthy(&self) -> Res<String> { within(Command::new(&self.docker).args(["ps", "--filter", "health=unhealthy", "--format", "{{.Names}}"]), 10) }
-    /// 잇따라 unhealthy 인 컨테이너를 다시 시작한다. 헬스체크가 있는 것만(데스크·시세·화면) — 매매는 rustguard 가 이어받고 데스크가 알린다.
+    /// Restarts containers that are unhealthy several times in a row. Only those with a health check (desk, quotes, screen) — trading is covered by rustguard and the desk sends the alert.
     fn sick(&self, st: &mut Value, now: f64) -> Res<()> {
         let s = self.unhealthy()?;
         let fresh = now - st["wedge_ts"].as_f64().unwrap_or(0.0) <= GAP_S;
@@ -76,7 +76,7 @@ impl Dog<'_> {
         (st["wedge"], st["wedge_ts"]) = (next, json!(now));
         Ok(())
     }
-    /// 안 도는 것과 되풀이해 죽는 것. unhealthy 로는 안 보인다 — 다시 뜰 때마다 헬스 상태가 starting 으로 돌아가고, 멈춘 것에는 상태가 없다.
+    /// Those not running and those that die over and over. unhealthy does not show them — at each start the health goes back to starting, and a stopped one has none.
     fn gone(&self, st: &mut Value, now: f64) -> Res<()> {
         let have = within(Command::new(&self.docker).args(["ps", "-a", "--format", "{{.Names}} {{.State}}"]), 10)?;
         let fresh = now - st["gone_ts"].as_f64().unwrap_or(0.0) <= GAP_S;
@@ -89,7 +89,7 @@ impl Dog<'_> {
             let died = if state == "none" { 0 } else { let s = within(Command::new(&self.docker).args(["inspect", "-f", "{{.RestartCount}}", &n]), 10)?; s.trim().parse::<u64>().map_err(|_| format!("{n}: could not read the restart count {s:?}"))? };
             let (mut from, mut at) = (old["from"].as_u64().unwrap_or(died), old["at"].as_f64().unwrap_or(now));
             if died < from || !(0.0..=WINDOW_S).contains(&(now - at)) { (from, at) = (died, now) }
-            let mut told = old["told"].as_f64().filter(|_| recent(&old["told"], now, WINDOW_S));      // 이 창에 이미 알렸다
+            let mut told = old["told"].as_f64().filter(|_| recent(&old["told"], now, WINDOW_S));      // already told in this window
             if told.is_none() && died - from >= FLAPS as u64 { if self.say("emergency", &format!("{n} died and came back {} times within 30 minutes — the last lines of `docker logs {n}` say why.", died - from)) { (from, at, told) = (died, now, Some(now)) } }
             else if k % (WINDOW_S as u64 / 120) == GONE { self.say("emergency", &format!("{n} has not been running for more than {} minutes ({state}) — check by hand. If it was stopped on purpose: `touch ~/.at_orbstack_paused`.", (k - 1) * 2)); }
             next[&n] = json!({"n": k, "from": from, "at": at, "told": told});
@@ -97,20 +97,20 @@ impl Dog<'_> {
         (st["gone"], st["gone_ts"]) = (next, json!(now));
         Ok(())
     }
-    /// 맥 디스크 — 가득 차면 도커가 멈추고 원장도 못 적는다.
+    /// The Mac's disk — when full, docker stops and the ledger cannot be written either.
     fn disk(&self, st: &mut Value, now: f64) -> Res<()> {
         let gb = stack::free_gb(&within(Command::new(&self.df).args(["-k", "/"]), 10)?)?;
         if gb < stack::DISK_GB && !recent(&st["disk_ts"], now, DISK_S) && self.say("emergency", &format!("free disk space of the Mac {gb:.1}GB — below {:.0}GB Docker may stop. Empty rust/target of finished working folders first.", stack::DISK_GB)) { st["disk_ts"] = json!(now) }
         Ok(())
     }
-    /// 보기만.
+    /// Only looks.
     pub fn look(&self) -> String {
         let sick = self.unhealthy().map_or_else(|e| e, |s| if s.trim().is_empty() { "none".into() } else { s.trim().replace('\n', ", ") });
         format!("Docker {} · marked as stopped by hand {} · unhealthy {sick}", if self.up() { "ok" } else { "no answer" }, if self.pause.exists() { "yes" } else { "none" })
     }
-    /// 한 번. 반환 = 종료 코드(1 = 도커를 못 살림).
+    /// Once. Returns = exit code (1 = docker could not be revived).
     pub fn tick(&self) -> i32 {
-        if let Err(e) = std::fs::create_dir_all(&self.dir) { println!("{}: {e}", self.dir.display()) }      // 기록을 못 남겨도 도커는 살린다
+        if let Err(e) = std::fs::create_dir_all(&self.dir) { println!("{}: {e}", self.dir.display()) }      // docker is revived even when no log can be written
         let (file, now) = (self.dir.join("state.json"), (self.now)());
         let mut st = match std::fs::read_to_string(&file) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
@@ -126,7 +126,7 @@ impl Dog<'_> {
             self.log("Docker is down — it is marked as stopped by hand (~/.at_orbstack_paused), left as it is");
             st["down"] = json!(true);
         } else {
-            (self.sleep)(4.0);      // 맥이 막 깼거나 디스크가 바쁜 한순간일 수 있다
+            (self.sleep)(4.0);      // may be a moment in which the Mac has just woken or the disk is busy
             if self.up() { self.log("Docker gave no answer for a moment — left as it is") } else { st["down"] = json!(true); rc = self.revive(&mut st, now) }
         }
         if let Err(e) = self.disk(&mut st, now) { self.log(&format!("could not measure the disk: {e}")) }
@@ -135,10 +135,10 @@ impl Dog<'_> {
     }
 }
 
-/// 적어 둔 시각에서 아직 span 초가 안 지났나. 앞날의 시각(시계를 뒤로 돌림)은 없는 것으로 본다 — 그동안 알림이 막히지 않게.
+/// Have fewer than span seconds passed since the time written down? A time in the future (the clock was set back) counts as none — so that alerts are not blocked meanwhile.
 fn recent(at: &Value, now: f64, span: f64) -> bool { at.as_f64().is_some_and(|t| (0.0..span).contains(&(now - t))) }
 
-/// 시간 안에 안 끝나면 죽인다 — 멈춘 도커에 물은 프로그램은 스스로 끝나지 않는다. 출력은 파이프 하나(64KB)를 넘지 않는 것만.
+/// Killed when it does not end in time — a program that asked a stopped docker does not end by itself. Only for output that fits one pipe (64 KB).
 fn within(c: &mut Command, secs: u64) -> Res<String> {
     use std::process::Stdio;
     let what = c.get_program().to_string_lossy().into_owned();
@@ -151,16 +151,16 @@ fn within(c: &mut Command, secs: u64) -> Res<String> {
             p.wait().map_err(e)?;
             return Err(format!("{what}: no answer within {secs} s"));
         }
-        std::thread::sleep(Duration::from_millis(10));      // 한 번에 물을 것이 여럿이라 이 간격이 그대로 쌓인다
+        std::thread::sleep(Duration::from_millis(10));      // several things are asked in one go, so this pause adds up as it is
     }
     let o = p.wait_with_output().map_err(e)?;
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(format!("{what} failed ({}): {}", o.status, String::from_utf8_lossy(&o.stderr).trim())) }
 }
-/// 이 프로그램의 끝을 정해 둔다: 무엇이 매달리든 limit 뒤에는 on_time_out 을 불러 보고 종료 코드 1 로 끝난다 — 그래야 launchd 가 다음 번을 띄운다.
+/// Sets the end of this program: whatever hangs, after limit it calls on_time_out and ends with exit code 1 — only then does launchd start the next one.
 pub fn end_by(limit: Duration, on_time_out: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         std::thread::sleep(limit);
-        std::thread::spawn(on_time_out);      // 기록도 같은 까닭으로 매달릴 수 있다 → 따로 두고 잠깐만 기다린다
+        std::thread::spawn(on_time_out);      // the log can hang for the same reason → on its own thread, and waited for only a moment
         std::thread::sleep(Duration::from_secs(3));
         std::process::exit(1)
     });

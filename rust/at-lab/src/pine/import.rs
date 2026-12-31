@@ -1,20 +1,20 @@
-//! at-lab import — Pine 파일 하나를 후보로: 변환 → 생성물(pine/<이름>.rs) + 얇은 후보(candidates/<이름>.rs) → 등록 → 빌드. 빌드가 안 되면 전부 되돌린다.
+//! at-lab import — one Pine file into a candidate: convert → generated file (pine/<name>.rs) + thin candidate (candidates/<name>.rs) → register → build. When it does not build, everything is put back.
 use crate::Res;
 use at_pine::convert::convert;
 use at_pine::plugins::Pick;
 use std::path::{Path, PathBuf};
 
-/// long·short·exit = indicator() 의 신호로 볼 plot 조건(columns). hold = 봉 수.
+/// long, short, exit = plot conditions that serve as the signals of an indicator() (columns). hold = number of bars.
 #[derive(Default)]
 pub struct Ask { pub from: PathBuf, pub root: PathBuf, pub name: String, pub long: String, pub short: String, pub exit: String, pub hold: usize }
 
-/// 파일 이름 → 모듈 이름.
+/// File name → module name.
 pub fn name(p: &Path) -> String {
     let s: String = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let s = s.split('_').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("_");
     if s.starts_with(|c: char| c.is_ascii_alphabetic()) { s } else { format!("p_{s}") }
 }
-/// 쓴 글 두 개 → (생성물, 얇은 후보).
+/// The two texts written → (generated file, thin candidate).
 pub fn texts(a: &Ask, src: &str) -> Res<(String, String)> {
     let o = convert(src, &a.from.file_name().unwrap_or_default().to_string_lossy()).map_err(|v| format!("rejected in {} places\n{}", v.len(), v.iter().map(|f| format!("  {f}")).collect::<Vec<_>>().join("\n")))?;
     Pick { long: a.long.clone(), short: a.short.clone(), exit: a.exit.clone(), hold: a.hold }.check(&o, "--")?;
@@ -26,7 +26,7 @@ pub fn texts(a: &Ask, src: &str) -> Res<(String, String)> {
     let thin = format!("//! Imported Pine script — written by at-lab import. Decisions = crate::pine::{n} (generated, not edited by hand).\nuse super::{{Candidate, Set}};\nuse crate::data::Bars;\nuse crate::pine::{{self, {n} as it}};\nuse crate::sim::{{Signals, PLAIN}};\n\npub static IT: Candidate = Candidate {{ id: \"{n}\", what: \"{what}\", market: \"\", sets: &[Set {{ name: \"base\", tf: \"\", p: [0.0; 4], rules: PLAIN }}], signal }};\n\nfn signal(b: &Bars, _: &[f64; 4]) -> Signals {{ {body} }}\n", n = a.name);
     Ok((o.code, thin))
 }
-/// 등록 줄을 넣은 두 mod.rs → (pine, candidates).
+/// The two mod.rs with the registration lines in → (pine, candidates).
 pub fn registered(name: &str, pine: &str, cands: &str) -> Res<(String, String)> {
     let line = format!("pub mod {name};");
     let again = |t: &str| t.lines().any(|l| l.trim() == line);
@@ -35,7 +35,7 @@ pub fn registered(name: &str, pine: &str, cands: &str) -> Res<(String, String)> 
     if pine.matches(a).count() != 1 || cands.matches(b).count() != 1 { return Err("could not find the place to register in mod.rs".into()) }
     Ok((pine.replace(a, &format!("{a}{line}\n")), cands.replace(b, &format!("{line}\n{b}&{name}::IT, "))))
 }
-/// 파일 넷을 쓰고 빌드한다. 실패하면 처음으로 되돌린다.
+/// Writes the four files and builds. On failure everything goes back to the start.
 pub fn go(a: &Ask) -> Res<()> {
     let src = std::fs::read(&a.from).map_err(|e| format!("{}: {e}", a.from.display()))?;
     let (code, thin) = texts(a, &String::from_utf8_lossy(&src))?;

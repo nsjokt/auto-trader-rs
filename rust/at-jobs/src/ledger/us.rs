@@ -1,5 +1,5 @@
-//! 미국 주식 장부(M62) — 하루 한 번, 마지막으로 끝난 거래일 D 로 판단해 다음 거래일 시가에 체결한다. 설계 docs/superpowers/specs/2026-12-10-live-judge-us-design.md, 옛 코드 scripts/live_judge_us/(보관 가지).
-//! 순서: 중복 확인 → 대기 판단을 D 시가에 체결(대상이 D 가 아니면 버림) → D 일봉까지 정산 → (다음 개장 뒤면 missed) → 수집 → 판단 → 대기 판단으로 저장.
+//! The US stock ledger (M62) — once a day it judges on the last trading day that ended, D, and fills at the open of the next one. Design docs/superpowers/specs/2026-12-10-live-judge-us-design.md, old code scripts/live_judge_us/ (archive branch).
+//! Order: check for a duplicate → fill the waiting decision at the open of D (dropped if meant for another day) → settle up to the daily bar of D → (missed if the next open has passed) → collect → judge → keep as the waiting decision.
 use super::book::{apply, bar_j, Bar, Event, Exit, Out, Pos, NOTIONAL};
 use super::collect::{ask, cut, news, text, Fetch};
 use super::js::{self, J};
@@ -15,7 +15,7 @@ const ETFS: [&str; 4] = ["SPY", "QQQ", "IWM", "TLT"];
 const MACRO: [&str; 3] = ["^VIX", "^TNX", "DX-Y.NYB"];
 const FEEDS: [&str; 5] = ["https://www.cnbc.com/id/100003114/device/rss/rss.html", "https://www.cnbc.com/id/20910258/device/rss/rss.html", "https://feeds.content.dowjones.io/public/rss/mw_topstories",
     "https://www.nasdaq.com/feed/rssoutbound?category=Markets", "https://seekingalpha.com/market_currents.xml"];
-const SPLIT_TOL: f64 = 0.2;      // 진입 봉 시가가 진입가와 20% 넘게 다르면 분할(가장 작은 흔한 분할 5:4 = 25%)
+const SPLIT_TOL: f64 = 0.2;      // an open of the entry bar more than 20 % away from the entry price = a split (the smallest common one, 5:4, is 25 %)
 const NO_BAR: &str = "D 일봉 없음";
 const INSTR: &str = r#"You are a US equity trader deciding, for each symbol below, what to do from the next regular-session open.
 Use ONLY the data in this prompt (daily and weekly bars, VIX, 10-year yield, dollar index, next earnings dates, news headlines).
@@ -39,7 +39,7 @@ fn template(mode: &str) -> Res<Exit> {
         m => Err(format!("unknown mode {m}")),
     }
 }
-/// 일봉 정산: 시간 상한(시가) → 손절·트레일(갭이면 시가) → 익절(갭이면 시가). 트레일 고점은 전날까지의 종가 — 같은 날 고가로 올리면 봉 안 순서를 엿본다.
+/// Settling on daily bars: time cap (open) → stop and trail (open on a gap) → take-profit (open on a gap). The trail's high uses closes up to the day before — raising it with the same day's high would peek at the order inside the bar.
 pub fn settle_daily(p: &Pos, bars: &[Bar], until: i64) -> Res<Result<Pos, Out>> {
     let (t, d, e) = (template(&p.mode)?, p.dir as f64, p.entry_px);
     let (stop, tp, mut peak) = (e * (1.0 - d * t.stop), t.tp.map(|x| e * (1.0 + d * x)), e);
@@ -58,14 +58,14 @@ pub fn settle_daily(p: &Pos, bars: &[Bar], until: i64) -> Res<Result<Pos, Out>> 
     }
     Ok(Ok(Pos { peak_px: peak, ..p.clone() }))
 }
-/// 미국 주식 한쪽 비용(core/equity_costs.py): 반 스프레드 1.5bp, 매도에는 SEC 수수료와 TAF 근사.
+/// Cost of one side for US stocks: half spread 1.5 bp, and on a sale an estimate of SEC fee and TAF.
 fn side_cost(sell: bool) -> f64 { let c = 1.5 / 10_000.0 + 0.0; if sell { c + (0.0000278 + 0.1 / 10_000.0) } else { c } }
 pub fn exit(p: &Pos, x: &Out, cycle: &str) -> J {
     let (gross, cost) = (p.gross(x.px), NOTIONAL * (side_cost(p.dir < 0) + side_cost(p.dir > 0)));
     exit_row(p, x, cycle, "hold_d", (x.ms - p.entry_ms) as f64 / DAY_MS as f64).merge(obj! {"ret_gross" => gross / NOTIONAL, "cost_usd" => cost, "funding_usd" => 0.0, "funding_missing" => false, "pnl_usd" => gross - cost, "flip_pnl_usd" => -gross - cost})
 }
 
-/// 날 = 1970-01-01 부터 센 날 수. 봉의 시각 = 그 거래일 날짜의 UTC 자정(ms).
+/// Day = days since 1970-01-01. A bar's time = UTC midnight of the date of that trading day (ms).
 pub struct World<'a> { pub clock: &'a dyn Fn() -> i64, pub collect: &'a dyn Fn(i64) -> Res<J>, pub judge: &'a dyn Fn(&J) -> Res<J>, pub bars: &'a dyn Fn(&str, i64, i64) -> Vec<Bar> }
 
 pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
@@ -78,7 +78,7 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     let pend = st.rest.some("pending").cloned();
     st.rest.set("pending", J::Null);
     let (target, wanted) = match &pend { Some(p) => (p.str("for")?.to_string(), p.get("decisions").cloned().ok_or("shape of the waiting decision")?), None => (String::new(), obj! {}) };
-    if target > cycle {      // 앞 실행이 상태만 저장하고 판단 줄 전에 죽음 — 모델을 다시 부르지 않고 그 판단을 적는다
+    if target > cycle {      // the run before saved the state and died before the judgement line — write that judgement without calling the model again
         let mut t = super::book::Txn::default();
         t.add(root, "judgments.jsonl", head("recovered").merge(obj! {"for" => target, "decisions" => wanted, "failures" => obj! {}}))?;
         t.commit(root)?;
@@ -90,7 +90,7 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     need.sort_unstable();
     need.dedup();
     let mut bars: Vec<(String, Vec<Bar>)> = need.into_iter().map(|s| (s.into(), (w.bars)(s, start, day))).collect();
-    for (s, p) in &st.book {      // 다시 받은 이력은 분할 뒤 소급해 바뀐다 → 진입가의 단위로 되돌린다
+    for (s, p) in &st.book {      // a history fetched again has changed backwards after a split → turned back into the unit of the entry price
         let rows = &mut bars.iter_mut().find(|x| x.0 == *s).unwrap().1;
         let Some(open) = rows.iter().find(|r| r.0 == p.entry_ms).map(|r| r.1[0]).filter(|o| *o > 0.0) else { continue };
         let f = p.entry_px / open;
@@ -119,7 +119,7 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     let t0 = (w.clock)();
     let mut j = match snap.some("bars_missing") { Some(l) => skipped(l), None => (w.judge)(&snap)? };
     let judged = (w.clock)();
-    if judged - t0 > JUDGE_MAX { j = void(j, "timeout") } else if judged >= opens_at { j = void(j, "late") }      // 체결할 시가를 본 뒤의 판단은 쓰지 않는다
+    if judged - t0 > JUDGE_MAX { j = void(j, "timeout") } else if judged >= opens_at { j = void(j, "late") }      // a judgement made after the open it would fill at could be seen is not used
     let (mut dec, mut fails) = (j.get("decisions").cloned().ok_or("shape of the decisions")?, j.some("failures").cloned().unwrap_or(obj! {}));
     for s in failed.iter().filter(|s| dec.get(s).is_some()).cloned().collect::<Vec<_>>() { dec.set(&s, J::Null); fails.set(&s, "settle_failed") }
     let to = cal::iso(next);
@@ -129,13 +129,13 @@ pub fn run_session(now: i64, root: &Path, w: &World) -> Res<J> {
     commit(root, &mut st, &cycle, recs, &mark, head(s).with("for", to).merge(j).with("decisions", dec).with("failures", fails), Some(snap))?;
     Ok(match why { Some(e) => said(s, &cycle).with("error", e), None => said(s, &cycle) })
 }
-/// 일봉을 못 받은 회차 = 모델을 부르지 않는다. 빈 봉으로 내린 판단이 장부에 섞이지 않게(12-27 사용자 결정 29).
+/// A cycle without daily bars = the model is not called. So that no decision made on empty bars gets into the ledger (12-27 user decision 29).
 fn skipped(lost: &J) -> J {
     let all = |x: J| J::Obj(SYMBOLS.iter().map(|s| (s.to_string(), x.clone())).collect());
     obj! {"decisions" => all(J::Null), "failures" => all("자료 없음".into()), "error" => format!("자료 없음: {}", lost.dumps())}
 }
 
-/// 야후 일봉 [a, b](날) — 분할만 반영한 값. 못 받으면 빈 목록(옛 장부도 그랬다: 까닭은 오류 출력에만, 모델에게는 빈 봉으로 보인다).
+/// Yahoo daily bars [a, b] (days) — adjusted for splits only. If they do not come, an empty list (as in the old ledger: the reason goes to stderr only, the model sees empty bars).
 pub fn daily_bars(get: Fetch, sym: &str, a: i64, b: i64) -> Vec<Bar> { chart(get, sym, a, b).unwrap_or_else(|e| { eprintln!("{sym} daily bars: {e}"); vec![] }) }
 fn chart(get: Fetch, sym: &str, a: i64, b: i64) -> Res<Vec<Bar>> {
     let v = ask(get, &format!("https://query2.finance.yahoo.com/v8/finance/chart/{}?period1={}&period2={}&interval=1d&includePrePost=false", sym.replace('^', "%5E"), (a - 1) * 86_400, (b + 2) * 86_400))?;
@@ -148,12 +148,12 @@ fn chart(get: Fetch, sym: &str, a: i64, b: i64) -> Res<Vec<Bar>> {
         let day = (t.i().ok_or("시각 모양")? + zone).div_euclid(86_400);
         let x = cols.map(|c| c.get(i).and_then(J::n).unwrap_or(f64::NAN));
         if !(a..=b).contains(&day) || x[3].is_nan() { continue }
-        if out.last().is_some_and(|p| p.0 == day * DAY_MS) { out.pop(); }      // 장이 막 끝난 날은 두 줄로 온다 — 뒤의 것이 지금 값
+        if out.last().is_some_and(|p| p.0 == day * DAY_MS) { out.pop(); }      // a day that has just ended comes as two rows — the later one is the present value
         out.push((day * DAY_MS, x));
     }
     Ok(out)
 }
-/// 다음 실적 발표일. 야후 종목 화면에 함께 실려 오는 값 — 옛 장부가 yfinance 로 받던 calendarEvents 와 같은 자료다(그 주소는 브라우저가 아니면 막는다).
+/// The next earnings date. It comes with Yahoo's page of the symbol — the same data as calendarEvents that the old ledger got through yfinance (that address refuses anything but a browser).
 pub fn earnings(get: Fetch, sym: &str) -> Res<Option<String>> {
     let page = text(get(&format!("https://finance.yahoo.com/quote/{sym}/"))?)?;
     for part in page.split("<script type=\"application/json\"").skip(1) {
@@ -168,15 +168,15 @@ pub fn earnings(get: Fetch, sym: &str) -> Res<Option<String>> {
 fn weekly(rows: &[Bar]) -> Vec<Bar> {
     let mut o: Vec<Bar> = vec![];
     for (t, x) in rows {
-        let k = (t.div_euclid(DAY_MS) - (t.div_euclid(DAY_MS) + 3).rem_euclid(7)) * DAY_MS;      // 월요일
+        let k = (t.div_euclid(DAY_MS) - (t.div_euclid(DAY_MS) + 3).rem_euclid(7)) * DAY_MS;      // Monday
         match o.last_mut().filter(|w| w.0 == k) { Some((_, w)) => *w = [w[0], w[1].max(x[1]), w[2].min(x[2]), x[3], w[4] + x[4]], None => o.push((k, *x)) }
     }
     o
 }
-/// 그 거래일의 마감 시각을 뉴욕 시간으로(2026-12-24T13:00:00-05:00) — 프롬프트에 들어가는 글자다.
+/// Closing time of that trading day in New York time (2026-12-24T13:00:00-05:00) — these characters go into the prompt.
 pub fn closing(day: i64) -> Res<String> {
     let (open, close) = cal::session(day).ok_or("거래일이 아님")?;
-    let behind = open - day * DAY_MS - 34_200_000;      // 개장은 늘 뉴욕 09:30
+    let behind = open - day * DAY_MS - 34_200_000;      // the open is always 09:30 New York
     Ok(format!("{}-{:02}:00", iso_naive((close - behind) * 1000), behind / 3_600_000))
 }
 pub fn collect(day: i64, get: Fetch) -> Res<J> {
@@ -184,7 +184,7 @@ pub fn collect(day: i64, get: Fetch) -> Res<J> {
     let last = |b: &[Bar], n: usize| b[b.len().saturating_sub(n)..].to_vec();
     let (mut errors, mut market, mut mac) = (obj! {}, obj! {}, obj! {});
     let mut lost = obj! {};
-    // 세 번까지 묻는다 — 한 번 실패로 하루 판단을 버리지 않게. 그래도 모자라면 이름을 남기고, 그 회차는 판단하지 않는다(skipped)
+    // Asks up to three times — so that one failure does not cost a day's judgement. If something is still missing its name is kept and that cycle is not judged (skipped)
     let mut daily = |s: &str| {
         let mut b = vec![];
         for i in 0..3 {
@@ -203,7 +203,7 @@ pub fn collect(day: i64, get: Fetch) -> Res<J> {
     let (news, nerr) = news(asof, get, &feeds, 60);
     Ok(obj! {"asof" => closing(day)?, "session" => cal::iso(day), "market" => market, "macro" => mac, "news" => news, "errors" => errors.merge(nerr)}.merge(if lost.obj().is_empty() { lost } else { obj! {"bars_missing" => lost} }))
 }
-/// 모델에게 보일 30봉이 다 왔나. 거시 지표는 채권 휴장일이 주식과 달라 마지막 날은 보지 않는다.
+/// Are the 30 bars the model will see all there? For macro indices the last day is not looked at, because bond holidays differ from stock holidays.
 fn whole(b: &[Bar], index: bool, day: i64) -> Res<()> {
     if b.len() < 30 { return Err(format!("봉 {}개뿐", b.len())) }
     if !index && b.last().is_none_or(|x| x.0 != day * DAY_MS) { return Err(format!("{} 봉이 없음", cal::iso(day))) }

@@ -1,4 +1,4 @@
-//! 볼륨 밖 사본(core/marketdata/snapshot.py) — 백업이자 호스트의 재생이 읽는 저장소. 잠긴 파일만 베끼고(잠기면 안 바뀐다) 지문을 확인한다. 원본은 읽기만.
+//! The copy outside the volume — both the backup and the store the host's replay reads. Copies locked files only (they do not change any more) and checks the fingerprints. The original is only read.
 use crate::{calendar as cal, sha::sha256, store::put};
 use at_runtime::data::Res;
 use serde_json::{json, Value};
@@ -6,11 +6,11 @@ use std::path::Path;
 
 const KEEP_DAYS: i64 = 14;
 
-/// verified = 이미 있던 사본을 다시 확인한 수(full), mismatch = 지문이 manifest 와 다른 파일(사본의 목록에서 뺀다).
+/// verified = how many existing copies were checked again (full), mismatch = files whose fingerprint differs from the manifest (left out of the copy's list).
 #[derive(Debug, Default, PartialEq)]
 pub struct Copied { pub series: usize, pub copied: usize, pub present: usize, pub verified: usize, pub mismatch: Vec<String> }
 
-/// dest/market = 저장소 모양 그대로의 사본, dest/manifests/날짜 = 그날의 목록·정정·충돌 기록(14일). full = 있던 사본도 모두 다시 확인(주 1회).
+/// dest/market = a copy in the shape of the store, dest/manifests/<date> = that day's lists, corrections and conflicts (14 days). full = check every existing copy again too (once a week).
 pub fn export(root: &Path, dest: &Path, now_ms: i64, full: bool) -> Res<Copied> {
     let at = |p: &Path| { let p = p.display().to_string(); move |e: std::io::Error| format!("{p}: {e}") };
     let (mut out, market, days) = (Copied::default(), dest.join("market"), dest.join("manifests"));
@@ -37,7 +37,7 @@ pub fn export(root: &Path, dest: &Path, now_ms: i64, full: bool) -> Res<Copied> 
             if v["sha256"] != sha256(&b).as_str() {
                 out.mismatch.push(rel.join(&k).display().to_string());
                 have.remove(&k);
-                if old { std::fs::remove_file(&to).map_err(at(&to))? }      // 망가진 사본은 다음 번에 원본에서 다시 베낀다(남겨 두면 내일 목록에 되돌아온다)
+                if old { std::fs::remove_file(&to).map_err(at(&to))? }      // a damaged copy is copied anew from the original next time (left in place it would be back on tomorrow's list)
                 continue
             }
             if !old { put(&to, &b)?; out.copied += 1 }

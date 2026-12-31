@@ -1,42 +1,42 @@
-//! 배포와 운영 점검 — 맥에서 docker·curl·git 프로그램을 부른다. 상태는 컨테이너 안의 상태 파일과 화면 주소로 읽는다(이미지에 python·sqlite3 가 없다).
+//! Deploy and operating checks — calls docker, curl and git on the Mac. State is read from the state files in the containers and from the screen addresses (the images have no python or sqlite3).
 use crate::{run, Res};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// 운영 서비스 = docker-compose.yml 의 목록(시험이 대조). 순서 = 올리는 순서: 데스크가 엔진 명세를 새로 쓴 뒤에 매매가 뜬다.
+/// Operating services = the list of docker-compose.yml (a test compares them). The order is the order of starting: trading starts after the desk has written the engine specs anew.
 pub const SERVICES: [&str; 9] = ["rustdesk", "marketdata", "rustbot", "rustguard", "dashboard", "scheduler", "messenger", "liqcollector", "obcollector"];
-/// 한 프로그램(at-bot)이 나눠 맡은 셋 — 하나만 새 코드면 명세와 엔진이 어긋난다.
+/// Three that share one program (at-bot) — with new code in only one of them, specs and engines would not fit.
 const TRADE: [&str; 3] = ["rustdesk", "rustbot", "rustguard"];
 const PROJECT: &str = "autotrader-prod";
-/// 코드가 아닌 것 — 커밋 안 됐어도 배포를 막지 않는다.
+/// Not code — uncommitted, it does not stop a deploy.
 const NOT_CODE: [&str; 5] = ["docs/", ".claude/", "ROADMAP", "RESTART_", "HISTORY"];
 /// Error lines of a log. Our programs write no level.
 const ERR: [&str; 25] = ["오류", "panicked", "실패", "불일치", "못 받음", "잃음", "안 옴", "안 됨", "데이터 공백", "가격 없음", "한 다리만", "상태 파일:", "refused", "failed", "timed out", "does not match",
-    "error", "not received", "lost", "did not arrive", "did not work", "data gap", "no price", "one leg only", "state file:"];      // M106: English words one for one with the Korean ones above (both stay while logs of the last day are still Korean). Not "mismatch": marketdata prints `스냅샷 Copied { … mismatch: [] }` every day — 불일치 needs another English word
-/// 알려진 무해한 줄: 바이낸스 권한 응답 · 기동 직후 이름 풀이(스스로 다시 시도).
+    "error", "not received", "lost", "did not arrive", "did not work", "data gap", "no price", "one leg only", "state file:"];      // M106: English words one for one with the Korean ones above (both stay while logs of the last day are still Korean). Not "mismatch": marketdata prints `snapshot Copied { … mismatch: [] }` every day — a real one is worded "does not match"
+/// Lines known to be harmless: Binance's permission answer · name lookup right after a start (it tries again by itself).
 const BENIGN: [&str; 2] = ["-2015", "Temporary failure in name resolution"];
 
-/// 끝까지 못 간 배포가 올린 이미지의 이름표.
+/// The tag of an image put up by a deploy that did not get to the end.
 fn failed(s: &str) -> String { format!("{PROJECT}-{s}:failed") }
 pub fn container(svc: &str) -> String { format!("{PROJECT}-{svc}-1") }
 pub fn errors(log: &str) -> Vec<&str> { log.lines().filter(|l| ERR.iter().any(|w| l.contains(w)) && !BENIGN.iter().any(|w| l.contains(w))).collect() }
 
-/// 2시간봉 마감과 그 뒤 1분을 피하려면 몇 초 기다리나 — minutes = 하려는 일이 걸리는 시간.
+/// How many seconds to wait to keep clear of a 2h bar close and the minute after it — minutes = how long the work takes.
 pub fn wait_s(now: f64, minutes: f64) -> f64 {
     let past = now.rem_euclid(7200.0);
     if past < 60.0 { 60.0 - past } else if 7200.0 - past < minutes * 60.0 { 7260.0 - past } else { 0.0 }
 }
 
-/// now·sleep = 시험이 가짜 시계를 넣는다.
+/// now, sleep = tests put a fake clock in.
 pub struct Ops<'a> { pub root: PathBuf, pub docker: String, pub curl: String, pub web: String, pub now: &'a dyn Fn() -> f64, pub sleep: &'a dyn Fn(f64) }
 
 struct State { up: bool, health: String, restarts: i64, started: String }
-/// 엔진 자리 하나: 명세가 Rust 로 돌라는 것만. 상태 파일이 없으면 Null.
+/// One engine seat: only those whose spec says to run in Rust. Null without a state file.
 pub struct Seat { pub name: String, pub v: Value }
 impl Seat {
-    /// 이 프로그램이 이 상태로 1분 안에 적었나.
+    /// Did this program write this state within the last minute?
     fn at(&self, owner: &str, state: &str, now: f64) -> bool { self.v["owner"] == owner && self.v["state"] == state && self.age(now).is_some_and(|a| a < 60.0) }
     fn age(&self, now: f64) -> Option<f64> { Some(now - self.v["now"].as_f64()?) }
     fn trouble(&self, now: f64) -> Option<String> {
@@ -65,7 +65,7 @@ impl Ops<'_> {
     }
     pub fn dk(&self, a: &[&str]) -> Res<String> { run(Command::new(&self.docker).args(a).current_dir(&self.root)) }
     fn inside(&self, svc: &str, cmd: &str) -> Res<String> { self.dk(&["exec", &container(svc), "sh", "-c", cmd]) }
-    /// (HTTP 코드, 본문)
+    /// (HTTP code, body)
     fn http(&self, method: &str, path: &str) -> Res<(u16, String)> {
         let s = run(Command::new(&self.curl).args(["-q", "-sS", "-m", "30", "-X", method, "-w", "\n%{http_code}", &format!("{}{path}", self.web)]))?;
         let (body, code) = s.rsplit_once('\n').ok_or("screen: odd answer")?;
@@ -77,13 +77,13 @@ impl Ops<'_> {
         serde_json::from_str(&body).map_err(|e| format!("{path}: {e}"))
     }
 
-    // ── 읽기 ──
+    // ── reading ──
     fn state(&self, svc: &str) -> Res<State> {
         let s = self.dk(&["inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.StartedAt}}", &container(svc)])?;
         let [st, h, n, at] = s.split_whitespace().collect::<Vec<_>>()[..] else { return Err(format!("{svc}: odd answer of docker inspect: {s}")) };
         Ok(State { up: st == "running", health: h.into(), restarts: n.parse().map_err(|_| format!("{svc}: restart count {n}"))?, started: at.into() })
     }
-    /// 표준 출력과 오류 출력을 함께.
+    /// Standard output and error output together.
     fn log(&self, name: &str, since: &str) -> Res<String> {
         let o = Command::new(&self.docker).args(["logs", name, "--since", since]).stdin(Stdio::null()).output().map_err(|e| format!("docker: {e}"))?;
         let s = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
@@ -91,7 +91,7 @@ impl Ops<'_> {
     }
     pub fn seats(&self) -> Res<Seats> {
         let (mut specs, mut st, mut desk) = (BTreeMap::new(), BTreeMap::new(), Value::Null);
-        // 명세는 꼭 있어야 하고, 아직 없는 상태 파일은 '상태 파일 없음' 으로 나온다. 있는데 못 읽으면 오류
+        // Specs must be there, and a state file not there yet shows as 'no state file'. There but unreadable is an error
         for v in stream(&self.inside("rustdesk", "cd /app/data && cat rust/*.spec.json && for f in manual/manual.spec.json rust/*.status.json manual/manual.status.json desk.status.json; do [ ! -e $f ] || cat $f || exit 1; done")?)? {
             if v.get("held").is_some() { desk = v }
             else if let Some(e) = v["engine"].as_str() { st.insert(e.to_string(), v); }
@@ -101,7 +101,7 @@ impl Ops<'_> {
         let all = specs.iter().filter(|(_, s)| s["runtime"].as_str().is_none_or(|r| r == "rust")).map(|(n, _)| Seat { name: n.clone(), v: st.remove(n).unwrap_or(Value::Null) }).collect();
         Ok(Seats { all, desk, specs })
     }
-    /// 배포 앞뒤에 같아야 하는 것: 자본 · 보유(주식까지). 화면 서버가 원장에서 읽어 준다.
+    /// What must be equal before and after a deploy: capital · holdings (stocks too). The screen server reads them from the ledger.
     fn book(&self) -> Res<(f64, Vec<String>)> {
         let (r, h) = (self.json("/api/reconciliation")?, self.json("/api/health/full")?);
         if let Some(e) = r["trades_error"].as_str().or(h["positions_error"].as_str()) { return Err(e.into()) }
@@ -111,7 +111,7 @@ impl Ops<'_> {
         Ok((r["risk_capital"].as_f64().ok_or("could not read the capital")?, l))
     }
 
-    // ── 배포 ──
+    // ── deploy ──
     pub fn wait(&self, minutes: f64) {
         loop {
             let s = wait_s((self.now)(), minutes);
@@ -121,7 +121,7 @@ impl Ops<'_> {
         }
     }
     fn git(&self, a: &[&str]) -> Res<String> { run(Command::new("git").args(a).current_dir(&self.root)) }
-    /// 빌드 → 봉 마감 피하기 → 원장 백업 → 데스크(명세) → 나머지 → 확인. 반환 = 문제 목록(빈 것 = 통과).
+    /// Build → keep clear of a bar close → back up the ledger → desk (specs) → the rest → check. Returns = the list of problems (empty = pass).
     pub fn release(&self, names: &[String]) -> Res<Vec<String>> {
         let svcs = plan(names)?;
         let dirty: Vec<String> = self.git(&["status", "--porcelain"])?.lines().filter(|l| !l.get(3..).is_some_and(|p| NOT_CODE.iter().any(|n| p.starts_with(n)))).take(10).map(String::from).collect();
@@ -132,7 +132,7 @@ impl Ops<'_> {
         let dc = |a: &[&str]| -> Res<String> {
             run(Command::new(&self.docker).args(["compose", "-p", PROJECT, "--env-file", ".env.prod"]).args(a).current_dir(&self.root).env("GIT_SHA", &sha).env("BUILD_TIME", &built))
         };
-        // 되돌릴 이름: 지금 도는 이미지에 :prev 를 붙인다. 빌드 앞이어야 한다 — 새 빌드가 :latest 를 가져가면 이름 잃은 옛 이미지는 그 자리에서 지워진다(containerd 저장소)
+        // The name to go back to: the image running now is tagged :prev. It must be done before the build — once a new build takes :latest, the old image without a name is deleted on the spot (containerd store)
         for s in &svcs {
             match self.dk(&["inspect", "-f", "{{.Image}} {{range .Config.Env}}{{.}} {{end}}", &container(s)]) {
                 Ok(x) if x.contains(&format!(" GIT_SHA={sha} ")) => println!("{s}: this code runs already — the tag of the previous image stays where it is"),      // moving it would lose the previous code to go back to
@@ -156,15 +156,15 @@ impl Ops<'_> {
         for (i, s) in svcs.iter().enumerate() {
             let r = dc(&["up", "-d", "--no-deps", s]).map_err(|e| format!("starting {s} — {e}")).and_then(|_| if *s == "rustdesk" { self.specs_written().map_err(|e| format!("engine specs — {e} (the rest is not started)")) } else { Ok(()) });
             let Err(e) = r else { continue };
-            // 여기까지 갈린 것은 되돌릴 판이 아니다 → 표를 달아 다음 배포가 :prev 를 그리로 옮기지 않게
+            // Those replaced up to here are not a version to go back to → they get a mark so that the next deploy does not move :prev to them
             let lost: Vec<String> = svcs[..=i].iter().filter_map(|s| self.dk(&["inspect", "-f", "{{.Image}}", &container(s)]).and_then(|x| self.dk(&["tag", x.trim(), &failed(s)])).err().map(|e| format!("{s}: {e}"))).collect();
             return Err(if lost.is_empty() { e } else { format!("{e} · could not tag the failed image ({}) — check :prev before the next release", lost.join(" · ")) })
         }
         for s in &svcs { if let Err(e) = self.dk(&["rmi", &failed(s)]) { if !e.to_lowercase().contains("no such image") { println!("{s}: could not take the tag of the failed release off — {e}") } } }
-        if svcs.len() == SERVICES.len() { self.retire()? }      // 배선에서 빠진 옛 서비스는 새것이 다 뜬 뒤에 멈춘다
+        if svcs.len() == SERVICES.len() { self.retire()? }      // an old service gone from the wiring is stopped after all new ones are up
         let up = (self.now)();
         let mut bad = self.settle_down(180.0);
-        (self.sleep)((up + 60.0 - (self.now)()).max(0.0));      // 뜨자마자 죽는 것까지 보고 센다
+        (self.sleep)((up + 60.0 - (self.now)()).max(0.0));      // counted late enough to see one that dies right after starting
         for s in &svcs { bad.extend(self.check(s, &sha).unwrap_or_else(|e| vec![e])) }
         bad.extend(self.config_gap());
         bad.extend(self.web_ok());
@@ -175,18 +175,18 @@ impl Ops<'_> {
         }
         Ok(bad)
     }
-    /// 새 데스크가 명세를 다 썼나: 같은 프로그램으로 따로 만든 것과 값이 같아질 때까지. 못 만드는 엔진이 있으면 오류.
+    /// Has the new desk written all specs? Waits until they equal those made apart with the same program. An error when an engine's spec cannot be made.
     fn specs_written(&self) -> Res<()> {
         let until = (self.now)() + 180.0;
         let want = loop {
             match self.inside("rustdesk", "rm -rf /tmp/specs && at-bot spec --config /app/config.yaml --data /app/data --out /tmp/specs --specs-only true >&2 && cat /tmp/specs/*.spec.json") {
                 Ok(s) => break stream(&s)?,
                 Err(e) if (self.now)() > until => return Err(e),
-                Err(_) => (self.sleep)(10.0),      // 막 뜬 컨테이너 — 시간이 다 되면 위에서 그 까닭을 돌려준다
+                Err(_) => (self.sleep)(10.0),      // a container just started — when the time is up the reason is returned above
             }
         };
         loop {
-            let have = match self.seats() { Ok(s) => s.specs, Err(e) if (self.now)() > until => return Err(e), Err(_) => { (self.sleep)(5.0); continue } };      // 막 뜬 데스크 — 시간 안에서 다시 본다
+            let have = match self.seats() { Ok(s) => s.specs, Err(e) if (self.now)() > until => return Err(e), Err(_) => { (self.sleep)(5.0); continue } };      // a desk just started — looked at again while there is time
             let left: Vec<&str> = want.iter().filter_map(|w| { let n = w["name"].as_str().unwrap_or("a spec without a name"); (have.get(n) != Some(w)).then_some(n) }).collect();
             if left.is_empty() { break }
             if (self.now)() > until { return Err(format!("could not be written: {}", left.join(", "))) }
@@ -195,7 +195,7 @@ impl Ops<'_> {
         let log = self.log(&container("rustdesk"), &self.state("rustdesk")?.started)?;
         log.lines().find(|l| l.contains("오류") || l.contains("error")).map_or(Ok(()), |l| Err(l.into()))
     }
-    /// 배선에 없는 이 프로젝트의 컨테이너(한 번 쓰고 버리는 것은 뺀다).
+    /// Containers of this project that are not in the wiring (one-time ones left out).
     fn strangers(&self) -> Res<Vec<String>> {
         let s = self.dk(&["ps", "-a", "--filter", &format!("label=com.docker.compose.project={PROJECT}"), "--filter", "label=com.docker.compose.oneoff=False", "--format", "{{.Names}}"])?;
         Ok(s.lines().filter(|n| !SERVICES.iter().any(|x| container(x) == *n)).map(String::from).collect())
@@ -208,7 +208,7 @@ impl Ops<'_> {
         }
         Ok(())
     }
-    /// 모든 엔진이 운영이고 데스크가 제 일을 다 쥘 때까지. 반환 = 끝내 남은 문제.
+    /// Until every engine is running and the desk holds all its duties. Returns = the problems left at the end.
     fn settle_down(&self, secs: f64) -> Vec<String> {
         let until = (self.now)() + secs;
         loop {
@@ -230,13 +230,13 @@ impl Ops<'_> {
         let have = self.inside(svc, "echo $GIT_SHA")?;
         if have.trim() != sha { bad.push(format!("{svc}: old code {}", have.trim())) }
         let log = self.log(&container(svc), &s.started)?;
-        let e: Vec<&str> = errors(&log).into_iter().filter(|l| !l.contains("marketdata:8090")).collect();      // 같이 올린 시세 서비스가 뜨는 몇 초. 오래가면 엔진 상태로 남는다
+        let e: Vec<&str> = errors(&log).into_iter().filter(|l| !l.contains("marketdata:8090")).collect();      // the seconds in which the quote service, put up together, starts. If it lasts it shows in the engine states
         println!("{svc}: {} · started {} · error lines {}", s.health, s.started.get(..19).unwrap_or("?"), e.len());
         for l in e.iter().take(5) { println!("    {}", l.chars().take(200).collect::<String>()) }
         if !e.is_empty() { bad.push(format!("{svc}: error lines {}", e.len())) }
         Ok(bad)
     }
-    /// 화면이 뜨고, 토큰 없는 제어는 막히나(200 = 누구나 누른다 · 503 = 서버에 토큰이 없어 정지도 안 듣는다).
+    /// Does the screen come up, and is control without a token refused (200 = anyone can press it · 503 = the server has no token, so even a stop does not work)?
     fn web_ok(&self) -> Vec<String> {
         [("GET", "/app/", 200), ("POST", "/api/risk/state?state=x", 401)].iter().filter_map(|(m, p, want)| match self.http(m, p) {
             Ok((c, _)) if c == *want => { println!("{m} {p} = {c}"); None }
@@ -245,12 +245,12 @@ impl Ops<'_> {
         }).collect()
     }
 
-    // ── 이어받기 훈련 ──
-    /// rustbot 을 90초 멈춰 rustguard 가 손절·청산을 이어받고 돌려주는지. 신호가 와도 rustbot 은 다시 켠다.
+    // ── takeover drill ──
+    /// Stops rustbot for 90 s: does rustguard take over stops and exits and hand them back? Even when a signal comes, rustbot is started again.
     pub fn drill(&self) -> Res<Vec<String>> {
         self.wait(8.0);
         if crate::stopped() { return Err("stop signal — nothing is done".into()) }
-        let coin = |s: &Seats, who: &str, st: &str| -> BTreeSet<String> { s.all.iter().filter(|e| e.v["equity"] != true && e.at(who, st, (self.now)())).map(|e| e.name.clone()).collect() };      // 주식은 하루 한 번 판단이라 이어받을 것이 없다
+        let coin = |s: &Seats, who: &str, st: &str| -> BTreeSet<String> { s.all.iter().filter(|e| e.v["equity"] != true && e.at(who, st, (self.now)())).map(|e| e.name.clone()).collect() };      // stocks decide once a day, so there is nothing to take over
         let mine = coin(&self.seats()?, "rust", "running");
         if mine.is_empty() { return Err("there is no engine that rustbot is running".into()) }
         let bot = container("rustbot");
@@ -259,11 +259,11 @@ impl Ops<'_> {
         let took = coin(&during?, "rustguard", "covering");
         println!("taken over while it was stopped {}/{}", took.len(), mine.len());
         let mut bad: Vec<String> = mine.difference(&took).map(|e| format!("not taken over {e}")).collect();
-        bad.extend(self.settle_down(180.0));      // 돌아오지 않은 자리는 주인이 rust 가 아니라 여기서 걸린다
+        bad.extend(self.settle_down(180.0));      // a seat that did not come back has another owner than rust and is caught here
         Ok(bad)
     }
 
-    // ── 보기 ──
+    // ── looking ──
     pub fn logs(&self, since: &str) -> Res<Vec<String>> {
         let ps = self.dk(&["ps", "--filter", &format!("name={PROJECT}-"), "--format", "{{.Names}}"])?;
         let mut bad: Vec<String> = SERVICES.iter().filter(|s| !ps.lines().any(|n| n == container(s))).map(|s| format!("{s}: no running container, so no log to look at")).collect();
@@ -280,14 +280,14 @@ impl Ops<'_> {
         }
         Ok(bad)
     }
-    /// 설정은 이미지마다 구워진다 → 매매만 올리면 예약 작업(대조 감시)과 화면은 옛 설정으로 돈다. 반환 = 데스크와 설정이 다른 서비스.
+    /// The config is baked into each image → putting up trading alone leaves the scheduled jobs (parity watch) and the screens on the old config. Returns = services whose config differs from the desk's.
     fn config_gap(&self) -> Vec<String> {
         // config/private.yaml (M107.2) is hashed too when the image has it — `ls` prints nothing in the public shape
         let sum = |s: &str| self.inside(s, "sha256sum /app/config.yaml $(ls /app/config/private.yaml 2>/dev/null)").and_then(|t| { let h: Vec<&str> = t.lines().filter_map(|l| l.split_whitespace().next()).collect(); if !h.is_empty() && h.iter().all(|h| h.len() == 64) { Ok(h.join(" ")) } else { Err(format!("odd config hash: {t:?}")) } });
         let desk = match sum("rustdesk") { Ok(h) => h, Err(e) => return vec![format!("rustdesk: could not look at the config — {e}")] };
         ["rustbot", "rustguard", "scheduler", "dashboard"].iter().filter_map(|s| match sum(s) { Ok(h) if h == desk => None, Ok(_) => Some(format!("{s}: its config.yaml differs from the desk's — released with it")), Err(e) => Some(format!("{s}: could not look at the config — {e}")) }).collect()
     }
-    /// 컨테이너 → 엔진 → 화면의 점검 항목(빨강·노랑). 화면이 죽어도 앞의 둘은 나온다.
+    /// Containers → engines → the check items of the screen (red and yellow). With the screen dead, the first two still come.
     pub fn status(&self) -> Res<Vec<String>> {
         let (mut bad, now) = (vec![], (self.now)());
         for s in SERVICES {
@@ -328,21 +328,21 @@ impl Ops<'_> {
             Ok(g) => { println!("free disk space of the Mac {g:.0}GB"); if g < DISK_GB { bad.push(format!("free disk space of the Mac {g:.1}GB — below {DISK_GB:.0}GB Docker may stop. Empty rust/target of finished working folders first")) } }
             Err(e) => bad.push(format!("could not measure the Mac's disk — {e}")),
         }
-        // 맥이 깬 직후에는 상태가 잠깐 낡아 보인다(안내일 뿐 — 못 읽으면 안내만 빠진다)
+        // Right after the Mac wakes the states look stale for a moment (only a note — if it cannot be read, just the note is missing)
         let woke = run(Command::new("sysctl").args(["-n", "kern.waketime"])).ok().and_then(|s| s.split("sec = ").nth(1)?.split(',').next()?.trim().parse::<f64>().ok());
         if let Some(m) = woke.map(|t| (now - t) / 60.0).filter(|m| (0.0..15.0).contains(m)) { println!("the Mac woke up {m:.0} minutes ago — wait 15 minutes, then look again") }
         Ok(bad)
     }
 }
 
-/// 이보다 적게 남으면 실패. 12-27: 끝난 작업 폴더들의 빌드 결과물 24GB 로 4GB 까지 내려갔는데 아무도 몰랐다.
+/// Failed when less than this is left. 12-27: the build results of finished working folders, 24 GB, had taken it down to 4 GB and nobody knew.
 pub const DISK_GB: f64 = 10.0;
 /// Free space (GB) in the answer of `df -k` — the fourth field.
 pub fn free_gb(df: &str) -> Res<f64> { df.lines().nth(1).and_then(|l| l.split_whitespace().nth(3)?.parse::<f64>().ok()).map(|k| k / 1048576.0).ok_or_else(|| format!("could not read the answer of df: {df:?}")) }
 
 /// Several JSON values written one after another.
 pub fn stream(s: &str) -> Res<Vec<Value>> { serde_json::Deserializer::from_str(s).into_iter().collect::<Result<_, _>>().map_err(|e| format!("state or spec file: {e}")) }
-/// 두 자리 넘는 숫자를 # 로 — 시각·가격만 다른 같은 줄을 묶는다.
+/// Numbers of more than two digits → # — groups lines that differ only in time or price.
 fn mask(l: &str) -> String {
     let (mut out, mut c) = (String::new(), l.chars().peekable());
     while let Some(x) = c.next() {
@@ -358,7 +358,7 @@ pub fn plan(names: &[String]) -> Res<Vec<&'static str>> {
     Ok(SERVICES.into_iter().filter(|s| has(s) || (trade && TRADE.contains(s))).collect())
 }
 
-/// 마지막 원장 백업이 새것이고, 풀리고, 온전한가. 반환 = 한 줄 요약.
+/// Is the last ledger backup new, can it be unpacked, is it whole? Returns = a one-line summary.
 pub fn backup_check(dir: &Path, now: f64, hours: f64) -> Res<String> {
     let mut l: Vec<PathBuf> = crate::ls(dir)?.into_iter().filter(|p| p.to_string_lossy().ends_with(".tar.gz")).collect();
     l.sort();
@@ -380,6 +380,6 @@ pub fn backup_check(dir: &Path, now: f64, hours: f64) -> Res<String> {
             Ok(format!("{f} {n} rows"))
         }).collect::<Res<Vec<_>>>()
     });
-    std::fs::remove_dir_all(&tmp).ok();      // 임시 폴더 — 남아도 판정은 같다
+    std::fs::remove_dir_all(&tmp).ok();      // a temp folder — if it stays the verdict is the same
     Ok(format!("{name} · {age:.1} hours ago · {} · kept {}", r?.join(" · "), l.len()))
 }

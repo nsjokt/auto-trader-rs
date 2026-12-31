@@ -1,6 +1,6 @@
-//! 전략마다 재생을 돌린다(한꺼번에) → <raw>/<전략>.json · eq_<주식>.json.
-//! 이어 돌리기: 작업 폴더(state/<전략>/data = 장부·지갑)를 남기고 시작일·코드·설정이 같으면 지난 끝부터 새 구간만 — 라이브 재시작과 같은 복원 경로다.
-//! shortcut: 과거 시세를 고친 것은 모른다 — 자료를 고쳤으면 --full.
+//! Runs a replay per strategy (all at once) → <raw>/<strategy>.json · eq_<stocks>.json.
+//! Resuming: the working folder (state/<strategy>/data = ledger and wallet) is kept, and with the same start date, code and config only the new span after the last end is run — the same way of restoring as a restart in operation.
+//! shortcut: it does not notice corrected past prices, use --full after correcting data.
 use super::{feed, sha1, wallet};
 use crate::{replace, run, Res};
 use at_engines::spec::read_json;
@@ -13,12 +13,12 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// 김프 이체 구간을 받고 다시 도는 횟수의 상한. 넘기면 남은 구간 수를 결과에 적는다(unsettled).
+/// How many times at most the transfer spans of kimp are fetched and run again. Beyond that, the number of spans left is written in the result (unsettled).
 pub const ROUNDS: usize = 6;
-/// jobs = 자료를 받는 프로그램(없으면 지금 코드로 빌드한 at-jobs — 시험이 가짜를 넣는 자리).
+/// jobs = the program that fetches data (without one, at-jobs built from the present code — tests put a fake here).
 pub struct Job<'a> { pub root: &'a Path, pub data: &'a Path, pub raw: &'a Path, pub bot: &'a Path, pub start: &'a str, pub eq_start: &'a str, pub end: &'a str, pub full: bool, pub fetch: bool, pub jobs: Option<&'a Path>, pub minute_end: Option<i64>, pub store_end: Option<i64>, pub code: &'a str }
 
-/// 지금 코드로 빌드한 실행 파일. cargo 는 바뀐 것이 없어도 target/release/<이름> 을 지웠다 다시 놓는다 → 내용이 바뀐 때만 갈아 끼운 사본을 쓴다.
+/// The executable built from the present code. cargo deletes target/release/<name> and puts it back even when nothing changed → a copy replaced only when the contents change is used.
 pub fn build(root: &Path, name: &str) -> Res<PathBuf> {
     run(crate::cargo(root).args(["build", "--release", "-q", "-p", name]))?;
     let (src, dst) = (root.join("rust/target/release").join(name), root.join("rust/target/stable").join(name));
@@ -29,7 +29,7 @@ pub fn build(root: &Path, name: &str) -> Res<PathBuf> {
     Ok(dst)
 }
 
-/// 재생하는 코드(at-bot 과 그것이 쓰는 크레이트)와 전략 파일(strategies/, 없을 수 있다)과 설정의 해시 — 바뀌면 이어 돌리기 대신 처음부터(지난 구간 거래도 달라졌을 수 있다).
+/// Hash of the code that replays (at-bot and the crates it uses), the strategy files (strategies/, may be missing) and the config — when it changes, from the start instead of resuming (trades of past spans may differ too).
 pub fn code_hash(root: &Path) -> Res<String> {
     let rust = root.join("rust");
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -43,7 +43,7 @@ pub fn code_hash(root: &Path) -> Res<String> {
     let mut dirs: Vec<PathBuf> = crates.iter().flat_map(|c| [rust.join(c).join("src"), rust.join(c)]).chain([root.join("config")]).collect();
     if root.join("strategies").is_dir() { dirs.push(root.join("strategies")) }
     while let Some(d) = dirs.pop() {
-        let top = d.parent() == Some(&rust);                       // 크레이트 바로 밑은 Cargo.toml 만(시험은 결과를 안 바꾼다)
+        let top = d.parent() == Some(&rust);                       // directly under a crate only Cargo.toml (tests do not change the result)
         for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
             let p = e.map_err(|e| e.to_string())?.path();
             if p.is_dir() { if !top { dirs.push(p) } } else { files.insert(p); }
@@ -63,7 +63,7 @@ fn at_bot(j: &Job, mode: &str, args: &[(&str, String)]) -> Res<()> {
 fn show(p: &Path) -> String { p.to_string_lossy().into_owned() }
 fn secs(us: i64) -> String { format!("{}", us as f64 / 1e6) }
 
-/// [a, z) 의 명세를 만들고(입력 검사도 여기서 돈다) 재생한다. 명세 파일은 남기지 않는다.
+/// Makes the spec of [a, z) (the input checks run here too) and replays it. The spec file is not kept.
 fn replay(j: &Job, s: &str, a: i64, z: i64, out: &Path, state: Option<&Path>, set: impl Fn(&mut Value)) -> Res<()> {
     let f = out.with_extension("spec.json");
     let r = (|| {
@@ -75,13 +75,13 @@ fn replay(j: &Job, s: &str, a: i64, z: i64, out: &Path, state: Option<&Path>, se
         if let Some(d) = state { args.push(("state", show(d))) }
         at_bot(j, "replay", &args)
     })();
-    std::fs::remove_file(&f).ok();      // 남아도 다음 번이 덮는다
+    std::fs::remove_file(&f).ok();      // if it stays, the next run overwrites it
     r
 }
 
 fn ledger_trades(f: &Path) -> Res<Vec<Value>> {
     let db = |e: rusqlite::Error| format!("{}: {e}", f.display());
-    let c = rusqlite::Connection::open_with_flags(f, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(db)?;      // WAL 이라 읽기 전용으로는 못 여는 때가 있다
+    let c = rusqlite::Connection::open_with_flags(f, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(db)?;      // being WAL, it sometimes cannot be opened read only
     let mut q = c.prepare("SELECT * FROM trades ORDER BY id").map_err(db)?;
     let names: Vec<String> = q.column_names().into_iter().map(String::from).collect();
     let rows = q.query_map([], |r| names.iter().enumerate().map(|(i, n)| {
@@ -98,7 +98,7 @@ fn copy_dir(a: &Path, b: &Path) -> std::io::Result<()> {
 }
 pub(crate) fn clear(d: &Path) -> Res<()> { match std::fs::remove_dir_all(d) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", d.display())), _ => Ok(()) } }
 
-/// 코인 전략 하나.
+/// One coin strategy.
 fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
     let kind = at_engines::registry::find(s).and_then(|x| x.feed);
     let minute = kind.is_some_and(Feed::minutes);
@@ -107,20 +107,20 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
     let states = j.raw.join("state");
     let (wd, mark, res, bak) = (states.join(s), states.join(format!("{s}.json")), j.raw.join(format!("{s}.json")), states.join(format!("{s}.bak")));
     let key = json!({"start": j.start, "code": j.code});
-    let meta = read_json(&mark).unwrap_or(Value::Null);                                   // 없음·반쯤 쓰인 파일 = 처음부터
+    let meta = read_json(&mark).unwrap_or(Value::Null);                                   // missing or half written = from the start
     let resume = !j.full && meta["key"] == key && wd.is_dir() && res.exists();
     let from = if resume { parse_iso(meta["end"].as_str().unwrap_or(""))? } else { day(j.start)? };
     if resume && end <= from { return Ok("no new span".into()) }
     let io = |e: std::io::Error| format!("{s}: {e}");
     std::fs::create_dir_all(&states).map_err(io)?;
-    match std::fs::remove_file(&mark) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)), _ => {} }      // 도중에 죽으면 다음엔 처음부터(반쯤 진행된 폴더를 이어 쓰지 않게)
+    match std::fs::remove_file(&mark) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)), _ => {} }      // if this run dies, the next one starts over (a folder half way through is not resumed)
     if !resume { clear(&wd)? }
     std::fs::create_dir_all(wd.join("data")).map_err(io)?;
     clear(&bak)?;
     copy_dir(&wd, &bak).map_err(io)?;
     let out = states.join(format!("{s}.jsonl"));
     let one = || -> Res<(Vec<Value>, Value)> {
-        // 이어 돌릴 때 엔진 자본에 장부의 거래를 모두 센다(운영 값 = 격리한 날부터 → 그 앞 거래가 빠진다)
+        // When resuming, engine capital counts every trade of the ledger (the operating value = since the split → earlier trades would be missing)
         replay(j, s, from, end, &out, Some(&wd.join("data")), |v| v["since"] = json!("1970-01-01"))?;
         let text = std::fs::read_to_string(&out).map_err(io)?;
         let last: Value = serde_json::from_str(text.lines().last().unwrap_or("")).map_err(|e| format!("{s}: could not read the replay result {e}"))?;
@@ -132,7 +132,7 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
     let (mut trades, mut last) = one()?;
     let mut note = String::new();
     let mut left = 0;
-    if kind == Some(Feed::KrwPair) {      // 재조정 이체 구간은 1분봉으로(봇처럼 분 단위 처리) — 구간을 받으면 거래 시점이 바뀌어 새 구간이 생길 수 있다 → 빈 구간이 없어질 때까지
+    if kind == Some(Feed::KrwPair) {      // transfer spans of the rebalancing run on 1m bars (minute by minute, like the bot) — fetching a span can move trades and make new spans → until none is empty
         let sec = at_engines::registry::find(s).map_or(s, |x| x.section());
         let set = &cfg[sec]["rebalance"]["transfer_coins"];
         let coins: Vec<String> = if set.is_null() || set == &json!([]) { ["XRP", "TRX", "XLM"].map(String::from).to_vec() } else { crate::names(set, &format!("{sec}.rebalance.transfer_coins"))? };
@@ -143,7 +143,7 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
             clear(&wd)?;
             copy_dir(&bak, &wd).map_err(io)?;
             (trades, last) = one()?;
-            holes = feed::kimp_holes(j.data, &trades, &coins)?;      // 다시 돈 뒤의 거래로 다시 본다 — 마지막 회차 뒤에도
+            holes = feed::kimp_holes(j.data, &trades, &coins)?;      // looked at again with the trades of the new run — after the last round too
         }
         left = holes.len();
         if left > 0 && note.is_empty() { note = format!(" · ⚠️ {left} kimp transfer windows still have no 1-minute bars after {ROUNDS} fetches — estimated on 1-hour bars, old trades may change in the next settlement") }
@@ -155,8 +155,8 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
     Ok(format!("trades {n}{}{note}", if resume { " · resumed" } else { "" }))
 }
 
-/// 주식 전략 하나 — 하루 계산이라 늘 새 지갑으로 처음부터.
-/// 일봉이 배당 조정가라 값 안에 배당이 이미 들어 있다 → 배당 현금을 또 넣지 않는다(모의매매는 그날의 실제 가격으로 사고팔아 현금으로 받는다).
+/// One stock strategy — computed once a day, so always from the start with a new wallet.
+/// The daily bars are adjusted for dividends, so prices already hold them → dividends are not added as cash again (paper trading deals at the real price of the day and gets them as cash).
 fn stock(j: &Job, k: &str, cfg: &Value) -> Res<String> {
     let size = wallet(cfg, k)?;
     let day = |d: &str| parse_iso(&format!("{d}T00:00:00"));
@@ -165,7 +165,7 @@ fn stock(j: &Job, k: &str, cfg: &Value) -> Res<String> {
     Ok(String::new())
 }
 
-/// 전략마다 스레드 하나. 하나 끝날 때마다 한 줄, 30초마다 도는 것 목록(stderr) — 12-21: 진행률이 없어 시간 제한에 걸린 결산이 어디까지 왔는지 몰랐다.
+/// One thread per strategy. A line when each ends, and every 30 s the list of those running (stderr) — 12-21: without progress nobody knew how far a settlement that hit its time limit had come.
 pub fn all(j: &Job, coins: &[&str], stocks: &[&str], cfg: &Value) -> Res<()> {
     std::fs::create_dir_all(j.raw).map_err(|e| format!("{}: {e}", j.raw.display()))?;
     let (t0, n, mut bad) = (Instant::now(), coins.len() + stocks.len(), vec![]);

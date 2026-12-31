@@ -1,6 +1,6 @@
-//! 아침 브리핑(07:00) → reports/morning_briefing/{latest.json, latest.md, 날짜.md}. 관제판(board.py brief)이 latest.json 을 읽는다. scripts/morning_briefing.py 에서 옮김.
-//! 원장의 숫자는 여기서 세고, 주식 지갑·수동 주문·안전장치 판정은 화면 서버의 관제판 칸에서 받는다 — 같은 판정을 두 번 만들지 않는다. 화면 서버가 안 되면 그 사실을 '볼 것'에 적는다.
-//! 요약 = claude 프로그램(구독 로그인). 못 받으면 까닭을 적고 나머지는 그대로 낸다.
+//! Morning briefing (07:00) → reports/morning_briefing/{latest.json, latest.md, <date>.md}. The board (at-web read_board.rs) reads latest.json. Brought over from the old Python script.
+//! Ledger numbers are counted here; stock wallets, manual orders and the safety verdicts come from the board panels of the screen server — the same verdict is not made in two places. If the screen server does not answer, that is written under 'look at'.
+//! The summary = the claude program (subscription login). If it does not come, the reason is written and the rest goes out as it is.
 use crate::web::{json, Get};
 use crate::{report, Res};
 use at_runtime::replay::iso_naive;
@@ -16,18 +16,18 @@ use std::time::{Duration, Instant};
 const SYSTEM: &str = "You are the observation assistant of an automatic trading system. You give no advice to buy or sell. Summarise the present state briefly, from the given data only. Do not make up numbers; say so when you do not know something. Do not work out new totals or ratios, only copy values that are in the data.";
 const ASK: &str = "Summarise the following portfolio snapshot in at most 10 lines: one line on the whole, one line per strategy, one line on what to watch out for.\n";
 const ABOUT: &str = "capital_usd, totals and engines cover the coin wallets only (capital_usd = starting capital). A holding that names a wallet is that wallet's money and is not compared with capital_usd";
-/// 구독 로그인만 쓴다 — 키가 보이면 프로그램이 그쪽(쓴 만큼 내는 요금)을 먼저 잡는다.
+/// Subscription login only — if the program sees a key it prefers that way (billed by use).
 const KEYS: [&str; 4] = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 fn r2(x: f64) -> f64 { (x * 100.0).round() / 100.0 + 0.0 }
 fn strs(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() }
 
-/// 원장 요약 + 화면 서버가 준 주식·수동 보유. 손익의 날 수 = 지금부터 거꾸로 24시간씩.
+/// Ledger summary + stock and manual holdings from the screen server. Days of profit and loss = 24 hours at a time back from now.
 pub fn snapshot(root: &Path, now: f64, board: &dyn Fn(&str) -> Res<Value>) -> Res<Value> {
     let c = report::ledger(root)?;
     let e = |x: rusqlite::Error| format!("ledger read: {x}");
     let since = |d: f64| iso_naive(((now - d * 86400.0) * 1e6) as i64);
-    let own = format!("NOT ({})", crate::judge::TRADES_ONLY);      // 이자·자금 이동은 전략 손익이 아니다
+    let own = format!("NOT ({})", crate::judge::TRADES_ONLY);      // interest and transfers are not a strategy's profit or loss
     let mut totals = Map::new();
     for d in [1, 7, 30, 90] {
         let (p, n, f): (f64, i64, f64) = c.query_row(&format!("SELECT COALESCE(SUM(CASE WHEN {own} THEN 0.0 ELSE pnl_usd END), 0.0), COALESCE(SUM(NOT {own}), 0), COALESCE(SUM(CASE WHEN {own} THEN pnl_usd END), 0.0) FROM trades WHERE closed_at >= ?"), [since(d as f64)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(e)?;
@@ -61,7 +61,7 @@ pub fn snapshot(root: &Path, now: f64, board: &dyn Fn(&str) -> Res<Value>) -> Re
     Ok(s)
 }
 
-/// 볼 것(어긋난 안전장치·못 읽은 것) · 지켜볼 것(못 잰 것·보유·멈춘 전략) · 넘길 것(지켜진 것). 지금 돌지 않는 전략의 옛 정지 기록은 뺀다.
+/// To look at (safety rules broken, things that could not be read) · to watch (not measured, holdings, stopped strategies) · to skip (rules kept). Old halt records of strategies that no longer run are left out.
 fn triage(s: &Value, safety: &Res<Value>, engines: &HashSet<String>) -> Value {
     let empty = vec![];
     let items = safety.as_ref().ok().and_then(|v| v["items"].as_array()).unwrap_or(&empty);
@@ -75,7 +75,7 @@ fn triage(s: &Value, safety: &Res<Value>, engines: &HashSet<String>) -> Value {
     json!({"look": look, "watch": watch, "skip": pick(true.into())})
 }
 
-/// 글 안의 숫자(쉼표는 뺀다).
+/// The numbers in a text (without commas).
 fn numbers(t: &str) -> Vec<String> {
     let t = t.replace(',', "");
     let (b, mut out, mut i) = (t.as_bytes(), vec![], 0);
@@ -90,7 +90,7 @@ fn numbers(t: &str) -> Vec<String> {
     }
     out
 }
-/// 요약의 숫자(소수이거나 두 자리 이상) 가운데 스냅샷의 어떤 값을 같은 자릿수로 반올림해도 안 나오는 것.
+/// The numbers of the summary (with decimals, or two digits and more) that no value of the snapshot gives when rounded to the same number of decimals.
 pub fn made_up(text: &str, s: &Value) -> Vec<String> {
     let have: Vec<f64> = numbers(&s.to_string()).iter().filter_map(|x| x.parse().ok()).collect();
     let mut out: Vec<String> = vec![];
@@ -104,15 +104,15 @@ pub fn made_up(text: &str, s: &Value) -> Vec<String> {
 }
 
 extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-/// 구독 CLI 한 번 — 빈 임시 폴더에서, 표준입력 없이, 준 환경변수를 빼고. (표준출력, 표준오류). 시간을 넘기면 자식까지 끄고 오류.
+/// One call of the subscription CLI — in an empty temp folder, without stdin, with the given environment variables removed. (stdout, stderr). Past the time limit its children are ended too and it is an error.
 pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(String, String)> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let id = std::process::id() ^ N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 24;
-    let (dir, at) = (std::env::temp_dir().join(format!("tmp{id:08x}")), |k: &str| std::env::temp_dir().join(format!("at_cli_{id:08x}.{k}")));      // 폴더 이름은 모델에게 보일 수 있다 — 뜻 없는 이름으로
+    let (dir, at) = (std::env::temp_dir().join(format!("tmp{id:08x}")), |k: &str| std::env::temp_dir().join(format!("at_cli_{id:08x}.{k}")));      // the model may see the folder's name — so a name without meaning
     let e = |x: std::io::Error| format!("{bin}: {x}");
     let go = || -> Res<(String, String)> {
         fs::create_dir_all(&dir).map_err(e)?;
-        let (out, err) = (at("out"), at("err"));      // 파일로 받는다 — 파이프는 차면 서로 기다린다
+        let (out, err) = (at("out"), at("err"));      // into files — a full pipe would make both sides wait
         let mut c = Command::new(bin);
         c.args(args).current_dir(&dir).stdin(Stdio::null()).stdout(File::create(&out).map_err(e)?).stderr(File::create(&err).map_err(e)?).process_group(0);
         for k in drop { c.env_remove(k); }
@@ -120,22 +120,22 @@ pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(Str
         while p.try_wait().map_err(e)?.is_none() {
             if Instant::now() > end {
                 unsafe { kill(-(p.id() as i32), 9); }
-                let _ = p.wait();      // 방금 죽인 것을 거둘 뿐 — 알릴 것은 시간 초과다
+                let _ = p.wait();      // only collects what was just killed — the thing to report is the timeout
                 return Err(format!("응답 없음 {}초", limit.as_secs()));      // Korean on purpose: the LLM ledgers store this text (frozen until their verdict)
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         let read = |p: &Path| fs::read(p).map(|b| String::from_utf8_lossy(&b).trim().to_string()).map_err(e);
-        Ok((read(&out)?, read(&err)?))      // 종료 코드는 보지 않는다 — claude 는 실패를 답의 is_error 로 말하고, 부르는 쪽이 그것을 본다
+        Ok((read(&out)?, read(&err)?))      // the exit code is not looked at — claude tells a failure in is_error of its answer, and the caller checks that
     };
     let r = go();
-    let _ = (fs::remove_dir_all(&dir), fs::remove_file(at("out")), fs::remove_file(at("err")));      // 임시 파일 — 남아도 답과 무관
+    let _ = (fs::remove_dir_all(&dir), fs::remove_file(at("out")), fs::remove_file(at("err")));      // temp files — leftovers do not touch the answer
     r
 }
-/// 끝 300자.
+/// The last 300 characters.
 pub fn tail(s: &str) -> String { let n = s.chars().count(); s.chars().skip(n.saturating_sub(300)).collect() }
 
-/// claude -p 한 번 — 내장 도구 끔 · 설정과 훅 안 읽음 · 빈 폴더 · 구독 로그인만.
+/// One claude -p — built-in tools off, settings and hooks not read, empty folder, subscription login only.
 pub fn claude(bin: &str, model: &str, prompt: &str, limit: Duration) -> Res<String> {
     let (raw, err) = cli(bin, &["-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence", "--setting-sources", ""], &KEYS, limit).map_err(|e| if e.starts_with("응답 없음") { format!("no answer for {} s", limit.as_secs()) } else { e })?;
     let v: Value = serde_json::from_str(&raw).map_err(|_| format!("claude failed: {}", tail(if raw.is_empty() { &err } else { &raw })))?;
@@ -158,9 +158,9 @@ fn md(s: &Value, sorted: &Value, summary: &str, error: &Option<String>, odd: &[S
     o + &format!("\n## Paused\n{}\n_mode={}_\n", of("paused", &|p| format!("{}: {}", p["engine"].as_str().unwrap(), p["reason"].as_str().unwrap())), s["mode"].as_str().unwrap())
 }
 
-/// 물음 → 답.
+/// Question → answer.
 pub type Ask<'a> = &'a dyn Fn(&str) -> Res<String>;
-/// llm 이 None = 연결 안 함(LLM_MODEL 이 빔) — 오류가 아니다.
+/// llm = None means not connected (LLM_MODEL is empty) — not an error.
 pub fn run(root: &Path, base: &str, now: f64, get: Get, llm: Option<Ask>) -> Res<String> {
     let board = |panel: &str| json(get, &format!("{base}/api/v2/board/{panel}"));
     let s = snapshot(root, now, &board)?;

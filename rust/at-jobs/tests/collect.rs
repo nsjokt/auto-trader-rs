@@ -1,4 +1,4 @@
-//! 작은 수집 넷 — 이어 쓰기만 하고 옛 줄은 건드리지 않는다.
+//! The four small collectors — they only append and never touch old rows.
 use at_jobs::collect::{app_ranks, basis, bithumb, top_n};
 use at_jobs::Res;
 use serde_json::{json, Value};
@@ -21,14 +21,14 @@ fn top_n_is_one_line_a_day() {
     (coins[0], coins[2]) = (json!({"symbol": "usdt", "rank": 1}), json!({"symbol": "DEAD", "rank": 0}));
     coins.reverse();
     let get = |_: &str| ok(json!(coins));
-    std::fs::write(d.join(p), "{\"date\":\"2026-12-24\",\"rows\":[]}\n{\"date\":\"2026-12-25\",\"ro").unwrap();      // 어제 쓰다 죽음
+    std::fs::write(d.join(p), "{\"date\":\"2026-12-24\",\"rows\":[]}\n{\"date\":\"2026-12-25\",\"ro").unwrap();      // died yesterday in mid-write
     top_n(&d, NOW, &get).unwrap();
     let t = std::fs::read_to_string(d.join(p)).unwrap();
     let l: Vec<&str> = t.lines().collect();
     assert_eq!((l.len(), l[0], t.ends_with('\n')), (2, "{\"date\":\"2026-12-24\",\"rows\":[]}", true));
     let v: Value = serde_json::from_str(l[1]).unwrap();
     assert_eq!((v["date"].as_str(), v["rows"].as_array().unwrap().len(), &v["rows"][0], &v["rows"][1], v["rows"][49][0].as_str()), (Some("2026-12-26"), 50, &json!(["C2", 1, 5e8]), &json!(["C4", 2, 2.5e8]), Some("C52")));
-    top_n(&d, NOW + 3600_000_000, &|_| panic!()).unwrap();                                                    // 같은 날은 묻지도 않는다
+    top_n(&d, NOW + 3600_000_000, &|_| panic!()).unwrap();                                                    // on the same day it does not even ask
     assert!(top_n(&d, NOW + DAY, &|_| ok(json!(coins[..20]))).is_err() && std::fs::read_to_string(d.join(p)).unwrap() == t);
     std::fs::write(d.join(p), "broken\n{\"date\":\"2026-12-24\"}\n").unwrap();
     assert!(top_n(&d, NOW, &get).is_err() && std::fs::read_to_string(d.join(p)).unwrap() == "broken\n{\"date\":\"2026-12-24\"}\n");
@@ -43,15 +43,15 @@ fn bithumb_keeps_new_notices_and_changed_warnings() {
     let lines = |f: &str| std::fs::read_to_string(d.join(f)).unwrap_or_default().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>();
     go(json!([n(2), n(1), n(2)]), m("NONE", json!("NONE"))).unwrap();
     assert_eq!(lines("bithumb_notices.jsonl"), [json!({"title": "공지 2", "categories": ["안내", "유의"], "url": "u2", "published_at_kst": "2026-12-26 09:00:00", "fetched_at": "2026-12-26T00:00:00"}), json!({"title": "공지 1", "categories": ["안내", "유의"], "url": "u1", "published_at_kst": "2026-12-26 09:00:00", "fetched_at": "2026-12-26T00:00:00"})]);
-    assert_eq!(lines("bithumb_warning_log.jsonl").len(), 2);                                                  // 처음엔 모든 종목
+    assert_eq!(lines("bithumb_warning_log.jsonl").len(), 2);                                                  // every symbol the first time
     go(json!([n(3), n(2)]), m("CAUTION", json!("NONE"))).unwrap();
-    go(json!([n(3), n(2)]), m("NONE", json!("NONE"))).unwrap();                                               // 풀린 것도 변화
+    go(json!([n(3), n(2)]), m("NONE", json!("NONE"))).unwrap();                                               // a warning lifted is a change too
     assert_eq!(lines("bithumb_notices.jsonl").len(), 3);
     assert_eq!(lines("bithumb_warning_log.jsonl")[2..].iter().map(|r| format!("{} {}", r["market"], r["market_warning"])).collect::<Vec<_>>(), ["\"KRW-A\" \"CAUTION\"", "\"KRW-A\" \"NONE\""]);
-    assert!(go(json!([]), m("CAUTION", json!("NONE"))).unwrap_err().contains("notices"));                        // 한쪽이 안 돼도 다른 쪽은 적는다
+    assert!(go(json!([]), m("CAUTION", json!("NONE"))).unwrap_err().contains("notices"));                        // if one fails the other is still written
     assert_eq!((lines("bithumb_notices.jsonl").len(), lines("bithumb_warning_log.jsonl").len()), (3, 5));
     assert!(go(json!([n(4)]), json!([])).is_err() && lines("bithumb_notices.jsonl").len() == 4);
-    // 유의 상태가 빠진 답을 '해제'로, 제목 없는 공지를 빈 글로 적지 않는다
+    // An answer without the warning state is not written as 'lifted', nor a notice without a title as an empty text
     assert!(go(json!([n(4)]), m("NONE", Value::Null)).unwrap_err().contains("KRW-B") && lines("bithumb_warning_log.jsonl").len() == 5);
     assert!(go(json!([{"pc_url": "u9", "published_at": "2026-12-26 09:00:00"}]), m("CAUTION", json!("NONE"))).unwrap_err().contains("u9") && lines("bithumb_notices.jsonl").len() == 4);
 }
@@ -69,7 +69,7 @@ fn app_ranks_saves_what_it_got_and_says_what_it_did_not() {
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v, json!({"collected_at_utc": "2026-12-26T00:00:00+00:00", "feeds": {"kr_6015": (1..=50).map(|i| json!({"rank": i, "id": i.to_string(), "name": format!("app{i}")})).collect::<Vec<_>>(), "kr_all": v["feeds"]["kr_6015"], "us_all": v["feeds"]["kr_6015"], "us_6015": null}}));
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
-    app_ranks(&d, NOW, &|_| panic!()).unwrap();                                                               // 그날 것을 다시 덮지 않는다
+    app_ranks(&d, NOW, &|_| panic!()).unwrap();                                                               // that day's file is not overwritten
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn basis_alerts_once_above_ten_percent() {
     let d = dir("basis");
     let (st, out) = (d.join("s/basis_state.json"), d.join("out"));
     std::fs::create_dir_all(d.join("s")).unwrap();
-    // (이름, 잔존일, 연환산) — 현물 100
+    // (name, days left, yearly) — spot 100
     let go = |rows: &[(&str, i64, f64)]| {
         let f: Vec<Value> = rows.iter().map(|r| json!({"instId": r.0, "expTime": ((NOW + r.1 * DAY) / 1000).to_string()})).collect();
         let t: Vec<Value> = rows.iter().map(|r| json!({"instId": r.0, "last": (100.0 * (1.0 + r.2 * r.1 as f64 / 365.0)).to_string()})).collect();
@@ -93,12 +93,12 @@ fn basis_alerts_once_above_ten_percent() {
     go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
     go(&[("BTC-USD-270326", 73, 0.08)]).unwrap();
     go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
-    assert_eq!(told(), 1);                                                                                    // 7.5% 아래로 내려가기 전에는 다시 안 울린다
+    assert_eq!(told(), 1);                                                                                    // does not ring again before falling below 7.5 %
     go(&[("BTC-USD-270326", 73, 0.07)]).unwrap();
     go(&[("BTC-USD-270326", 73, 0.12)]).unwrap();
     assert_eq!(told(), 2);
     std::fs::write(&st, r#"{"ETH-USD-270326": {"armed": false, "last_level": "alert"}, "BTC-USD-260626": {"armed": true, "last_level": ""}}"#).unwrap();
-    go(&[("ETH-USD-270326", 73, 0.12)]).unwrap();                                                            // 옛 8% 알림만 받았던 계약
+    go(&[("ETH-USD-270326", 73, 0.12)]).unwrap();                                                            // a contract that only got the old 8 % alert
     let s: Value = serde_json::from_slice(&std::fs::read(&st).unwrap()).unwrap();
     assert!(told() == 3 && s["BTC-USD-260626"]["armed"] == true && s["ETH-USD-270326"]["last_level"] == "action");
     assert!(go(&[("ETH-USD-270102", 7, 0.5)]).is_err());

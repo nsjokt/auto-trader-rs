@@ -1,4 +1,4 @@
-//! 자료 점검(at-lab data) — 낡음·없음·결함을 정상이라 하지 않는가.
+//! Data check (at-lab data) — does it never call stale, missing or faulty data sound.
 use arrow_array::{ArrayRef, Float64Array, RecordBatch, TimestampNanosecondArray};
 use at_lab::data::{check, load, table, Item, No};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ fn write(p: PathBuf, l: &[Bar]) {
     put(p, vec![("open_time", time(l.iter().map(|b| b.0).collect())), ("open", col(0)), ("high", col(1)), ("low", col(2)), ("close", col(3)), ("volume", col(4))]);
 }
 fn pay(p: PathBuf, t: Vec<f64>) { let n = t.len(); put(p, vec![("timestamp", time(t)), ("rate", Arc::new(Float64Array::from(vec![0.0001; n])) as ArrayRef)]) }
-/// 끝이 end 인 봉 n 개.
+/// n bars that end at `end`.
 fn bars(n: usize, step: f64, end: f64) -> Vec<Bar> { (0..n).map(|i| (end - (n - i) as f64 * step, [10.0, 11.0, 9.0, 10.0, 1.0])).collect() }
 fn l(s: &str) -> Vec<String> { s.split(',').filter(|x| !x.is_empty()).map(String::from).collect() }
 fn look(d: &Path, venues: &str, markets: &str, coins: &str, tfs: &str) -> Vec<Item> { check(d, [&l(venues), &l(markets), &l(coins), &l(tfs)], 2, NOW).unwrap() }
@@ -37,9 +37,9 @@ fn of<'a>(v: &'a [Item], place: &str, base: &str) -> &'a Item { v.iter().find(|i
 fn old_missing_and_broken_files_are_told_apart() {
     let d = dir("states");
     let f = |b: &str| d.join(format!("ohlcv/{b}USDT_1d.parquet"));
-    write(f("BTC"), &bars(9, DAY, NOW + DAY));                                      // 끝 봉은 아직 안 끝났다
+    write(f("BTC"), &bars(9, DAY, NOW + DAY));                                      // the last bar is not finished yet
     write(f("ETH"), &bars(9, DAY, NOW - 3.0 * DAY));
-    write(f("DEAD"), &bars(9, DAY, NOW - 900.0 * DAY));                             // 상장폐지 — 고르지 않았으면 실패가 아니다
+    write(f("DEAD"), &bars(9, DAY, NOW - 900.0 * DAY));                             // delisted — no failure unless chosen
     let mut hole = bars(9, DAY, NOW);
     hole.drain(3..5);
     write(f("HOLE"), &hole);
@@ -50,7 +50,7 @@ fn old_missing_and_broken_files_are_told_apart() {
     assert!(of(&v, "binance/spot 1d", "ETH").why.contains("3.0 days") && of(&v, "binance/spot 1d", "SOL").end.is_nan());
     let t = table(&v);
     assert!(t.contains("| binance/spot 1d | 2 others | | 2 | ok 1 · stale 1 · none 0 |") && t.contains("| SOL | unknown |"), "{t}");
-    // 끝 봉이 닫히기 전에 저장된 파일은 그렇다고 말한다(실패는 아니다)
+    // A file saved before its last bar closed is said to be one (it is no failure)
     let saved = |b: &str, t: f64| std::fs::File::options().append(true).open(f(b)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t)).unwrap();
     saved("BTC", NOW - H);
     saved("ETH", NOW - 3.0 * DAY);
@@ -60,13 +60,13 @@ fn old_missing_and_broken_files_are_told_apart() {
     assert_eq!([got("BTC"), got("ETH"), got("DEAD"), got("HOLE")], [(true, false), (false, true), (true, false), (false, false)]);
     let t = table(&v);
     assert!(t.contains("ohlcv/BTCUSDT_1d.parquet · the last bar was saved before it closed |") && t.contains("saved before it closed 1 |"), "{t}");
-    // 고른 종목은 멈춘 것도 실패다
+    // A chosen symbol fails even when it has stopped for good
     let v = look(&d, "binance", "spot", "DEAD,HOLE", "1d");
     assert_eq!((v.len(), of(&v, "binance/spot 1d", "DEAD").fails(), of(&v, "binance/spot 1d", "HOLE").fails()), (2, true, false));
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// 결함은 고르지 않은 파일에서도 실패이고, at-lab 이 그 칸을 거부하는 것과 같은 판정이다.
+/// A fault fails in files not chosen too, by the same judgement with which at-lab refuses that cell.
 #[test]
 fn every_defect_fails_wherever_it_is() {
     let d = dir("defects");
@@ -95,7 +95,7 @@ fn every_defect_fails_wherever_it_is() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// 그 주기 파일이 없거나 종가뿐이면 at-lab 이 대신 읽을 짧은 봉을 본다. 무기한은 펀딩도.
+/// Without a file of that interval, or with closes only, it looks at the short bars at-lab would read instead. Funding too for perpetuals.
 #[test]
 fn it_looks_at_the_file_the_cell_will_read() {
     let d = dir("reads");
@@ -111,7 +111,7 @@ fn it_looks_at_the_file_the_cell_will_read() {
     let mut gap = eights(NOW);
     gap.remove(4);
     assert_eq!([fund(gap), fund(vec![])], [("defect", true), ("defect", true)]);
-    // 자기 펀딩 이력이 없는 거래소 = 없음, 기준은 거래소마다 다르다
+    // An exchange without its own funding history = missing, and the threshold differs by exchange
     write(d.join("ohlcv/OKX_BTC_USDT_SWAP_1H.parquet"), &bars(50, H, NOW - 2.1 * DAY));
     write(d.join("ohlcv/BYBIT_BTCUSDT_1h.parquet"), &bars(50, H, NOW - 6.9 * DAY));
     let v = look(&d, "okx,bybit", "", "BTC", "1h");

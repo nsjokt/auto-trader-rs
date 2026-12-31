@@ -1,5 +1,5 @@
-//! 후보 = 파일 하나(신호 함수 + 매개변수 표). 새 후보는 파일을 더하고 아래 두 줄에 적는다.
-//! 후보 파일은 체결·비용·파일 읽기를 하지 않고 종목 이름을 쓰지 않는다(rust/at-engines/tests/house_rules.rs 가 본다).
+//! A candidate = one file (signal function + table of parameters). For a new one, add the file and name it in the two lines below.
+//! A candidate file does no fills, costs or file reading and names no symbol (rust/at-engines/tests/house_rules.rs looks).
 use crate::data::Bars;
 use crate::sim::{Rules, Signals};
 
@@ -16,9 +16,9 @@ pub fn coded() -> impl Iterator<Item = &'static Candidate> { private().iter().ch
 /// Every candidate: the coded ones, then the strategy files (strategies/).
 pub fn all() -> impl Iterator<Item = &'static Candidate> { coded().chain(crate::plugins::candidates()) }
 
-/// 매개변수 한 벌. tf = 이 주기에서만("" = 아무 주기나), p = 신호 함수가 받는 값.
+/// One parameter set. tf = only on this interval ("" = any), p = the values the signal function gets.
 pub struct Set { pub name: &'static str, pub tf: &'static str, pub p: [f64; 4], pub rules: Rules }
-/// market = "spot"·"perp" 에서만("" = 둘 다). signal = 끝난 봉들 → 봉마다의 신호. k 번째 신호는 k 번째 봉까지만 보고 정한다.
+/// market = only on "spot" or "perp" ("" = both). signal = finished bars → a signal per bar. Signal k is decided from bars up to k only.
 pub struct Candidate { pub id: &'static str, pub what: &'static str, pub market: &'static str, pub sets: &'static [Set], pub signal: fn(&Bars, &[f64; 4]) -> Signals }
 
 impl Candidate {

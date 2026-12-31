@@ -1,4 +1,4 @@
-//! 거래 하나의 맥락: 진입·청산 때의 시장(그 전에 마감한 일봉만)과 보유 중에 지나간 가격.
+//! The context of one trade: the market at entry and exit (only daily bars closed before) and the prices passed while holding.
 use super::round;
 use crate::ledger::first;
 use at_runtime::data::Candle;
@@ -10,7 +10,7 @@ fn pct(a: f64, b: f64) -> f64 { round((a / b - 1.0) * 100.0, 3) }
 fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len() as f64 }
 fn sd(v: &[f64]) -> f64 { let m = mean(v); (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64).sqrt() }
 
-/// at 전에 마감한 일봉으로만. 21개가 안 되거나 끊긴 지 사흘이 넘은 자료는 빈 것 — 옛 값을 지금 값처럼 채우지 않는다.
+/// Only from daily bars closed before `at`. Empty with fewer than 21 bars or when the data ended more than three days ago — an old value is not shown as the present one.
 pub fn market(daily: &[Candle], at: f64) -> Map<String, Value> {
     let d = &daily[..daily.partition_point(|c| c.t + DAY <= at)];
     if d.len() < 21 || at - (d[d.len() - 1].t + DAY) > STALE { return Map::new() }
@@ -19,7 +19,7 @@ pub fn market(daily: &[Candle], at: f64) -> Map<String, Value> {
     let sma = |k: usize| (n >= k).then(|| pct(last, mean(&c[n - k..])));
     let tr = d.iter().enumerate().skip(n - 14).map(|(i, x)| (x.high - x.low).max((x.high - c[i - 1]).abs()).max((x.low - c[i - 1]).abs())).sum::<f64>() / 14.0;
     let r: Vec<f64> = c[n.saturating_sub(31)..].windows(2).map(|w| w[1] / w[0] - 1.0).collect();
-    // 첫 차분에서 시작하는 지수 평균(1/14)
+    // An exponential mean (1/14) that starts from the first difference
     let (mut up, mut dn) = ((c[1] - c[0]).max(0.0), (c[0] - c[1]).max(0.0));
     for w in c[1..].windows(2) { let x = w[1] - w[0]; up += (x.max(0.0) - up) / 14.0; dn += ((-x).max(0.0) - dn) / 14.0 }
     let v: Vec<f64> = d[n - 21..n - 1].iter().map(|x| x.volume).collect();
@@ -31,15 +31,15 @@ pub fn market(daily: &[Candle], at: f64) -> Map<String, Value> {
 
 fn half(tf: f64, (opened, closed): (f64, f64)) -> f64 { tf.min(closed - opened) / 2.0 }
 fn held(bars: &[Candle], tf: f64, at: (f64, f64)) -> Vec<&Candle> { bars.iter().filter(|x| (x.t + tf).min(at.1) - x.t.max(at.0) >= half(tf, at)).collect() }
-/// 봉이 산 때부터 판 때까지 빈틈없이 있나 — 하나라도 빠지면 고저가 틀린다.
+/// Are the bars there without a gap from the buy to the sale — with even one missing, high and low are wrong.
 pub fn covers(bars: &[Candle], tf: f64, at: (f64, f64)) -> bool {
     let b = held(bars, tf, at);
     let (Some(a), Some(z)) = (b.first(), b.last()) else { return false };
     a.t - at.0 <= half(tf, at) && at.1 - (z.t + tf) <= half(tf, at) && ((z.t - a.t) / tf).round() as usize + 1 == b.len()
 }
 
-/// 보유 중 가장 좋았던 값·가장 나빴던 값과 거기서 돌려준 폭. tf = 봉의 초, side = +1 롱 · −1 숏.
-/// shortcut: 보유와 절반 넘게 겹친 봉은 그 봉의 고저를 통째로 쓴다. 더 정확해야 하면 1분봉을 준다
+/// The best and worst value while holding, and how much was given back from the best. tf = seconds of a bar, side = +1 long · −1 short.
+/// shortcut: a bar that overlaps the holding by more than half counts with its whole high and low, give 1m bars when it must be more exact
 pub fn path(bars: &[Candle], tf: f64, at: (f64, f64), side: f64, entry: f64, exit: Option<f64>) -> Map<String, Value> {
     if !covers(bars, tf, at) { return Map::from_iter([("path_complete".into(), json!(false))]) }
     let b = held(bars, tf, at);
@@ -51,7 +51,7 @@ pub fn path(bars: &[Candle], tf: f64, at: (f64, f64), side: f64, entry: f64, exi
     m.as_object().cloned().unwrap_or_default()
 }
 
-/// md = 거래의 metadata, daily = 그 종목 일봉, btc = 비트코인 일봉, bars·tf = 보유 중 가격을 볼 봉.
+/// md = metadata of the trade, daily = daily bars of the symbol, btc = daily bars of Bitcoin, bars and tf = the bars for prices while holding.
 pub fn trade(md: &Value, (opened, closed): (f64, f64), daily: &[Candle], btc: &[Candle], bars: &[Candle], tf: f64) -> Value {
     let es = &md["entry_state"];
     let side = [&md["direction"], &md["side"], &es["direction"], &es["side"]].iter().find_map(|v| match v.as_str()?.to_lowercase().as_str() { "long" | "buy" => Some(1.0), "short" | "sell" => Some(-1.0), _ => None });

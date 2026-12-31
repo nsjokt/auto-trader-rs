@@ -1,4 +1,4 @@
-//! 관문과 주소 표: 우리 이름으로 온 요청만, 다른 사이트가 시킨 요청은 거절, 제어는 토큰(설계 4.2).
+//! The gate and the address table: only requests under our own name, requests caused by another site are refused, control needs the token (design 4.2).
 mod common;
 use at_data::httpd::{Req, Resp};
 use at_web::ctx::Ctx;
@@ -56,7 +56,7 @@ fn control_needs_the_token() {
     for bad in ["", "t0ken", "Bearer t0ke", "Bearer t0kenn", "Bearer t0kex", "Basic t0ken", "bearer t0ken", "Bearer  t0ken", "Bearer t0kenBearer t0ken"] { assert_eq!(code(&a, &[("authorization", bad)]), 401, "{bad}"); }
     assert_eq!([code(&a, &[]), code(&a, &[("authorization", "Bearer t0ken")])], [401, 200]);
     assert_eq!(code(&a, &[("authorization", "Bearer t0ken"), ("origin", "http://a.example")]), 403);
-    assert_eq!(a.handle(&req("POST /read", &[])).status, 200);      // 화면 기억은 토큰 없이
+    assert_eq!(a.handle(&req("POST /read", &[])).status, 200);      // screen memory without a token
     a.cx.read_only = true;
     assert_eq!([code(&a, &[("authorization", "Bearer t0ken")]), a.handle(&req("POST /read", &[])).status, a.handle(&req("GET /read", &[])).status], [503, 503, 200]);
     a.cx.read_only = false;
@@ -79,9 +79,9 @@ fn paths_and_methods() {
 fn heavy_and_solo_take_turns() {
     let d = Tmp::new();
     let a = Arc::new(t(&d));
-    for _ in 0..HEAVY_MAX + 1 { let a = a.clone(); assert!(std::thread::spawn(move || a.handle(&req("GET /heavyboom", &[]))).join().is_err()); }      // 패닉한 요청도 자리를 비운다
+    for _ in 0..HEAVY_MAX + 1 { let a = a.clone(); assert!(std::thread::spawn(move || a.handle(&req("GET /heavyboom", &[]))).join().is_err()); }      // a request that panics frees its place too
     let run = |l: &'static str| { let a = a.clone(); std::thread::spawn(move || a.handle(&req(l, &[])).status) };
-    let mut on: Vec<_> = (0..HEAVY_MAX).map(|i| run(["GET /heavy1", "GET /heavy2"][i % 2])).collect();      // 주소가 달라도 함께 센다
+    let mut on: Vec<_> = (0..HEAVY_MAX).map(|i| run(["GET /heavy1", "GET /heavy2"][i % 2])).collect();      // counted together even at different addresses
     on.push(run("POST /solo"));
     while IN.load(SeqCst) < HEAVY_MAX + 1 { std::thread::sleep(std::time::Duration::from_millis(2)) }
     let code = |l: &str| a.handle(&req(l, &[])).status;
@@ -111,7 +111,7 @@ fn every_write_route_has_grade() {
     assert!(seen.len() > 5);
 }
 
-/// 대리 서버는 Host 를 127.0.0.1 로 바꾸고 브라우저가 부른 이름을 X-Forwarded-Host 에 적는다 — 그 이름도 우리 것이어야 한다.
+/// The proxy changes Host to 127.0.0.1 and writes the name the browser called into X-Forwarded-Host — that name must be ours too.
 #[test]
 fn forwarded_host_must_be_ours_too() {
     let d = Tmp::new();
@@ -123,7 +123,7 @@ fn forwarded_host_must_be_ours_too() {
     assert_eq!([code("GET", &[ts]), code("POST", &[ts, ("origin", "https://mymac.tail1234.ts.net")]), code("POST", &[ts, ("origin", "http://evil.example")])], [200, 200, 403]);
 }
 
-/// 브라우저는 남의 페이지가 시킨 요청에 Sec-Fetch-Site: cross-site 를 붙인다 — 그림 태그 하나로 거래소 조회를 되풀이시키지 못한다. 링크로 들어오는 것과 메신저·curl(머리말 없음)은 그대로.
+/// A browser puts Sec-Fetch-Site: cross-site on a request caused by someone else's page — so one image tag cannot make us ask the exchange over and over. Coming in by a link, and messenger or curl (no header), stay as they are.
 #[test]
 fn reads_started_by_another_site_are_refused() {
     let d = Tmp::new();

@@ -1,34 +1,34 @@
-//! 봉 파일 → 시험용 봉: 찾기 · 읽기 · 검사 · 지문. 후보는 여기서 나온 봉만 본다.
+//! Bar files → bars for a test: find, read, check, fingerprint. A candidate sees only bars that come from here.
 use crate::Res;
 use at_runtime::data::{columns, read_cols, read_funding};
 use at_runtime::replay::iso_naive;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// 펀딩 정산 간격의 최대 — 마지막 정산 뒤 이만큼까지는 다음 정산이 없다고 볼 수 있다.
+/// Longest time between funding settlements — up to this long after the last one, there may simply be no next one yet.
 const FUND_S: f64 = 8.0 * 3600.0;
 const MIN_MS: i64 = 60_000;
 const DAY: f64 = 86400.0;
 const COLS: [&str; 6] = ["open_time", "open", "high", "low", "close", "volume"];
 
-/// 끝난 봉들(시간순). t = 봉 시작(초), tf = 봉 길이(초). rate = 그 봉이 닫히기 전 마지막 펀딩 정산 요율(현물·정산 전 = NaN).
+/// Finished bars, oldest first. t = bar start (s), tf = bar length (s). rate = the last funding rate settled before that bar closes (spot, or before the first settlement = NaN).
 #[derive(Clone, Debug, Default)]
-pub struct Bars { pub tf: f64, pub t: Vec<f64>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64>, pub rate: Vec<f64>, /** 최소 가격 단위(places 가 파일 전체에서 짐작). 0 = 안 잼 */ pub tick: f64 }
+pub struct Bars { pub tf: f64, pub t: Vec<f64>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64>, pub v: Vec<f64>, pub rate: Vec<f64>, /** smallest price step (guessed by places from the whole file). 0 = not measured */ pub tick: f64 }
 impl Bars {
     pub fn places(&self) -> f64 { at_pine::play::places([&self.o, &self.h, &self.l, &self.c].into_iter().flatten()) }
     pub(crate) fn push(&mut self, t: f64, x: [f64; 5]) { self.t.push(t); self.o.push(x[0]); self.h.push(x[1]); self.l.push(x[2]); self.c.push(x[3]); self.v.push(x[4]); }
     pub(crate) fn row(&self, i: usize) -> [f64; 5] { [self.o[i], self.h[i], self.l[i], self.c[i], self.v[i]] }
-    /// 첫 봉과 끝 봉 사이에 없는 봉의 수.
+    /// How many bars are missing between the first and the last.
     fn gone(&self) -> usize { (((self.t[self.t.len() - 1] - self.t[0]) / self.tf) as usize + 1).saturating_sub(self.t.len()) }
     pub(crate) fn cut(&mut self, n: usize) { for x in [&mut self.t, &mut self.o, &mut self.h, &mut self.l, &mut self.c, &mut self.v, &mut self.rate] { x.truncate(n) } }
 }
 
-/// 종목 하나: 신호 봉 + 체결 봉(같을 수 있다). next[k] = 신호 봉 k 다음 시가의 체결 봉 자리, per = 신호 봉 하나의 체결 봉 수.
-/// 체결 봉을 따로 쓰면 빠진 시간은 NaN 봉으로 채워 자리 = 시각이다. acc = 그 봉 시작까지 정산된 펀딩 요율의 합.
+/// One symbol: signal bars + fill bars (may be the same). next[k] = index of the fill bar at the open after signal bar k, per = fill bars in one signal bar.
+/// With separate fill bars, missing hours are filled with NaN bars so that index = time. acc = sum of funding rates settled up to the start of that bar.
 #[derive(Clone, Debug)]
 pub struct Sym { pub sig: Bars, pub path: Bars, pub next: Vec<usize>, pub per: usize, pub acc: Vec<f64>, pub from: f64, pub print: String }
 
-/// 칸을 못 돌리는 까닭: 애초에 안 맞는다 / 자료가 없다 / 자료나 실행이 잘못됐다.
+/// Why a cell cannot be run: it does not fit at all / there is no data / data or run went wrong.
 #[derive(Clone, Debug, PartialEq)]
 pub enum No { NotFor(String), Missing(String), Bad(String) }
 
@@ -42,7 +42,7 @@ fn file(venue: &str, market: &str, base: &str, tf: &str) -> Option<String> {
     })
 }
 
-/// 봉 파일 하나를 적힌 그대로. 아직 안 끝난 봉은 뺀다.
+/// One bar file exactly as written. A bar not finished yet is left out.
 fn raw(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     let mut c = read_cols(f, &COLS)?.into_iter();
     let mut next = || c.next().ok_or_else(|| format!("{}: no column", f.display()));
@@ -52,7 +52,7 @@ fn raw(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     if b.t.is_empty() { return Err(format!("{}: no closed bar", f.display())) }
     Ok(b)
 }
-/// 봉의 결함 전부: 시각이 뒤집힘·되풀이·간격이 안 맞음, 이상한 값.
+/// Every fault of the bars: times out of order, repeated or off the interval, odd values.
 fn faults(b: &Bars) -> Vec<String> {
     let (tf, at) = (b.tf, |t: f64| iso_naive((t * 1e6) as i64));
     let mut out: Vec<String> = b.t.windows(2).filter(|w| w[1] - w[0] < tf || (w[1] - w[0]) % tf != 0.0).map(|w| format!("bar times go back or the gap is wrong {} → {}", at(w[0]), at(w[1]))).collect();
@@ -62,7 +62,7 @@ fn faults(b: &Bars) -> Vec<String> {
     }
     out
 }
-/// 봉 파일 하나. 비었거나 결함이 하나라도 있으면 오류 — 고쳐 읽지 않는다.
+/// One bar file. An error when it is empty or has even one fault — nothing is repaired while reading.
 fn read(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     let mut b = raw(f, tf, now)?;
     if let Some(e) = faults(&b).first() { return Err(format!("{}: {e}", f.display())) }
@@ -70,7 +70,7 @@ fn read(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     Ok(b)
 }
 
-/// 더 짧은 봉을 합친다(UTC 경계). 다 찬 묶음만.
+/// Joins shorter bars (at UTC boundaries). Only full groups.
 pub fn merge(b: &Bars, tf: f64) -> Bars {
     let (mut out, need, mut i) = (Bars { tf, tick: b.tick, ..Default::default() }, (tf / b.tf) as usize, 0);
     while i < b.t.len() {
@@ -83,7 +83,7 @@ pub fn merge(b: &Bars, tf: f64) -> Bars {
     out
 }
 
-/// 그 주기 파일이 없으면(또는 종가만 있으면) 합칠 수 있는 더 짧은 봉.
+/// Without a file of that interval (or with closes only), shorter bars that can be joined.
 fn find(data: &Path, venue: &str, market: &str, base: &str, tf: &str) -> Result<(String, f64), No> {
     let want = secs(tf).map_err(No::Bad)?;
     for (k, s) in [(tf, want), ("1h", 3600.0), ("4h", 14400.0)] {
@@ -94,7 +94,7 @@ fn find(data: &Path, venue: &str, market: &str, base: &str, tf: &str) -> Result<
     Err(No::Missing(format!("{venue}/{market} {base} no {tf} bars (nor shorter ones)")))
 }
 
-/// 무기한의 펀딩 이력(ms, 요율) — 자기 이력이 시작하기 전은 binance 것.
+/// Funding history of a perpetual (ms, rate) — before its own history starts, that of binance.
 pub(crate) fn funding(data: &Path, venue: &str, base: &str) -> Result<Vec<(i64, f64)>, No> {
     let (real, all) = (data.join(format!("futures/{}_{base}USDT_funding.parquet", venue.to_uppercase())), data.join(format!("futures/{base}USDT_funding_full.parquet")));
     if !all.exists() || (venue != "binance" && !real.exists()) { return Err(No::Missing(format!("{venue} {base} no funding history"))) }
@@ -104,7 +104,7 @@ pub(crate) fn funding(data: &Path, venue: &str, base: &str) -> Result<Vec<(i64, 
     Ok(fund)
 }
 
-/// 종목 하나를 읽는다. path = 체결에 쓸 봉 주기("" = 신호 봉 그대로) — 있으면 신호 봉도 그 봉을 합쳐 만든다. now 뒤에 끝나는 봉은 뺀다.
+/// Reads one symbol. path = interval of the bars for fills ("" = the signal bars) — when given, the signal bars are made by joining those too. Bars that end after now are left out.
 pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, path: &str, now: f64) -> Result<Sym, No> {
     let (f, step) = find(data, venue, market, base, if path.is_empty() { tf } else { path })?;
     let (raw, want) = (read(&data.join(&f), step, now).map_err(No::Bad)?, secs(tf).map_err(No::Bad)?);
@@ -120,10 +120,10 @@ pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, pa
     build(raw, want, !path.is_empty(), &fund, print)
 }
 
-/// 읽은 봉 → 신호 봉과 체결 봉.
+/// Bars read → signal bars and fill bars.
 pub fn build(mut raw: Bars, tf: f64, split: bool, fund: &[(i64, f64)], print: String) -> Result<Sym, No> {
     let step = raw.tf;
-    if let Some(x) = fund.last() { let z = x.0 as f64 / 1000.0; raw.cut(raw.t.partition_point(|t| t + step <= (z / 3600.0).floor() * 3600.0 + FUND_S)) }      // 정산 이력이 끝난 뒤를 펀딩 0 으로 치지 않는다
+    if let Some(x) = fund.last() { let z = x.0 as f64 / 1000.0; raw.cut(raw.t.partition_point(|t| t + step <= (z / 3600.0).floor() * 3600.0 + FUND_S)) }      // time after the end of the settlement history is not taken as funding 0
     let mut sig = if tf > step { merge(&raw, tf) } else { raw.clone() };
     if sig.t.len() < 2 { return Err(No::Bad(format!("{print}: only {} usable bars", sig.t.len()))) }
     let before = |t: f64, same: bool| fund.partition_point(|x| { let s = x.0 as f64 / 1000.0; s < t || (same && s == t) });
@@ -142,9 +142,9 @@ pub fn build(mut raw: Bars, tf: f64, split: bool, fund: &[(i64, f64)], print: St
 }
 
 impl Sym {
-    /// [첫 봉 시작, 마지막 봉 끝).
+    /// [start of the first bar, end of the last bar).
     pub fn span(&self) -> (f64, f64) { (self.path.t[0].max(self.from), self.path.t[self.path.t.len() - 1] + self.path.tf) }
-    /// z 까지 끝난 봉만 — 신호도 그 뒤를 못 본다.
+    /// Only bars finished by z — signals cannot see beyond it either.
     pub fn until(&self, z: f64) -> Sym {
         let (mut s, end) = (self.clone(), |b: &Bars| b.t.partition_point(|t| t + b.tf <= z));
         let (a, b) = (end(&s.sig), end(&s.path));
@@ -156,27 +156,27 @@ impl Sym {
     }
 }
 
-// ── 자료 점검(at-lab data) — 칸이 읽을 파일을 위와 같은 규칙으로 미리 본다 ──
+// ── data check (at-lab data) — looks beforehand, by the same rules as above, at the files the cells will read ──
 const PLACES: [(&str, &str); 5] = [("binance", "spot"), ("binance", "perp"), ("upbit", "spot"), ("okx", "perp"), ("bybit", "perp")];
 const TFS: [&str; 5] = ["1h", "2h", "4h", "8h", "1d"];
-/// 종목을 안 고르면 이 셋의 끝만 판정한다 — 나머지에는 상장폐지로 멈춘 파일이 섞여 있다(값 결함은 모두 본다).
+/// Without chosen symbols only the end of these three is judged — among the rest are files that stopped with a delisting (bad values are looked for in all).
 const WATCH: [&str; 3] = ["BTC", "ETH", "SOL"];
-/// 자료의 끝이 이만큼(일) 지나면 낡음. 옛 자료 장부(보관 가지 core/data_catalog.py max_age_d)의 값.
+/// Stale when the data ended more than this many days ago. Values of the old data catalogue (archive branch, core/data_catalog.py max_age_d).
 fn limit(venue: &str, market: &str) -> f64 { if venue == "okx" || (venue, market) == ("binance", "spot") { 2.0 } else { 7.0 } }
 const FUND_LIMIT: f64 = 3.0;
 
-/// 점검한 파일 하나. file = 실제로 읽을 파일(더 짧은 봉일 수 있다), end = 마지막 봉의 끝·마지막 정산(초, 모르면 NaN), cut = 끝 봉이 닫히기 전에 저장돼 값이 덜 찼다(다음 받기가 고친다 — 실패로 세지 않고 말만 한다), judged = 낡음·없음도 실패로 세나.
+/// One file checked. file = the one really read (may have shorter bars), end = end of the last bar or last settlement (s, NaN when unknown), cut = saved before its last bar closed, so its values are not complete (the next fetch corrects it — only said, not counted as failed), judged = do stale and missing count as failed too.
 #[derive(Clone, Debug)]
 pub struct Item { pub place: String, pub base: String, pub file: String, pub end: f64, pub gone: usize, pub state: &'static str, pub why: String, pub cut: bool, pub judged: bool }
 impl Item { pub fn fails(&self) -> bool { self.state == "defect" || self.judged && self.state != "ok" } }
 
-/// 빈 목록 = 전부. 종목을 고르면 그 종목만, 전부 판정한다.
+/// An empty list = all. With chosen symbols only those, and all of them are judged.
 pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers: usize, now: f64) -> Res<Vec<Item>> {
     for (l, all) in [(venues, PLACES.map(|p| p.0).to_vec()), (markets, PLACES.map(|p| p.1).to_vec()), (tfs, TFS.to_vec())] { if let Some(x) = l.iter().find(|x| !all.contains(&x.as_str())) { return Err(format!("unknown exchange, market or interval {x:?}")) } }
     let on = |l: &[String], x: &str| l.is_empty() || l.iter().any(|y| y == x);
     let mut names = vec![];
     for d in ["ohlcv", "futures"] { names.extend(at_ops::ls(&data.join(d))?.iter().map(|p| format!("{d}/{}", p.file_name().unwrap_or_default().to_string_lossy()))) }
-    // 이 모양의 파일이 있는 종목 + 판정할 종목
+    // Symbols that have a file of this form + those to be judged
     let who = |shape: String| -> BTreeSet<String> {
         if !bases.is_empty() { return bases.iter().cloned().collect() }
         let (a, z) = shape.split_once('*').unwrap_or_default();
@@ -212,7 +212,7 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
     }))
 }
 
-/// 낡은 파일과 끝 봉이 덜 찬 파일(판정하는 것)을 거래소에서 이어 받는다. 반환 = 못 받은 까닭. 값이 바뀐 옛 봉은 말한다 — 그 자료로 잰 옛 결과가 달라진다.
+/// Continues stale files and those with an incomplete last bar (the judged ones) from the exchange. Returns = why some were not received. Old bars whose values changed are named — earlier results measured on that data change.
 pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::Duration, now: f64) -> Vec<String> {
     let old: BTreeSet<&str> = l.iter().filter(|i| i.judged && (i.state == "stale" || i.cut)).map(|i| i.file.as_str()).collect();
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
@@ -222,7 +222,7 @@ pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::
     }).collect()
 }
 
-/// 판정하는 파일과 결함은 한 줄씩, 나머지는 자리마다 한 줄로.
+/// One line per judged file and per fault, the rest one line per place.
 pub fn table(l: &[Item]) -> String {
     let mut out = "| place | symbol | end (UTC) | missing bars | verdict | file read · why |\n|---|---|---|---|---|---|\n".to_string();
     for g in l.chunk_by(|a, b| a.place == b.place) {

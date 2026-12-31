@@ -1,4 +1,4 @@
-//! 운영 상태를 읽는 주소: 운영 화면과 메신저가 쓴다. 전부 읽기 전용.
+//! Addresses that read the state of operation: used by the operations screen and the messenger. All read only.
 use crate::calc::{ops as calc, round};
 use crate::ctx::{config, each, files, json_file, name, stamp, told, Ctx};
 use crate::ledger::{self as led, arr, has, one, open, rows, JUDGES, REAL};
@@ -24,18 +24,18 @@ pub const ROUTES: &[Route] = &[
 
 const DAY: f64 = 86_400.0;
 
-/// 다른 프로그램이 쓰는 상태 파일 그대로. 없으면 {available: false}, 있는데 못 읽었으면 까닭(error)도.
+/// A state file of another program as it is. No file = {available: false}; there but unreadable = the reason (error) too.
 fn file(cx: &Ctx, f: &str) -> Value {
     match json_file(&cx.root.join("data").join(f)) { Ok(Some(mut v)) if v.is_object() => { v["available"] = json!(true); v } Ok(None) => json!({"available": false}), Ok(_) => json!({"available": false, "error": format!("{f} has an odd shape")}), Err(e) => json!({"available": false, "error": e}) }
 }
 fn margin(cx: &Ctx) -> Value {
     let mut v = file(cx, "margin_status.json");
-    v["age_s"] = json!(v["updated_at"].as_str().and_then(|t| parse_iso(t).ok()).map(|us| cx.now() - us as f64 / 1e6));      // 모르는 시각 → 빨강(calc::margin)
+    v["age_s"] = json!(v["updated_at"].as_str().and_then(|t| parse_iso(t).ok()).map(|us| cx.now() - us as f64 / 1e6));      // unknown time → red (calc::margin)
     v
 }
 fn feed(cx: &Ctx) -> Value { cx.md("/status", 5, &[]).and_then(|s| calc::feed(&s, &cx.md("/venues", 5, &[])?)).unwrap_or_else(|e| json!({"ok": false, "reason": e})) }
 
-// ── 원장 ──
+// ── ledger ──
 fn engines(c: &Connection) -> Res<Vec<Map<String, Value>>> {
     if !has(c, "engine_control")? { return Ok(vec![]) }
     rows(c, "SELECT engine_name, strategy_type, exchange, coin, interval, active, effective_active, paused_at, paused_reason, circuit_breaker_count, last_event_at, updated_at FROM engine_control ORDER BY strategy_type, engine_name", [])
@@ -60,7 +60,7 @@ fn risk(cx: &Ctx) -> Res<Value> {
     Ok(json!({"by_layer_24h": table(&day), "by_layer_5m": table(&now), "total_blocks_24h": sum(&day), "total_blocks_5m": sum(&now), "top_engines_24h": count("engine", DAY)?.iter().take(5).map(|(e, n)| json!({"engine": e, "count": n})).collect::<Vec<_>>(),
         "capital": cap.map(|c| round(c, 2)), "initial_capital": start, "drawdown_pct": cap.map(|c| round((c - start) / start * 100.0, 2))}))
 }
-/// 원장의 손익 합과 모의 지갑을 나란히.
+/// The ledger's sum of profit beside the paper wallets.
 fn reconcile(cx: &Ctx) -> Value {
     let book = || -> Res<Value> {
         let (c, start) = (led::main_db(cx)?, start_capital(cx)?);
@@ -68,12 +68,12 @@ fn reconcile(cx: &Ctx) -> Value {
         let pnl = round(t[0]["pnl"].as_f64().unwrap_or(0.0), 4);
         Ok(json!({"initial_capital": start, "closed_pnl_total": pnl, "n_closed_trades": t[0]["n"], "risk_capital": round(start + pnl, 4), "active_positions_db": arr(rows(&c, "SELECT engine, symbol, size_usd FROM open_positions", [])?)}))
     };
-    // 없는 지갑을 빈 지갑으로 읽지 않는다
+    // A missing wallet is not read as an empty one
     let paper = || -> Res<(Map<String, Value>, bool)> {
         let c = open(&cx.root.join("data/paper_state.db"), 5.0)?.ok_or("no wallet file: paper_state.db")?;
         let (mut out, mut bad) = (Map::new(), false);
         for r in rows(&c, "SELECT state_key, state_json FROM paper_state ORDER BY rowid", [])? {
-            let s = serde_json::from_str::<Value>(r["state_json"].as_str().unwrap_or("")).ok().filter(|s| s["balances"].is_object() && s["short_positions"].as_object().is_none_or(|m| m.values().all(|p| p["margin_used"].is_number())));      // 못 읽은 지갑은 parse_error 로 남는다
+            let s = serde_json::from_str::<Value>(r["state_json"].as_str().unwrap_or("")).ok().filter(|s| s["balances"].is_object() && s["short_positions"].as_object().is_none_or(|m| m.values().all(|p| p["margin_used"].is_number())));      // a wallet that cannot be read stays as parse_error
             bad |= s.is_none();
             out.insert(r["state_key"].as_str().unwrap_or("?").into(), s.map_or(json!({"parse_error": true}), |s| {
                 let short: Vec<&Value> = s["short_positions"].as_object().into_iter().flat_map(|m| m.values()).collect();
@@ -92,7 +92,7 @@ fn reconcile(cx: &Ctx) -> Value {
     v["note"] = json!(note);
     v
 }
-/// 검증한 조합 — 폐기(deprecated)·기각(rejected)으로 적힌 것은 뺀다(12-27 검수 18: !sim_results 의 위 열 개 가운데 아홉이 폐기된 것이었다). 설명 글(여러 줄 따옴표)은 우리 YAML 읽기가 모르는 문법이라, 화면이 읽는 칸의 줄만 남겨 읽는다.
+/// Tested combinations — without those marked deprecated or rejected (12-27 review 18: nine of the top ten of !sim_results were deprecated). Descriptions (quotes over several lines) are a syntax our YAML reader does not know, so only lines of the fields the screen reads are kept.
 fn combos(cx: &Ctx, strategy: Option<&str>) -> Res<Value> {
     let bad = |e: String| { eprintln!("validated list: {e}"); "could not read the validated list (validated_combos.yaml)".to_string() };
     let t = std::fs::read_to_string(cx.root.join("config/validated_combos.yaml")).map_err(|e| bad(e.to_string()))?;
@@ -102,8 +102,8 @@ fn combos(cx: &Ctx, strategy: Option<&str>) -> Res<Value> {
     Ok(json!({"combos": l}))
 }
 
-// ── 살아 있나 ──
-/// 데스크(알림·계좌 감시·생존 기록)가 10초마다 쓰는 상태: (몇 초 전, 문제). 내려놓은 일은 아무도 대신하지 않는다.
+// ── is it alive ──
+/// The state the desk (alerts, account watch, heartbeat) writes every 10 s: (seconds ago, problem). Nobody takes over a duty it has dropped.
 pub(crate) const DESK_S: f64 = 120.0;
 pub(crate) fn desk(cx: &Ctx) -> (Option<f64>, Vec<String>) {
     let d = match json_file(&cx.root.join("data/desk.status.json")) { Ok(d) => d.unwrap_or(Value::Null), Err(e) => return (None, vec![e]) };
@@ -111,13 +111,13 @@ pub(crate) fn desk(cx: &Ctx) -> (Option<f64>, Vec<String>) {
     l.extend(d["errors"].as_object().into_iter().flatten().map(|(k, e)| format!("{k}: {}", e.as_str().unwrap_or("?"))));
     (d["now"].as_f64().map(|t| (cx.now() - t).round()), l)
 }
-/// 주식과 수동 주문까지 모든 엔진의 상태.
+/// State of every engine, stocks and manual orders included.
 pub(crate) fn seats(cx: &Ctx) -> Res<BTreeMap<String, Value>> {
     let mut l = led::status(cx)?;
     if manual_file(cx, "manual.spec.json").exists() { let d = json_file(&manual_file(cx, "manual.status.json")).map(|d| d.unwrap_or(json!({"fault": "no status file"}))).unwrap_or_else(|e| json!({"fault": e})); l.insert("manual paper orders".into(), led::aged(cx, d)); }
     Ok(l)
 }
-/// 엔진이 24시간 안에 남긴 알림(엔진마다 최근 10개까지 남는다)과 지금 이어지는 오류 · 상태를 못 읽은 엔진.
+/// Alerts an engine left within 24 hours (the last 10 per engine are kept), errors still going on · engines whose state cannot be read.
 fn errors(cx: &Ctx) -> (Vec<String>, Vec<String>) {
     let (specs, mut lost) = led::specs(cx);
     let live = match seats(cx) { Ok(l) => l, Err(e) => { lost.push(e); return (vec![], lost) } };
@@ -148,7 +148,7 @@ fn health(cx: &Ctx) -> Value {
         Ok(())
     };
     if let Err(e) = book(&mut h) { h["trades_error"] = json!(e) }
-    if let Some(c) = told(&mut h, "floor_error", config(cx)) { let apr = c["account"]["floor_apr_annual"].as_f64().unwrap_or(0.0); h["floor"] = json!({"enabled": apr > 0.0, "apr_pct": round(apr * 100.0, 2)}) }      // 안 적은 설정 = 이자 없음
+    if let Some(c) = told(&mut h, "floor_error", config(cx)) { let apr = c["account"]["floor_apr_annual"].as_f64().unwrap_or(0.0); h["floor"] = json!({"enabled": apr > 0.0, "apr_pct": round(apr * 100.0, 2)}) }      // setting not written = no interest
     let text = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" · ");
     match positions(cx) {
         Ok(p) => {
@@ -164,7 +164,7 @@ fn health(cx: &Ctx) -> Value {
     h
 }
 
-/// 작업 → 돌 때마다 반드시 고쳐지는 파일 · 이만큼(시간) 그대로면 멈춘 것. 파일이 빈 것 = 시각표(at-jobs)에 적힌 기록 파일.
+/// Job → a file that is changed at every run · unchanged for this long (hours) = stopped. No file = the log file named in the timetable (at-jobs).
 pub const ARTIFACTS: &[(&str, &str, f64)] = &[
     ("collect_top_n", "data/universe/top_n_history.jsonl", 60.0), ("paritywatch", "results/parity/state.json", 1.0), ("evaluation_weekly", "", 400.0), ("evaluation_monthly", "", 1800.0),
     ("liqcollector", "data/liquidations/*.parquet", 48.0), ("obcollector", "data/orderbook/collector_status.json", 1.0),
@@ -172,13 +172,13 @@ pub const ARTIFACTS: &[(&str, &str, f64)] = &[
     crate::private::LISTING_JOB,
     ("US daily bars", "logs/equity_*.log", 100.0),      // the market data service writes one file per stock strategy each day the daily bars and the wallet are all there — with one strategy off the others still tell
 ];
-/// 매번 고치는 파일이 없는 작업 — 가짜 문턱을 두면 늘 빨강이 된다.
+/// Jobs without a file changed every time — a made-up threshold would always be red.
 const UNSEEN: [&str; 2] = ["cleanup_events", "pricealert"];
 
-/// 맞는 파일(이름에 * 가 있으면 그 앞뒤가 맞는 것 전부) 가운데 가장 새것의 나이(시간). 없거나 폴더를 못 읽으면 None = '모름'.
+/// Age (hours) of the newest matching file (with * in the name, all whose beginning and end match). None or an unreadable folder = None = 'unknown'.
 fn newest(cx: &Ctx, signal: &str) -> Option<f64> {
     let p = cx.root.join(signal);
-    let l = match name(&p).split_once('*') { Some((start, end)) => files(p.parent()?, end).ok()?.into_iter().filter(|f| name(f).starts_with(start)).collect(), None => vec![p.clone()] };      // 까닭은 files 가 기록에 남긴다
+    let l = match name(&p).split_once('*') { Some((start, end)) => files(p.parent()?, end).ok()?.into_iter().filter(|f| name(f).starts_with(start)).collect(), None => vec![p.clone()] };      // files leaves the reason in the log
     l.iter().filter_map(|f| mtime(f)).max_by(f64::total_cmp).map(|t| (cx.now() - t) / 3600.0)
 }
 fn aged(age: Option<f64>, limit: f64, up: Option<f64>) -> Value { json!({"status": calc::verdict(age, limit, up), "age_h": age.map(|a| round(a, 1))}) }
@@ -193,7 +193,7 @@ fn fresh(cx: &Ctx) -> Value {
     for label in UNSEEN { jobs.insert(label.into(), json!({"status": "NOT_MONITORABLE"})); }
     json!({"unmanaged": unmanaged(cx).unwrap_or_else(|e| json!({"error": e})), "basiswatch": aged(newest(cx, "data/futures/basis_state.json"), 15.0, None), "jobs": jobs})
 }
-/// 열린 포지션이 있는데 아무도 손절·청산을 보지 않는 엔진. 정지한 엔진도 청산은 본다. 상태 파일이 없어진 엔진은 원장의 보유로 안다.
+/// Engines with an open position whose stops and exits nobody watches. A paused engine still watches exits. An engine whose state file is gone is known from the holdings in the ledger.
 fn unmanaged(cx: &Ctx) -> Res<Value> {
     let live = seats(cx)?;
     let mut held: Vec<String> = rows(&led::main_db(cx)?, "SELECT DISTINCT engine FROM open_positions", [])?.iter().filter_map(|r| Some(r["engine"].as_str()?.to_string())).collect();
@@ -209,7 +209,7 @@ fn unmanaged(cx: &Ctx) -> Res<Value> {
     Ok(json!({"n": held.len(), "bad": bad}))
 }
 
-/// 김프 전략이 보는 앞의 두 종목 — (업비트 원화 − 바이낸스 × 환율) ÷ (바이낸스 × 환율). 명세에 있는 종목만 묻는다.
+/// The first two symbols the Korea premium strategy looks at — (Upbit KRW − Binance × rate) ÷ (Binance × rate). Only symbols in the spec are asked for.
 /// None = this copy has no such engine and never had one.
 fn kimp(cx: &Ctx) -> Res<Option<calc::Kimps>> {
     let (specs, lost) = led::specs(cx);
@@ -242,7 +242,7 @@ fn ops(cx: &Ctx) -> Value {
     let ran = |e: &str| !JUDGES.iter().any(|j| j.0 == e) || led::judge_ran(cx, e);      // an LLM ledger this copy never ran is no paused engine
     let desk = || -> Res<Vec<Value>> {
         let c = led::main_db(cx)?;
-        let (seats, par) = (led::roster(cx, &c)?, parity(cx));      // 대조 결과를 못 읽어도 엔진의 가동 줄은 나온다
+        let (seats, par) = (led::roster(cx, &c)?, parity(cx));      // even if the comparison cannot be read, the engines' running lines come
         let why: HashMap<String, Value> = engines(&c)?.into_iter().map(|r| (r["engine_name"].as_str().unwrap_or("").to_string(), r["paused_reason"].clone())).collect();
         Ok(lines(cx, &c, &seats)?.iter().filter(|e| ran(&e.engine)).flat_map(|e| calc::engine(&e.engine, &e.label, e.status, par.as_ref().map_or("error", |p| badge(p.get(&e.engine))), why.get(&e.engine).and_then(Value::as_str))).collect())
     };

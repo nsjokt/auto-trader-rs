@@ -1,11 +1,11 @@
-//! 숫자·글자 표기 — 결산 파일은 파이썬 시절 것에 이어 쌓인다. 같은 값은 같은 글자여야 날짜끼리 견줄 수 있다.
+//! How numbers and text are written — settlement files continue those from the Python days. The same value must be the same text, or dates cannot be compared.
 use crate::Res;
 use serde_json::{Map, Value};
 
-/// 십진수로 정확히 반올림(딱 가운데는 짝수 쪽).
-pub fn round(v: f64, n: usize) -> f64 { format!("{v:.n$}").parse().unwrap_or(v) }      // 방금 적은 수라 늘 읽힌다(아래 글자 나누기들도)
+/// Rounds exactly in decimal (a tie goes to the even side).
+pub fn round(v: f64, n: usize) -> f64 { format!("{v:.n$}").parse().unwrap_or(v) }      // a number written just now can always be read (the same for the splits of text below)
 
-/// 소수의 가장 짧은 표기: 1.0 · 5.83e-05 · 1e+16.
+/// Shortest form of a decimal: 1.0 · 5.83e-05 · 1e+16.
 pub fn num(v: f64) -> String {
     let s = format!("{v:?}");
     let Some((m, e)) = s.split_once('e') else { return s };
@@ -13,7 +13,7 @@ pub fn num(v: f64) -> String {
     format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
 }
 
-/// 천 단위 쉼표, 소수 n 자리(부호 없이).
+/// Thousands commas, n decimals (no sign).
 pub fn comma(v: f64, n: usize) -> String {
     let s = format!("{:.n$}", v.abs());
     let (a, b) = s.split_once('.').map_or((s.as_str(), String::new()), |(a, b)| (a, format!(".{b}")));
@@ -21,7 +21,7 @@ pub fn comma(v: f64, n: usize) -> String {
     g.join(",") + &b
 }
 
-/// 한 줄 JSON — 쉼표·쌍점 뒤에 한 칸.
+/// One-line JSON — a space after commas and colons.
 pub fn json(v: &Value) -> String {
     match v {
         Value::Number(n) => if n.is_f64() { num(n.as_f64().unwrap_or(0.0)) } else { n.to_string() },
@@ -31,10 +31,10 @@ pub fn json(v: &Value) -> String {
     }
 }
 
-/// 쉼표 표의 칸 하나.
+/// One cell of a comma-separated table.
 pub fn cell(s: &str) -> String { if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.into() } }
 
-/// 쉼표 표 → 줄마다 칸들.
+/// Comma-separated table → cells per row.
 pub fn csv(text: &str) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut cell, mut quoted) = (vec![], vec![], String::new(), false);
     let mut it = text.chars().peekable();
@@ -54,7 +54,7 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
 
 pub fn html(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#x27;") }
 
-/// 원장의 metadata: JSON 이거나 파이썬 표기({'a': None}). 못 읽으면 오류 — 청산 이유·펀딩이 조용히 비지 않게.
+/// metadata of the ledger: JSON or Python notation ({'a': None}). An error when it cannot be read — so that exit reason and funding do not go empty in silence.
 pub fn meta(s: &str) -> Res<Map<String, Value>> {
     if s.is_empty() { return Ok(Map::new()) }
     if let Ok(Value::Object(m)) = serde_json::from_str(s) { return Ok(m) }

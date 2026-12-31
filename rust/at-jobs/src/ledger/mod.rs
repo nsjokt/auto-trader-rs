@@ -1,6 +1,6 @@
-//! LLM 판단 장부 넷 — 가상 매매로 모델의 판단을 2027-03 까지 기록한다(M61 코인 · M65 보유를 보여 줌 · M66 SNS 더함 · M62 미국 주식).
-//! 규칙은 등록 문서로 고정돼 있다(docs/superpowers/specs/2026-12-09-live-judge-engine-design.md · 2026-12-10-live-judge-us-design.md): 모델·프롬프트·거래 규칙·자료 원천을 바꾸지 않는다.
-//! 한 주기: 중복 확인 → (늦으면 정산만 하고 missed) → 수집 → 판단 → 열린 포지션 정산(1분 경로) → 다음 분 시가 진입 → 기록. 옛 코드 = scripts/live_judge/run.py(보관 가지).
+//! The four LLM judgement ledgers — record the model's decisions in virtual trades until 2027-03 (M61 coins · M65 shown its holdings · M66 with SNS · M62 US stocks).
+//! The rules are fixed by the registration documents (docs/superpowers/specs/2026-12-09-live-judge-engine-design.md · 2026-12-10-live-judge-us-design.md): model, prompt, trading rules and data sources do not change.
+//! One cycle: check for a duplicate → (if late, settle only and write missed) → collect → judge → settle open positions (1m path) → enter at the open of the next minute → record. Old code = scripts/live_judge/run.py (archive branch).
 pub mod book;
 pub mod collect;
 pub mod js;
@@ -25,18 +25,18 @@ const LATE: i64 = 60 * MIN_US;
 
 /// int(datetime.timestamp() * 1000)
 pub fn ms(us: i64) -> i64 { (us as f64 / 1e6 * 1000.0) as i64 }
-/// 그 시각이 속한 주기의 시작 = UTC 0·4·8·…시 02분.
+/// Start of the cycle that time belongs to = minute 02 of UTC hours 0, 4, 8, …
 pub fn cycle_start(us: i64) -> i64 { (us - 2 * MIN_US).div_euclid(240 * MIN_US) * 240 * MIN_US + 2 * MIN_US }
 
-/// 바깥 세상. 시험과 재계산은 저장된 것을 넣는다.
+/// The outside world. Tests and recalculations put in saved answers.
 pub struct World<'a> {
     pub clock: &'a dyn Fn() -> i64, pub sleep: &'a dyn Fn(f64),
-    pub who: Option<(i64, String)>,      // 돈 프로세스(번호, 기계 이름의 해시 8자). None = 12-18 전 기록의 모양(재계산)
+    pub who: Option<(i64, String)>,      // the process that ran (its number, first 8 characters of the hash of the machine's name). None = the form of records before 12-18 (recalculation)
     pub collect: &'a dyn Fn(i64) -> Res<J>, pub judge: &'a dyn Fn(&J, Option<&J>) -> Res<J>,
     pub bars: &'a dyn Fn(&str, i64, i64) -> Res<Vec<Bar>>, pub funding: &'a dyn Fn(&str, i64, i64) -> Res<f64>,
 }
 
-/// 장부의 지금 상태(state.json). 나머지 칸은 적힌 그대로 들고 다닌다.
+/// The present state of a ledger (state.json). Its other fields are carried along as written.
 pub struct State { pub book: Book, pub rest: J }
 impl State {
     pub fn load(root: &Path) -> Res<State> {
@@ -53,10 +53,10 @@ impl State {
     fn add(&mut self, k: &str, x: f64) -> Res<()> { let v = self.rest.num(k)? + x; self.rest.set(k, v); Ok(()) }
 }
 
-/// 손을 놓을 때 잠금을 푼다 — 파일을 닫기만 하면, 막 갈라져 나온 자식이 같은 잠금을 잠깐 더 쥐고 있다.
+/// Unlocks when let go — by closing the file alone, a child just split off would hold the same lock a little longer.
 pub struct Lock(std::fs::File);
-impl Drop for Lock { fn drop(&mut self) { self.0.unlock().ok(); } }      // 못 풀어도 파일이 닫히며 풀린다
-/// 한 실행의 자리: 폴더 잠금을 쥐고, 앞 실행이 쓰다 만 것을 끝낸다. None = 다른 실행이 도는 중.
+impl Drop for Lock { fn drop(&mut self) { self.0.unlock().ok(); } }      // if this fails, closing the file unlocks it
+/// One run's place: takes the folder's lock and finishes what the run before left half written. None = another run is going on.
 pub fn enter(root: &Path) -> Res<Option<Lock>> {
     let e = |x: std::io::Error| format!("{}: {x}", root.display());
     std::fs::create_dir_all(root).map_err(e)?;
@@ -69,12 +69,12 @@ pub fn enter(root: &Path) -> Res<Option<Lock>> {
 pub fn done(root: &Path, cycle: &str) -> Res<bool> { Ok(book::lines(&root.join("judgments.jsonl"))?.iter().any(|r| r.get("cycle").and_then(J::s) == Some(cycle))) }
 pub fn said(status: &str, cycle: &str) -> J { obj! {"status" => status, "cycle" => cycle} }
 
-/// 청산 기록. ret·cost 는 부르는 쪽 규칙(코인 = 수수료·슬리피지, 미국 = 주식 비용).
+/// The record of an exit. ret and cost follow the caller's rules (coins = fee and slippage, US = stock costs).
 pub fn exit_record(p: &Pos, x: &Out, cycle: &str, funding: &dyn Fn(&str, i64, i64) -> Res<f64>) -> J {
-    let (rate, missing) = match funding(&p.coin, p.entry_ms, x.ms) { Ok(r) => (r, false), Err(_) => (0.0, true) };      // 못 받은 펀딩은 0 으로 두고 표시 — 청산은 기록한다
+    let (rate, missing) = match funding(&p.coin, p.entry_ms, x.ms) { Ok(r) => (r, false), Err(_) => (0.0, true) };      // funding that did not come is 0 with a mark — the exit is recorded
     let (paid, cost, gross) = (NOTIONAL * p.dir as f64 * rate, NOTIONAL * (FEE + SLIP) * 2.0, p.gross(x.px));
     exit_row(p, x, cycle, "hold_h", (x.ms - p.entry_ms) as f64 / 3_600_000.0).merge(obj! {"ret_gross" => gross / NOTIONAL, "cost_usd" => cost, "funding_usd" => paid, "funding_missing" => missing,
-        "pnl_usd" => gross - cost - paid, "flip_pnl_usd" => -gross - cost + paid})      // flip = 같은 거래를 반대로 했을 때
+        "pnl_usd" => gross - cost - paid, "flip_pnl_usd" => -gross - cost + paid})      // flip = had the same trade been taken the other way
 }
 pub fn exit_row(p: &Pos, x: &Out, cycle: &str, held: &str, n: f64) -> J {
     obj! {"type" => "exit", "cycle" => cycle, "trade_id" => p.trade_id.as_str(), "coin" => p.coin.as_str(), "direction" => p.dir, "mode" => p.mode.as_str(), "confidence" => p.confidence,
@@ -84,7 +84,7 @@ pub fn exit_row(p: &Pos, x: &Out, cycle: &str, held: &str, n: f64) -> J {
 type Prices = Vec<(String, f64)>;
 pub fn price(px: &Prices, c: &str) -> Option<f64> { px.iter().rev().find(|x| x.0 == c).map(|x| x.1) }
 
-/// 열린 포지션을 until 전에 끝난 1분봉까지 정산한다. 봉을 못 받은 코인은 그대로 두고 그 주기 판단도 실패로 친다. → (마지막 값, 못 받은 코인)
+/// Settles open positions up to the last 1m bar ended before `until`. A coin whose bars did not come stays as it is, and its decision of this cycle counts as failed. → (last values, coins that did not come)
 fn settle_all(st: &mut State, until: i64, w: &World, cycle: &str, out: &mut Vec<J>) -> Res<(Prices, Vec<String>)> {
     let (mut px, mut failed) = (vec![], vec![]);
     for (c, p) in st.book.clone() {
@@ -103,14 +103,14 @@ fn settle_all(st: &mut State, until: i64, w: &World, cycle: &str, out: &mut Vec<
 }
 
 fn trade_key(r: &J) -> (String, Option<String>) { (r.get("type").and_then(J::s).unwrap_or("").into(), r.get("trade_id").or_else(|| r.get("position")?.get("trade_id")).and_then(J::s).map(String::from)) }
-/// 한 주기의 기록을 한 번에: 스냅샷 → 사건(청산·진입은 거래 번호로 한 번만) → 평가 → 상태 → 판단 줄. 판단 줄이 있으면 그 주기는 끝난 것이다.
+/// Writes one cycle at once: snapshot → events (exits and entries only once, by trade number) → valuation → state → judgement line. With the judgement line there, the cycle is finished.
 pub fn commit(root: &Path, st: &mut State, cycle: &str, records: Vec<J>, mark: &Prices, judgment: J, snapshot: Option<J>) -> Res<()> {
     let (ev, seen): (_, Vec<_>) = ("events.jsonl", book::lines(&root.join("events.jsonl"))?.iter().map(trade_key).collect());
     let mut t = Txn::default();
     if let Some(s) = snapshot { t.add(root, "snapshots.jsonl", obj! {"cycle" => cycle, "snapshot" => s})? }
     for r in records {
         let k = trade_key(&r);
-        if k.0 == "exit" { for x in ["realized_usd", "flip_realized_usd"] { st.add(x, r.num(if x == "realized_usd" { "pnl_usd" } else { "flip_pnl_usd" })?)? } }      // 중복을 거르기 전에 더한다: 사건만 적고 죽은 옛 실행의 손익은 상태에 아직 없다
+        if k.0 == "exit" { for x in ["realized_usd", "flip_realized_usd"] { st.add(x, r.num(if x == "realized_usd" { "pnl_usd" } else { "flip_pnl_usd" })?)? } }      // added before dropping duplicates: the state does not yet hold the profit of an old run that wrote its events and died
         if ["exit", "entry"].contains(&k.0.as_str()) && seen.contains(&k) { continue }
         t.add(root, ev, r)?;
     }
@@ -122,7 +122,7 @@ pub fn commit(root: &Path, st: &mut State, cycle: &str, records: Vec<J>, mark: &
     t.commit(root)
 }
 
-/// 보유를 보여 주는 장부(M65)가 모델에게 주는 정보. 지금 걸린 청산선은 정산과 같은 규칙으로 낸다.
+/// What the ledger that shows its holdings (M65) tells the model. The exit line now in force follows the same rules as the settling.
 fn position_info(st: &State, px: &Prices, now: i64, unchecked: &[String]) -> Res<J> {
     st.book.iter().map(|(c, p)| {
         let (t, d, e) = (template(&p.mode)?, p.dir as f64, p.entry_px);
@@ -138,7 +138,7 @@ fn position_info(st: &State, px: &Prices, now: i64, unchecked: &[String]) -> Res
     }).collect::<Res<_>>().map(J::Obj)
 }
 
-/// 판단을 모두 실패로.
+/// Turns every decision into a failure.
 pub fn void(j: J, why: &str) -> J {
     let all = |x: J| J::Obj(j.get("decisions").map(J::obj).unwrap_or_default().iter().map(|d| (d.0.clone(), x.clone())).collect());
     let (a, b) = (all(J::Null), all(why.into()));
@@ -146,19 +146,19 @@ pub fn void(j: J, why: &str) -> J {
 }
 pub fn status(dec: &J) -> &'static str { match (dec.obj().iter().filter(|d| d.1 == J::Null).count(), dec.obj().len()) { (0, _) => "ok", (a, b) if a == b => "failed", _ => "partial" } }
 
-/// 끝난 분까지 다 온 1분봉인가. 200 + 빈 목록이나 뒤가 잘린 답을 '손절에 안 걸림'으로 읽지 않는다(12-27 검수 8).
+/// Are the 1m bars there up to the last ended minute? A 200 with an empty list, or an answer cut short, is not read as 'the stop was not hit' (12-27 review 8).
 fn whole(l: Vec<Bar>, a: i64, b: i64) -> Res<Vec<Bar>> {
     let (want, got) = ((b.div_euclid(M) - 1) * M, l.last().map(|x| x.0));
     if want >= a && got.is_none_or(|t| t < want) { return Err(format!("1분봉이 {} 까지 와야 하는데 {}", iso_utc(want * 1000), got.map_or("하나도 안 옴".into(), |t| format!("{} 까지만 옴", iso_utc(t * 1000))))) }
     Ok(l)
 }
-/// 코인 장부 한 주기. show = 보유를 모델에게 보여 준다(M65).
+/// One cycle of a coin ledger. show = the model sees the holdings (M65).
 pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
     let Some(_lock) = enter(root)? else { return Ok(obj! {"status" => "locked"}) };
     let start = cycle_start(now);
     let cycle = iso_utc(start);
     if done(root, &cycle)? { return Ok(said("duplicate", &cycle)) }
-    let bars = |c: &str, a: i64, b: i64| (0..3).find_map(|i| match (w.bars)(c, a, b).and_then(|l| whole(l, a, b)) { Err(_) if i < 2 => { (w.sleep)(2.0); None } r => Some(r) }).unwrap();      // 분봉 한 번 실패로 주기를 버리지 않는다
+    let bars = |c: &str, a: i64, b: i64| (0..3).find_map(|i| match (w.bars)(c, a, b).and_then(|l| whole(l, a, b)) { Err(_) if i < 2 => { (w.sleep)(2.0); None } r => Some(r) }).unwrap();      // one failed fetch of minute bars does not throw the cycle away
     let w = &World { bars: &bars, who: w.who.clone(), ..*w };
     let (mut st, mut recs) = (State::load(root)?, vec![]);
     let proc = w.who.as_ref().map_or(obj! {}, |(pid, host)| obj! {"started_at" => iso_utc((w.clock)()), "pid" => *pid, "host" => host.as_str()});
@@ -168,7 +168,7 @@ pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
         commit(root, &mut st, &cycle, recs, &px, head.with("status", "missed").merge(proc), None)?;
         return Ok(said("missed", &cycle));
     }
-    if w.who.is_some() {      // 모델을 부르기 전에 시도한 흔적
+    if w.who.is_some() {      // a trace that it tried, before the model is called
         let mut t = Txn::default();
         t.add(root, "attempts.jsonl", head.clone().merge(proc.clone()))?;
         t.commit(root)?;
@@ -188,7 +188,7 @@ pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
     }
     let judged = (w.clock)();
     if judged - now > JUDGE_MAX { j = void(j, "timeout") }
-    let t = ms(judged.div_euclid(MIN_US) * MIN_US) + M;      // 판단이 끝난 다음 분의 시가에 들어간다
+    let t = ms(judged.div_euclid(MIN_US) * MIN_US) + M;      // enters at the open of the minute after the judgement ended
     (w.sleep)(((t - ms((w.clock)())) as f64 / 1000.0 + 5.0).max(0.0));
     let (mut px, failed) = settle_all(&mut st, t, w, &cycle, &mut recs)?;
     let all = j.get("decisions").cloned().ok_or("shape of the decisions")?;
@@ -210,7 +210,7 @@ pub fn run_cycle(now: i64, root: &Path, w: &World, show: bool) -> Res<J> {
     commit(root, &mut st, &cycle, recs, &px, row, Some(snap))?;
     Ok(match why { Some(e) => said(s, &cycle).with("error", e), None => said(s, &cycle) })
 }
-/// 쓸 수 있는 판단이 하나도 없는 회차의 까닭 — 명령이 실패로 끝나 예약 실행기가 알린다.
+/// Why a cycle has not one usable decision — the command ends as failed and the job runner alerts.
 pub fn failed_why(status: &str, j: &J, no_entry: &[&str], unsettled: &[&str]) -> Option<String> {
     if status != "failed" { return None }
     let mut l = vec![];
@@ -224,13 +224,13 @@ extern "C" { fn gethostname(name: *mut u8, len: usize) -> i32; }
 fn host() -> String {
     let mut b = [0u8; 256];
     unsafe { gethostname(b.as_mut_ptr(), 255) };
-    sha256(b.split(|x| *x == 0).next().unwrap_or(&[]))[..8].into()      // 기계 이름은 해시만 남긴다
+    sha256(b.split(|x| *x == 0).next().unwrap_or(&[]))[..8].into()      // of the machine's name only a hash is kept
 }
-/// 1970 년 앞이면 0 — 그러면 주기가 1970 년이 되어 missed 로 적힌다.
+/// 0 before 1970 — the cycle is then in 1970 and written as missed.
 fn clock() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64) }
 fn nap(s: f64) { std::thread::sleep(std::time::Duration::from_secs_f64(s)) }
 
-/// 명령 `at-jobs ledger coin|pos|sns|us` — 장부 하나의 한 주기.
+/// The command `at-jobs ledger coin|pos|sns|us` — one cycle of one ledger.
 pub fn main(which: &str, data: &Path) -> Res<J> {
     let get: Fetch = &collect::http_get;
     let run = |p: &str, schema: &J| llm::run("claude", p, judge::MODEL, schema);

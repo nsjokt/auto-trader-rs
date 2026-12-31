@@ -1,4 +1,4 @@
-//! 오래된 사건 정리: 경계, 다른 표는 그대로, 원장이 없으면 실패.
+//! Clearing old events: the boundary, other tables stay, no ledger = failure.
 use at_jobs::cleanup::run;
 use rusqlite::Connection;
 

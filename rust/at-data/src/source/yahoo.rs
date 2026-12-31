@@ -8,7 +8,7 @@ pub const COLUMNS: [&str; 6] = ["/indicators/quote/0/open", "/indicators/quote/0
 pub struct Yahoo;
 impl Source for Yahoo {
     fn mark(&self) -> &'static str { "yahoo_raw" }
-    /// 늘 전 기간을 받는다: 조정가는 배당이 나올 때마다 과거 전체가 바뀐다 — 최근만 받아 이으면 이음새에 배당만큼 가짜 하락이 남는다.
+    /// Always the whole history: adjusted prices change all the way back with every dividend — joining only the recent part would leave a false drop the size of the dividend at the seam.
     fn url(&self, sym: &str, now_ms: i64) -> Res<String> {
         if sym.is_empty() || !sym.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') { return Err(format!("odd symbol name: {sym:?}")) }
         Ok(format!("https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1=0&period2={}&interval=1d&includePrePost=false&events=div%2Csplits", now_ms / 1000))
@@ -27,14 +27,14 @@ impl Source for Yahoo {
         let [o, h, l, c, a, vol] = cols;
         let (o, h, l, c, a, vol) = (o?, h?, l?, c?, a?, vol?);
         if [&o, &h, &l, &c, &a, &vol].iter().any(|x| x.len() != t.len()) { return Err(bad("the columns differ in length")) }
-        let f = |x: &Value| x.as_f64().unwrap_or(f64::NAN);      // 야후는 없는 값을 null 로 준다
+        let f = |x: &Value| x.as_f64().unwrap_or(f64::NAN);      // Yahoo gives null for a missing value
         let day = |x: &Value| x.as_i64().map(|t| s.calendar().day_of(t * 1000)).ok_or_else(|| bad("the time is not a number"));
         let mut out = Daily::default();
         for i in 0..t.len() {
             let d = Day { day: day(&t[i])?, open: f(&o[i]), high: f(&h[i]), low: f(&l[i]), close: f(&c[i]), adj: f(&a[i]), volume: vol[i].as_i64() };
             match out.days.last() {
                 Some(p) if p.day > d.day => return Err(bad("the days are out of order")),
-                Some(p) if p.day == d.day => { out.days.pop(); }       // 장중에는 오늘이 두 줄로 온다 — 뒤의 것이 지금 값
+                Some(p) if p.day == d.day => { out.days.pop(); }       // during the session today comes as two rows — the later one is the present value
                 _ => {}
             }
             out.days.push(d);

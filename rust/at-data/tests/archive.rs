@@ -1,4 +1,4 @@
-//! 날마다 잇는 자료: 옛 줄이 남고, 같은 시각은 새 값이고, 실패는 한 시간 뒤 다시. 답의 모양은 2026-12-26 에 받은 것을 줄인 것.
+//! Data joined every day: old rows stay, the same time takes the new value, a failure is tried again an hour later. The answers are shortened from ones received on 2026-12-26.
 mod common;
 use at_data::{archive::{merge, Archive}, door::{Door, Raw}};
 use at_runtime::data::read_cols;
@@ -7,12 +7,12 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// 2026-12-23(수) 23:30 UTC — 장이 끝난 뒤
+/// 2026-12-23 (Wed) 23:30 UTC — after the session
 const T: i64 = 1_798_068_600_000;
 const COINS: [&str; 8] = ["ETH", "SOL", "BTC", "XRP", "DOGE", "ADA", "AVAX", "LINK"];
 const STOCKS: [&str; 14] = ["SPY", "QQQ", "IWM", "TLT", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "XOM", "LLY"];
 
-/// 옛 수집이 남긴 파일(이을 파일이 없으면 잇지 않으므로 먼저 있어야 한다).
+/// A file the old collector left (nothing is joined where there is no file, so it must exist first).
 fn old(p: PathBuf, t: &str, cols: &[&str], utc: bool, rows: &[(i64, f64)]) {
     use arrow_array::{ArrayRef, Float64Array, RecordBatch, TimestampNanosecondArray};
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -32,7 +32,7 @@ const OHLCV: [&str; 5] = ["open", "high", "low", "close", "volume"];
 fn world(name: &str) -> PathBuf {
     let d = dir(name);
     old(d.join("fx/KRW_X_1d.parquet"), "timestamp", &OHLCV[..4], false, &[(T.div_euclid(D) * D - 900 * D, 1100.0), (T.div_euclid(D) * D - D, 1.0)]);
-    let paid: Vec<(i64, f64)> = [400].into_iter().chain((120..=260).rev()).map(|k| (T - T % (8 * H) - k * 8 * H, 9.0)).collect();      // 133일 전 하나, 그리고 87~40일 전은 빈틈없이
+    let paid: Vec<(i64, f64)> = [400].into_iter().chain((120..=260).rev()).map(|k| (T - T % (8 * H) - k * 8 * H, 9.0)).collect();      // one 133 days ago, then no gap from 87 to 40 days ago
     for c in COINS { old(d.join(format!("futures/OKX_{c}USDT_funding.parquet")), "timestamp", &["rate"], false, &paid) }
     for s in STOCKS { for iv in ["1m", "5m", "1h"] { old(d.join(format!("us_intraday/{s}_{iv}.parquet")), "open_time", &OHLCV, true, &[(T - 800 * D, 5.0)]) } }
     d
@@ -43,7 +43,7 @@ fn chart(u: &str, t: Vec<i64>, close: Vec<Value>) -> Value {
     json!({"chart": {"error": null, "result": [{"meta": {"symbol": sym, "dataGranularity": arg(u, "interval").unwrap()}, "timestamp": t.iter().map(|t| t / 1000).collect::<Vec<_>>(),
         "indicators": {"quote": [{"open": close, "high": close, "low": close, "close": close, "volume": vec![7; n]}]}}]}})
 }
-/// 12/23 장의 모든 봉(14:30~21:00 UTC): 첫 봉 700, 그다음은 702·703… 1분봉은 하나가 비었고, 마감 줄(21:00)과 지금 줄이 섞여 온다.
+/// All bars of the 12/23 session (14:30–21:00 UTC): the first is 700, then 702, 703 … One 1m bar is empty, and the closing row (21:00) and the present row come mixed in.
 fn session(iv: &str) -> (Vec<i64>, Vec<Value>) {
     let (o, step) = (T.div_euclid(D) * D + 14 * H + 30 * M, match iv { "1m" => M, "5m" => 5 * M, _ => H });
     let n = (6 * H + 30 * M + step - 1) / step;
@@ -52,15 +52,15 @@ fn session(iv: &str) -> (Vec<i64>, Vec<Value>) {
     v.1.extend([json!(703.0), json!(704.0)]);
     v
 }
-/// 답마다 6초가 흐른다(문의 분당 한도를 지나게).
+/// Every answer takes 6 seconds (so that the door's limit per minute is passed).
 fn exchange(u: &str) -> Raw {
     at(now() + 6_000);
-    if u.contains("KRW=X") {      // 12/22(화)·23(수), 여름의 6/30 은 전날 23:00 으로 온다, 12/19(토)
+    if u.contains("KRW=X") {      // 12/22 (Tue), 12/23 (Wed), the summer day 6/30 comes stamped 23:00 of the day before, 12/19 (Sat)
         let day = T.div_euclid(D) * D;
         return ok(chart(u, vec![day - 177 * D - H, day - 4 * D, day - D, day, day + 22 * H], vec![json!(1300.0), json!(1.0), json!(1336.25), Value::Null, json!(1332.5)]));
     }
     if u.contains("yahoo") { let (t, c) = session(arg(u, "interval").unwrap()); return ok(chart(u, t, c)) }
-    let to = int(u, "after").unwrap_or(i64::MAX).min(T - T % (8 * H) + 1);      // OKX 펀딩: 8시간마다, 100개씩 뒤로
+    let to = int(u, "after").unwrap_or(i64::MAX).min(T - T % (8 * H) + 1);      // OKX funding: every 8 hours, 100 at a time going back
     let from = (to - 1).div_euclid(8 * H) * 8 * H;
     ok(json!({"code": "0", "data": (0..100).map(|k| from - k * 8 * H).map(|t| json!({"instId": arg(u, "instId").unwrap(), "fundingTime": t.to_string(), "fundingRate": "0.5", "realizedRate": if t % (16 * H) == 0 { "0.0001" } else { "" }})).collect::<Vec<_>>()}))
 }
@@ -79,25 +79,25 @@ fn a_day_is_joined_to_the_old_files() {
     assert_eq!(a.step(&door), [""; 0]);
     let day = T.div_euclid(D) * D;
     let fx = d.join("fx/KRW_X_1d.parquet");
-    assert_eq!(rows(&fx, "timestamp", "close"), [(day - 900 * D, 1100.0), (day - 177 * D, 1300.0), (day - D, 1336.25), (day, 1332.5)]);      // 옛 줄은 남고 같은 날은 새 값, 주말 줄은 없음
+    assert_eq!(rows(&fx, "timestamp", "close"), [(day - 900 * D, 1100.0), (day - 177 * D, 1300.0), (day - D, 1336.25), (day, 1332.5)]);      // old rows stay, the same day takes the new value, no weekend row
     let f = rows(&d.join("futures/OKX_LINKUSDT_funding.parquet"), "timestamp", "rate");
     let last = T - T % (8 * H);
-    assert_eq!((f.len(), f[0], f.last().unwrap().0), (262, (last - 400 * 8 * H, 9.0), last), "{:?}", &f[..3]);      // 옛 마지막까지만 넘겨 받는다(두 쪽 = 200개)
-    assert!(f[62..].iter().all(|(t, r)| *r == if t % (16 * H) == 0 { 0.0001 } else { 0.5 }));      // 실정산 값, 없으면 예고 값
+    assert_eq!((f.len(), f[0], f.last().unwrap().0), (262, (last - 400 * 8 * H, 9.0), last), "{:?}", &f[..3]);      // fetched only back to the old last one (two pages = 200)
+    assert!(f[62..].iter().all(|(t, r)| *r == if t % (16 * H) == 0 { 0.0001 } else { 0.5 }));      // the realized rate, or the announced one where there is none
     let o = day + 14 * H + 30 * M;
     let x = d.join("us_intraday/LLY_1m.parquet");
     let c = rows(&x, "open_time", "close");
-    assert_eq!((c.len(), &c[..3], c.last().unwrap().0), (1 + 389, &[(T - 800 * D, 5.0), (o, 700.0), (o + 2 * M, 703.0)][..], o + 389 * M));      // 마감 줄·장 밖·빈 줄은 봉이 아니다
+    assert_eq!((c.len(), &c[..3], c.last().unwrap().0), (1 + 389, &[(T - 800 * D, 5.0), (o, 700.0), (o + 2 * M, 703.0)][..], o + 389 * M));      // the closing row, rows outside the session and empty rows are not bars
     assert_eq!(rows(&x, "open_time", "volume")[1].1, 7.0);
     assert!(sent.lock().unwrap().iter().any(|u| u.contains("/SPY?") && u.contains("interval=1h") && (int(u, "period2").unwrap() - int(u, "period1").unwrap()) == 729 * 86_400));
     let n = sent.lock().unwrap().len();
     assert_eq!(n, 1 + 8 * 2 + 14 * 3);
     a.step(&door);
-    assert_eq!(sent.lock().unwrap().len(), n);                               // 하루 한 번
+    assert_eq!(sent.lock().unwrap().len(), n);                               // once a day
     at(day + D + 11 * M);
     a.step(&door);
     let more: Vec<String> = sent.lock().unwrap()[n..].to_vec();
-    assert!(more.len() == 8 && more.iter().all(|u| u.contains("okx")), "{more:?}");      // 00:10 = 펀딩만. 이미 가진 데까지 한 쪽
+    assert!(more.len() == 8 && more.iter().all(|u| u.contains("okx")), "{more:?}");      // at 00:10 = funding only, one page down to what we already have
 }
 
 #[test]
@@ -120,16 +120,16 @@ fn a_failure_is_told_once_and_tried_again_in_an_hour() {
     let mut a = Archive::new(d.clone());
     let m = a.step(&door);
     assert!(m.len() == 3 && m[0].contains("KRW_X_1d") && m[1].contains("BTC funding: empty answer") && m[2].contains("failed for 2") && m[2].contains("SPY_1m"), "{m:?}");
-    assert!(!sent.lock().unwrap().iter().any(|u| u.contains("/SPY?") && u.contains("interval=1m")));      // 이을 파일이 없으면 묻지도 않는다
-    assert!(!d.join("us_intraday/SPY_1m.parquet").exists() && std::fs::read(d.join("fx/KRW_X_1d.parquet")).unwrap() == b"broken");      // 새로 만들거나 못 읽는 옛 파일을 덮지 않는다
-    assert_eq!(rows(&d.join("us_intraday/LLY_1h.parquet"), "open_time", "close").len(), 8);      // 하나가 안 되어도 나머지는
+    assert!(!sent.lock().unwrap().iter().any(|u| u.contains("/SPY?") && u.contains("interval=1m")));      // with no file to join to, it does not even ask
+    assert!(!d.join("us_intraday/SPY_1m.parquet").exists() && std::fs::read(d.join("fx/KRW_X_1d.parquet")).unwrap() == b"broken");      // creates no file and does not overwrite an old one it cannot read
+    assert_eq!(rows(&d.join("us_intraday/LLY_1h.parquet"), "open_time", "close").len(), 8);      // one failure does not stop the rest
     assert_eq!(rows(&d.join("futures/OKX_BTCUSDT_funding.parquet"), "timestamp", "rate").len(), 142);
     let n = sent.lock().unwrap().len();
     a.step(&door);
     assert_eq!(sent.lock().unwrap().len(), n);
     at(now() + H);
     old(d.join("us_intraday/SPY_1m.parquet"), "open_time", &OHLCV, true, &[(T - 800 * D, 5.0)]);
-    assert!(a.step(&door).iter().all(|x| !x.contains("intraday")) && !d.join("us_intraday/QQQ_5m.parquet").exists() && sent.lock().unwrap().len() > n);      // 아직 안 되는 것이 있어도 같은 날에는 다시 말하지 않는다
+    assert!(a.step(&door).iter().all(|x| !x.contains("intraday")) && !d.join("us_intraday/QQQ_5m.parquet").exists() && sent.lock().unwrap().len() > n);      // what still fails is not told again on the same day
     assert_eq!(rows(&d.join("us_intraday/SPY_1m.parquet"), "open_time", "close").len(), 390);
 }
 
@@ -139,10 +139,10 @@ fn a_value_that_is_missing_stays_missing() {
     let p = d.join("us_intraday/SPY_1m.parquet");
     assert_eq!(merge(&p, "open_time", &OHLCV, true, vec![(T, vec![f64::NAN, 2.0, 1.0, 1.5, 0.0])]).unwrap(), 2);
     assert!(rows(&p, "open_time", "open")[1].1.is_nan() && rows(&p, "open_time", "close")[1].1 == 1.5);
-    assert!(at_runtime::data::read_candles(&p).is_err());                    // 재생은 시가·고가·저가가 빈 봉을 쓰지 않는다
+    assert!(at_runtime::data::read_candles(&p).is_err());                    // the replay does not use a bar without open, high or low
 }
 
-/// OKX 는 석 달 지난 정산을 다시 안 준다 — 빈 구간이 말없이 남으면 되찾을 수 없다.
+/// OKX never gives settlements older than three months again — a hole left in silence could not be filled any more.
 #[test]
 fn a_funding_answer_that_stops_early_leaves_a_hole_that_is_told_and_filled_later() {
     static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);

@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 struct Args { flags: HashMap<String, String>, rest: Vec<String> }
-/// on = 값이 없는 것, val = 값이 있는 것. 모르는 이름은 거부한다 — 잘못 친 --full 이 조용히 무시되지 않게.
+/// on = names without a value, val = names with one. An unknown name is refused — so that a mistyped --full is not ignored in silence.
 fn args(a: &[String], on: &[&str], val: &[&str]) -> Res<Args> {
     let (mut out, mut it) = (Args { flags: HashMap::new(), rest: vec![] }, a.iter());
     while let Some(x) = it.next() {
@@ -68,21 +68,21 @@ fn cmd_settle(a: &[String]) -> Res<()> {
 }
 
 fn list(s: &str) -> Vec<String> { s.split(',').filter(|x| !x.is_empty()).map(String::from).collect() }
-/// 문제 목록 → 마지막 줄.
+/// The list of problems → the last line.
 fn verdict(bad: Vec<String>) -> Res<()> { if bad.is_empty() { println!("verdict: pass"); Ok(()) } else { Err(format!("{}\n    {}", bad.len(), bad.join("\n    "))) } }
 
-/// 알림 설정 파일에서 웹훅 주소와 채널만(환경 변수가 이미 있으면 그것).
+/// Takes only webhook addresses and channels from the alert settings file (environment variables already set win).
 fn load_env(f: &Path) -> Res<()> {
     let t = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
     for (k, v) in t.lines().filter_map(|l| l.trim().split_once('=')).filter(|x| ["DISCORD_WEBHOOK_URL", "NOTIFY_CHANNELS"].contains(&x.0)) { if std::env::var_os(k).is_none() { std::env::set_var(k, v.trim().trim_matches(['"', '\''])) } }
     Ok(())
 }
-/// 되살리는 일이 먼저고 알림을 보내는 것은 마지막이다. root = --check 에서 백업을 볼 저장소.
+/// Reviving comes first, sending the alert last. root = the repository whose backups --check looks at.
 fn cmd_watchdog(root: Option<&Path>, env: Option<&Path>, limit: u64, check: bool) -> Res<i32> {
     let home = PathBuf::from(std::env::var("HOME").map_err(|_| "no HOME")?);
     let (dir, now) = (home.join(".cache/auto_trader_watchdog"), &at_ops::now_s as &dyn Fn() -> f64);
     let mail = dir.join("alert_outbox");
-    // launchd 의 PATH 에는 두 프로그램이 없다
+    // launchd's PATH has neither of the two programs
     let path = format!("{}:/opt/homebrew/bin:/usr/local/bin", std::env::var("PATH").unwrap_or("/usr/bin:/bin".into()));
     let which = |n: &str| path.split(':').map(|d| format!("{d}/{n}")).find(|p| Path::new(p).exists()).unwrap_or(n.into());
     let dog = watchdog::Dog { docker: which("docker"), orbctl: which("orbctl"), df: which("df"), dir, pause: home.join(".at_orbstack_paused"), now, sleep: &at_ops::nap, tell: &|lv, text| alerts::put(&mail, now(), "watchdog", lv, text) };
@@ -114,7 +114,7 @@ fn cmd_watchdog(root: Option<&Path>, env: Option<&Path>, limit: u64, check: bool
 
 fn go(cmd: &str, a: &[String]) -> Res<()> {
     if cmd == "settle" { return cmd_settle(a) }
-    if cmd == "lock" {      // 뒤의 명령은 그대로 넘긴다
+    if cmd == "lock" {      // the command behind it is passed on as it is
         let first = a.first().is_some_and(|x| x == "--first");
         std::process::exit(tools::lock(&tools::lock_file()?, first, &a[first as usize..], tools::calm)?);
     }
@@ -129,7 +129,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         stack::Ops::new(PathBuf::new()).wait(m);
         return Ok(());
     }
-    if cmd == "watchdog" {      // launchd 길은 저장소를 열지 않는다
+    if cmd == "watchdog" {      // the way of launchd does not open the repository
         few(0)?;
         let p = |k: &str| a.flags.get(k).map(Path::new);
         let limit = a.flags.get("limit").map_or(Ok(watchdog::LIMIT_S), |s| s.parse()).map_err(|_| "--limit is in seconds")?;
@@ -144,7 +144,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         "drill" => { few(0)?; at_runtime::live::catch_signals(); verdict(ops().drill()?) }
         "clock" => { at_runtime::live::catch_signals(); verdict(clock::go(&root, rest)?) }
         "screen" => {
-            at_runtime::live::catch_signals();      // 끊어도 크롬과 임시 프로필을 치운다
+            at_runtime::live::catch_signals();      // cleans up Chrome and the temp profile even when cut off
             let base = a.flags.get("base").map_or("http://127.0.0.1:8000", String::as_str).trim_end_matches('/');
             let secs = a.flags.get("secs").map_or(Ok(15), |s| s.parse::<usize>()).ok().filter(|s| (5..=600).contains(s)).ok_or("--secs is 5~600")?;
             let out = root.join(a.flags.get("out").map_or("results/render", String::as_str));
@@ -160,7 +160,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         }
         "backup-check" => { few(0)?; println!("{}", stack::backup_check(&root.join("reports/db_backup"), at_ops::now_s(), 26.0)?); verdict(vec![]) }
         "tree" => {
-            let at = |d: &String| std::path::absolute(d).map_err(|e| format!("{d}: {e}"));      // git 은 저장소 뿌리에서 돈다
+            let at = |d: &String| std::path::absolute(d).map_err(|e| format!("{d}: {e}"));      // git runs at the root of the repository
             match rest.split_first() {
                 None => println!("{}", tree::list(&root)?),
                 Some((c, r)) if c == "add" && (1..=2).contains(&r.len()) => tree::add(&root, &at(&r[0])?, r.get(1).map(String::as_str))?,
@@ -187,7 +187,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if std::env::args().next().is_some_and(|p| Path::new(&p).file_name().is_some_and(|n| n == "curl")) {      // 에뮬레이터 컨테이너 안에서만 이 이름으로 불린다
+    if std::env::args().next().is_some_and(|p| Path::new(&p).file_name().is_some_and(|n| n == "curl")) {      // called by this name only inside the emulator's containers
         std::process::exit(clock::curl(&a).unwrap_or_else(|e| { eprintln!("{e}"); 1 }))
     }
     let Some(cmd) = a.first() else {

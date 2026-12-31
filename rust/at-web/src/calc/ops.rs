@@ -1,4 +1,4 @@
-//! 운영 화면의 판정: 읽어 온 값 → 항목 {key, section, label, level, detail, at}. 문턱과 말은 여기 한 곳에 있다.
+//! Verdicts of the operations screen: values read → items {key, section, label, level, detail, at}. Thresholds and wording are here and nowhere else.
 use super::comma;
 use at_runtime::{data::Res, replay::parse_iso};
 use serde_json::{json, Value};
@@ -11,7 +11,7 @@ const DAY: f64 = 86_400.0;
 const SECTIONS: [&str; 10] = ["bot", "log", "job", "wallet", "margin", "parity", "engine", "observation engine", "kimp", "market data"];
 
 fn it(key: &str, section: &str, label: &str, level: &str, detail: String) -> Value { json!({"key": key, "section": section, "label": label, "level": level, "detail": detail, "at": null}) }
-/// 판정 코드 → 화면의 말. 모르는 것은 글자 그대로.
+/// Verdict code → the word on the screen. An unknown one as it is.
 fn ko(s: &Value) -> &str {
     match s.as_str().unwrap_or("") { "OK" | "ok" => "fine", "STALE" | "stale" => "late", "UNKNOWN" => "unknown (too few records)", "NOT_MONITORABLE" => "not watched", "failed" => "failed", "partial" => "partly failed", "missed" => "missed", "duplicate" => "repeated",
         "active" => "on", "off" => "off", "none" => "none", "bad" => "does not match", "error" => "error", s => s }
@@ -21,7 +21,7 @@ fn list(v: &Value) -> impl Iterator<Item = &Value> { v.as_array().into_iter().fl
 fn table(v: &Value) -> impl Iterator<Item = (&String, &Value)> { v.as_object().into_iter().flatten() }
 fn joined<'a>(l: impl Iterator<Item = &'a Value>) -> String { l.filter_map(Value::as_str).collect::<Vec<_>>().join(", ") }
 
-/// 빨강 → 노랑 → 초록 → 회색, 같은 색은 섹션 차례.
+/// Red → yellow → green → grey; within a colour by section.
 pub fn sorted(mut v: Vec<Value>) -> Vec<Value> {
     let at = |l: &[&str], x: &Value| l.iter().position(|s| x == s).unwrap_or(l.len());
     v.sort_by_key(|i| (at(&["red", "yellow", "green", "gray"], &i["level"]), at(&SECTIONS, &i["section"])));
@@ -40,7 +40,7 @@ pub fn bot(h: &Value) -> Vec<Value> {
     vec![it("bot", "bot", "Alerts · account watch", if good { "green" } else { "red" }, d.join(" · ")), it("errors_24h", "log", "Latest problem lines", err.0, err.1)]
 }
 
-/// 미관리 포지션 · 작업들.
+/// Unmanaged positions · jobs.
 pub fn fresh(f: &Value) -> Vec<Value> {
     let bad = joined(list(&f["unmanaged"]["bad"]));
     let (level, detail) = if let Some(e) = f["unmanaged"]["error"].as_str() { ("yellow", format!("could not check — {e}")) } else if bad.is_empty() { ("green", format!("all managed ({} engines)", f["unmanaged"]["n"])) } else { ("red", bad) };
@@ -68,14 +68,14 @@ pub fn wallets(w: &Value, now: f64, traded: bool) -> Vec<Value> {
     out
 }
 
-/// 엔진 하나 = 대조 줄과 가동 줄. why = 정지 사유.
+/// One engine = a parity line and a running line. why = reason of the halt.
 pub fn engine(name: &str, label: &str, status: &str, badge: &str, why: Option<&str>) -> [Value; 2] {
     let paused = status == "paused";
     [it(&format!("parity:{name}"), "parity", label, match badge { "bad" => "red", "stale" | "error" => "yellow", _ => "green" }, format!("parity {}", ko(&json!(badge)))),
      it(&format!("engine:{name}"), "engine", label, if paused { "yellow" } else { "green" }, if paused { format!("paused — {}", why.filter(|w| !w.is_empty()).unwrap_or("no reason")) } else { ko(&json!(status)).into() })]
 }
 
-/// 판단 장부의 마지막 판단. 미국 주식은 날짜(그날의 장)만 적힌다.
+/// The last judgement of a judgement ledger. For US stocks only the date (that day's session) is recorded.
 pub fn judge(name: &str, last: Option<&Value>, now: f64) -> Value {
     let (label, stale) = match name { "live_judge" => ("LLM decisions (coins)", 5.0 * 3600.0), "live_judge_us" => ("LLM decisions (US stocks)", 4.0 * DAY), "live_judge_pos" => ("LLM decisions (coins · position data)", 5.0 * 3600.0), _ => ("LLM decisions (coins · Bluesky)", 5.0 * 3600.0) };
     let key = format!("judge:{name}");
@@ -96,14 +96,14 @@ pub fn kimp(l: &Res<Option<Kimps>>) -> Value {
     it("kimp", "kimp", "Current kimp values", level, detail)
 }
 
-/// 데스크가 1분마다 쓰는 기록(data/exec_timing.json): 메모리 여유와 저하 엔진.
+/// The record the desk writes every minute (data/exec_timing.json): free memory and slowed engines.
 pub fn timing(t: &Value, now: f64) -> Vec<Value> {
     if let Some(e) = t["error"].as_str().filter(|_| t["available"] != true) { return vec![it("exec_timing", "engine", "Memory · degraded record", "yellow", e.into())] }
     if t["available"] != true { return vec![it("exec_timing", "engine", "Memory · degraded record", "gray", "no record file".into())] }
     if t["updated"].as_f64().is_none_or(|u| now - u > 300.0) { return vec![it("exec_timing", "engine", "Memory · degraded record", "yellow", "the record stopped (unchanged for over 5 min)".into())] }
     let mut out = vec![];
     if let (Some(a), Some(all)) = (t["mem"]["available_mb"].as_f64(), t["mem"]["total_mb"].as_f64().filter(|x| *x > 0.0)) {
-        let free = a / all;      // 바닥나면 컨테이너가 강제로 꺼진다
+        let free = a / all;      // when it runs out the container is killed
         out.push(it("mem", "bot", "Free memory", if free < 0.07 { "red" } else if free < 0.15 { "yellow" } else { "green" }, format!("{} / {} MB ({:.0}%)", comma(a, 0), comma(all, 0), free * 100.0)));
     } else { out.push(it("mem", "bot", "Free memory", "yellow", "not measured".into())) }
     if !t["degraded"].is_object() { out.push(it("degraded", "engine", "Degraded engines", "yellow", "could not check".into())); return out }
@@ -112,7 +112,7 @@ pub fn timing(t: &Value, now: f64) -> Vec<Value> {
     out
 }
 
-/// 시세 서비스의 /status·/venues → 요약. 운영 엔진의 봉·호가·현재가가 전부 여기서 온다.
+/// /status and /venues of the quote service → a summary. All bars, books and prices of the operating engines come from there.
 pub fn feed(rows: &Value, venues: &Value) -> Res<Value> {
     let rows = rows.as_array().filter(|_| venues.is_object()).ok_or("market data service: unknown answer")?;
     if rows.is_empty() { return Err("market data service: collects no bars at all".into()) }
@@ -142,7 +142,7 @@ pub fn marketdata(m: &Value) -> Value {
     it("marketdata", "market data", "Market data service", if m["ok"] == true && m["conflicts"] == 0 && m["rejected"] == 0 && differs.is_empty() && m["unchecked"] == 0 { "green" } else { "yellow" }, d)
 }
 
-/// 증거금 감시(1분마다 쓰는 파일). 5분 넘게 멈춤·판정 불가·청산까지 30% 미만 = 빨강.
+/// The margin watch (a file written every minute). Red = still for over 5 minutes, cannot be judged, or less than 30 % from liquidation.
 pub fn margin(m: &Value) -> Value {
     if m["available"] != true { return it("margin", "margin", "Margin watch", "yellow", m["error"].as_str().unwrap_or("no status file").into()) }
     if !m["venues"].is_object() { return it("margin", "margin", "Margin watch", "red", "the status file has no table of wallets".into()) }
@@ -160,8 +160,8 @@ pub fn margin(m: &Value) -> Value {
     it("margin", "margin", "Margin (distance to liquidation)", if red { "red" } else { "green" }, if bad.is_empty() { far } else { format!("unknown: {} · {far}", bad.join(", ")) })
 }
 
-// ── 신선도 ──
-/// 산출물의 나이(시간) → 판정. up = 켜진 지 몇 시간 — 막 켜진 기계에서는 아직 안 돈 것이 정상이다.
+// ── freshness ──
+/// Age of a product (hours) → verdict. up = hours since the start — on a machine just started, not having run yet is normal.
 pub fn verdict(age: Option<f64>, limit: f64, up: Option<f64>) -> &'static str {
     match age { Some(a) if up.is_none_or(|u| u >= limit) => if a > limit { "STALE" } else { "OK" }, _ => "UNKNOWN" }
 }

@@ -1,4 +1,4 @@
-//! SHA-256(FIPS 180-4) — manifest 의 파일 지문. 이것 하나 때문에 크레이트를 늘리지 않는다.
+//! SHA-256 (FIPS 180-4) — the file fingerprints of the manifest. Not worth one more crate.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -38,10 +38,10 @@ pub fn sha256(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod t {
-    /// FIPS 180-4 예 + 덧붙임이 한 묶음을 넘어가는 길이(55·56·64).
+    /// The FIPS 180-4 examples + the lengths where the padding spills into another block (55, 56, 64).
     #[test]
     fn known_digests() {
-        assert_eq!(super::sha256(&[b'a'; 56]), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");      // 덧붙임이 두 묶음이 되는 첫 길이
+        assert_eq!(super::sha256(&[b'a'; 56]), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");      // the first length whose padding needs a second block
         let a = |n| super::sha256(&vec![b'a'; n]);
         assert_eq!(super::sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

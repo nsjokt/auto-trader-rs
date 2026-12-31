@@ -1,19 +1,19 @@
-//! 관제판 칸의 계산(dashboard/board.py 의 같은 이름 칸). 봉·원장·상태 파일은 부르는 쪽이 읽어 넘기고, as_of 도 부르는 쪽이 붙인다. Err = 그 칸에 보일 까닭.
+//! Calculations of the board panels. The caller reads bars, ledger and state files and passes them in, and adds as_of too. Err = the reason to show in that panel.
 use super::round;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// 확정 봉의 (시작 ms, 종가), 오래된 것부터.
+/// (start ms, close) of closed bars, oldest first.
 pub type Closes = [(i64, f64)];
 
 const ER_TREND: f64 = 0.18;      // the same value as an engine's daily regime threshold (display only — the engine judges on its own)
 
-/// 이어진 봉끼리의 로그 수익률: 봉 시작 → 값.
+/// Log returns between consecutive bars: bar start → value.
 fn rets(b: &Closes, step: i64) -> BTreeMap<i64, f64> {
     b.windows(2).filter(|w| w[1].0 - w[0].0 == step && w[0].1 > 0.0 && w[1].1 > 0.0).map(|w| (w[1].0, (w[1].1 / w[0].1).ln())).collect()
 }
 
-/// 피어슨 상관. 한쪽이 움직이지 않았으면 0.
+/// Pearson correlation. 0 when one side did not move.
 fn cor(p: &[(f64, f64)]) -> f64 {
     let n = p.len() as f64;
     let (m, k) = (p.iter().map(|x| x.0).sum::<f64>() / n, p.iter().map(|x| x.1).sum::<f64>() / n);
@@ -22,7 +22,7 @@ fn cor(p: &[(f64, f64)]) -> f64 {
     if d > 0.0 { s(|a, b| a * b) / d } else { 0.0 }
 }
 
-/// 비트코인과 이더리움의 1분 움직임을 k 분 밀어 맞춘 상관. k > 0 = 비트코인이 k 분 먼저.
+/// Correlation of the 1-minute moves of Bitcoin and Ether, shifted by k minutes. k > 0 = Bitcoin moves k minutes first.
 pub fn leadlag(btc: &Closes, eth: &Closes) -> Value {
     let (x, y) = (rets(btc, 60_000), rets(eth, 60_000));
     let lags: Vec<Value> = (-5..=5).map(|k: i64| {
@@ -33,7 +33,7 @@ pub fn leadlag(btc: &Closes, eth: &Closes) -> Value {
     json!({"lags": lags, "n": n, "need": (n < 60).then_some(60)})
 }
 
-/// 한국 시각별로 한 시간에 평균 몇 % 움직였나(1시간봉).
+/// How many % an hour moved on average, by hour in Korean time (1h bars).
 pub fn hours(b: &Closes) -> Result<Value, String> {
     let r = rets(b, 3_600_000);
     if r.len() < 48 { return Err("collecting 1-hour bars".into()) }
@@ -45,7 +45,7 @@ pub fn hours(b: &Closes) -> Result<Value, String> {
     Ok(json!({"hours": by.iter().map(|(s, n)| (*n > 0).then(|| round(s / *n as f64, 3))).collect::<Vec<_>>(), "n": r.len()}))
 }
 
-/// 일봉 수익률의 상관 표. 모든 종목에 있는 날만 쓴다.
+/// Correlation table of daily returns. Only days that every symbol has.
 pub fn corr(coins: &[(&str, &Closes)]) -> Result<Value, String> {
     let s: Vec<BTreeMap<i64, f64>> = coins.iter().map(|c| c.1.iter().copied().collect()).collect();
     let days: Vec<i64> = s.first().into_iter().flat_map(|a| a.keys()).filter(|d| s.iter().all(|c| c.contains_key(d))).copied().collect();
@@ -56,13 +56,13 @@ pub fn corr(coins: &[(&str, &Closes)]) -> Result<Value, String> {
     Ok(json!({"coins": coins.iter().map(|c| c.0).collect::<Vec<_>>(), "days": days.len() - 1, "m": m}))
 }
 
-/// 움직인 거리 중 한 방향으로 나아간 몫(0~1).
+/// The part of the distance moved that went in one direction (0–1).
 fn efficiency(w: &[f64]) -> f64 {
     let path: f64 = w.windows(2).map(|x| (x[1] - x[0]).abs()).sum();
     if path > 0.0 { (w[w.len() - 1] - w[0]).abs() / path } else { 0.0 }
 }
 
-/// 최근 90일의 국면: 20일 효율이 문턱을 넘으면 1(오름)·−1(내림), 아니면 0(횡보).
+/// Regime of the last 90 days: when the 20-day efficiency is over the threshold 1 (up) or −1 (down), otherwise 0 (sideways).
 pub fn regime(b: &Closes) -> Result<Value, String> {
     let c: Vec<f64> = b.iter().map(|x| x.1).collect();
     if c.len() < 21 { return Err(format!("only {} daily bars", c.len())) }
@@ -73,19 +73,19 @@ pub fn regime(b: &Closes) -> Result<Value, String> {
     Ok(json!({"days": days, "threshold": ER_TREND}))
 }
 
-/// 마지막 값이 창의 평균에서 몇 표준편차인가(n 으로 나누는 표준편차).
+/// How many standard deviations the last value is from the mean of the window (deviation divided by n).
 fn zscore(w: &[f64]) -> f64 {
     let last = w[w.len() - 1];
-    if w.iter().all(|x| *x == last) { return 0.0 }      // 평균을 반올림한 찌꺼기를 나누면 ±1 이 나온다
+    if w.iter().all(|x| *x == last) { return 0.0 }      // dividing by the leftovers of a rounded mean would give ±1
     let m = w.iter().sum::<f64>() / w.len() as f64;
     (last - m) / (w.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / w.len() as f64).sqrt()
 }
 
-/// 그날 종가가 20일 평균에서 몇 표준편차인지로 나눈, 다음 날 오른 비율. 예측 모델이 아니라 지난 통계다.
+/// How often the next day rose, by how many standard deviations the close was from its 20-day mean. Past statistics, not a prediction model.
 pub fn upprob(b: &Closes) -> Result<Value, String> {
     let c: Vec<f64> = b.iter().map(|x| x.1).collect();
     if c.len() < 20 { return Err(format!("only {} daily bars", c.len())) }
-    let z: Vec<f64> = c.windows(20).map(zscore).collect();      // z[i] = c[i + 19] 의 자리
+    let z: Vec<f64> = c.windows(20).map(zscore).collect();      // z[i] belongs to c[i + 19]
     const EDGES: [f64; 9] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0];
     let bin = |v: f64| EDGES.iter().filter(|e| v >= **e).count();
     let mut n = [(0, 0); 10];
@@ -99,9 +99,9 @@ pub fn upprob(b: &Closes) -> Result<Value, String> {
     Ok(json!({"z": round(now, 2), "bin": bin(now), "bins": bins, "days": z.len(), "up": up(bin(now))}))
 }
 
-/// 모의매매 실현 손익(청산 순서)과, 같은 돈으로 다시 돌린 백테스트의 짝. trades = (청산 시각, 손익). parity = 대조 감시 결과(엔진 → {items}).
+/// Realized paper profit (in order of closing), and pairs with the backtest run again on the same money. trades = (time closed, profit). parity = results of the parity watch (engine → {items}).
 pub fn pnl(trades: &[(String, f64)], parity: &Value) -> Value {
-    let (mut s, mut peak, mut dd) = (0.0f64, 0.0f64, 0.0f64);      // 반올림 전 값으로 더한다
+    let (mut s, mut peak, mut dd) = (0.0f64, 0.0f64, 0.0f64);      // added up from values before rounding
     for (_, v) in trades { s += v; peak = peak.max(s); dd = dd.min(s - peak) }
     let mut pairs: Vec<Value> = vec![];
     for (eng, d) in parity.as_object().into_iter().flatten() {
@@ -109,7 +109,7 @@ pub fn pnl(trades: &[(String, f64)], parity: &Value) -> Value {
             let (a, r) = (&i["paper"], &i["replay"]);
             let (Some(at), Some(p), Some(q)) = (a["closed_at"].as_str().filter(|x| !x.is_empty()), a["pnl_usd"].as_f64(), r["pnl_usd"].as_f64()) else { continue };
             let (Some(size), Some(base)) = (a["size_usd"].as_f64().filter(|x| *x != 0.0), r["size_usd"].as_f64().filter(|x| *x != 0.0)) else { continue };
-            pairs.push(json!({"engine": eng, "symbol": i["symbol"], "at": at, "paper": round(p, 2), "replay": round(q / base * size, 2)}));      // 다시 돌린 쪽은 진입 금액이 조금 다르다 → 수익률 × 실제 금액
+            pairs.push(json!({"engine": eng, "symbol": i["symbol"], "at": at, "paper": round(p, 2), "replay": round(q / base * size, 2)}));      // the run-again side enters with slightly other amounts → return × the real amount
         }
     }
     pairs.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
@@ -117,12 +117,12 @@ pub fn pnl(trades: &[(String, f64)], parity: &Value) -> Value {
     json!({"since": "2026-11-21T00:00:00Z", "trades": t, "total": round(s, 2), "max_dd": round(dd, 2), "pairs": pairs})
 }
 
-/// 지난 거래의 손익으로 만든 부챗살. 거래가 20건보다 적으면 말하지 않는다.
+/// The fan made from the profits of past trades. With fewer than 20 trades it says nothing.
 pub fn montecarlo(v: &[f64]) -> Value {
     if v.len() < 20 { json!({"n": v.len(), "need": 20}) } else { simulate(v, 1000, 1) }
 }
 
-/// 지난 거래를 무작위로 다시 뽑아 같은 건수만큼 더 했을 때(씨앗 고정 = 새로고침해도 같은 그림).
+/// What the same number of further trades would give, drawn at random from the past ones (fixed seed = the same picture after a refresh).
 pub fn simulate(v: &[f64], paths: usize, seed: u64) -> Value {
     let (mut x, n) = (seed, v.len());
     let mut pick = || {      // splitmix64
@@ -138,39 +138,39 @@ pub fn simulate(v: &[f64], paths: usize, seed: u64) -> Value {
         "loss_pct": round(steps[n].iter().filter(|x| **x < 0.0).count() as f64 / paths as f64 * 100.0, 1)})
 }
 
-/// 시세 칸의 한 종목: 지금가, 마지막 확정 일봉 대비 %, 작은 선.
+/// One symbol of the quotes panel: price now, % against the last closed daily bar, a small line.
 pub fn quote(daily: &Closes, px: f64) -> Result<Value, String> {
     let last = daily.last().filter(|x| x.1 > 0.0).ok_or("no daily bars")?.1;
     Ok(json!({"px": px, "chg": round((px / last - 1.0) * 100.0, 2), "line": daily.iter().map(|x| x.1).chain([px]).collect::<Vec<_>>()}))
 }
 
-/// 전략 하나의 마지막 판단에서 비교한 값(상태 파일의 why)을 종목별로 묶어, 조건을 많이 채운 넷만. (종목 수, 줄들)
+/// The values one strategy compared in its last decision (`why` of the state file), grouped by symbol, only the four that meet most conditions. (number of symbols, rows)
 pub fn why(conds: &Value) -> (usize, Vec<Value>) {
     let mut who: Vec<(&Value, Vec<&Value>)> = vec![];
     for c in conds.as_array().into_iter().flatten() {
         match who.iter_mut().find(|w| w.0 == &c["who"]) { Some(w) => w.1.push(c), None => who.push((&c["who"], vec![c])) }
     }
     let mut rows: Vec<(usize, usize, Value)> = who.iter().map(|(k, v)| {
-        let met = [1, -1].map(|s| v.iter().filter(|c| c["side"] == s || c["side"] == 2).count()).into_iter().max().unwrap_or(0);      // side 2 = 어느 쪽에도 맞음
+        let met = [1, -1].map(|s| v.iter().filter(|c| c["side"] == s || c["side"] == 2).count()).into_iter().max().unwrap_or(0);      // side 2 = fits either side
         let conds: Vec<Value> = v.iter().map(|c| json!({"what": c["what"], "v": c["v"], "line": c["line"], "side": c["side"]})).collect();
         (met, v.len(), json!({"who": k, "met": met, "n": v.len(), "conds": conds}))
     }).collect();
-    rows.sort_by(|a, b| (b.0 * a.1).cmp(&(a.0 * b.1)).then(b.0.cmp(&a.0)));      // 채운 몫, 같으면 채운 수
+    rows.sort_by(|a, b| (b.0 * a.1).cmp(&(a.0 * b.1)).then(b.0.cmp(&a.0)));      // the share met; when equal, the number met
     (rows.len(), rows.into_iter().take(4).map(|r| r.2).collect())
 }
 
-/// 주식 모의 지갑 하나. state = 상태 파일(아직 없으면 Null), 못 읽었으면 그 까닭.
+/// One stock paper wallet. state = the state file (Null when there is none yet), or why it could not be read.
 pub struct Wallet<'a> { pub label: &'a str, pub state: Result<Value, String> }
 
-/// 지금 보유한 (종목, 산 금액, 평균 단가). 평균 단가 = 마지막으로 다 판 뒤의 매수만.
+/// Holdings now: (symbol, amount bought, average price). Average price = only buys since everything was last sold.
 fn held(state: &Value) -> Vec<(&String, Option<(f64, f64)>)> {
-    let mut lots: BTreeMap<&str, (f64, f64)> = BTreeMap::new();      // 종목 → (수량, 산 금액)
+    let mut lots: BTreeMap<&str, (f64, f64)> = BTreeMap::new();      // symbol → (quantity, amount bought)
     for t in state["trades"].as_array().into_iter().flatten() {
         let (Some(tk), px, d) = (t["ticker"].as_str(), t["price"].as_f64().unwrap_or(0.0), t["delta_usd"].as_f64().unwrap_or(0.0)) else { continue };
         if px <= 0.0 { continue }
         let (q, cost) = lots.get(tk).copied().unwrap_or((0.0, 0.0));
         let left = q + d / px;
-        // shortcut: 남은 수량이 1% 미만이면 다 판 것으로 본다(리밸런싱 비용 때문에 꼭 0 이 되지 않는다)
+        // shortcut: less than 1 % left counts as all sold (because of rebalancing costs it is never exactly 0)
         lots.insert(tk, if d > 0.0 { (left, cost + d) } else if left <= q * 0.01 { (0.0, 0.0) } else { (left, cost * left / q) });
     }
     state["shares"].as_object().into_iter().flatten().filter_map(|(tk, n)| {
@@ -180,17 +180,17 @@ fn held(state: &Value) -> Vec<(&String, Option<(f64, f64)>)> {
     }).collect()
 }
 
-/// 열린 보유(코인 원장 + 주식 모의 지갑)와 비중. 못 읽은 지갑은 unread 에 까닭을 싣고 비중은 비운다(말없이 빼면 '보유 없음'이 된다). noted = 보유는 읽었는데 종가가 없어 산 값으로 적은 것.
-/// coin_usd = 코인 자본, coin = 코인 보유 [{symbol, engine, usd}], px = 주식 종목 → 마지막 종가, unread = 지갑 목록을 못 읽은 까닭(있으면).
+/// Open holdings (coin ledger + stock paper wallets) and their weights. For a wallet that could not be read the reason goes to unread and weights stay empty (left out in silence it would read as 'nothing held'). noted = the holding was read but there is no close, so the price paid is shown.
+/// coin_usd = coin capital, coin = coin holdings [{symbol, engine, usd}], px = stock → last close, unread = why the list of wallets could not be read (if so).
 pub fn positions(coin_usd: f64, coin: Vec<Value>, wallets: &[Wallet], px: &BTreeMap<String, Result<f64, String>>, mut unread: Vec<String>) -> Value {
     let (mut eq, mut noted, mut total) = (vec![], vec![], coin_usd);
     for w in wallets {
         let st = match &w.state { Ok(s) => s, Err(e) => { unread.push(format!("{} — {e}", w.label)); continue } };
-        total += st["equity_curve"].as_array().and_then(|c| c.last()?[1].as_f64()).or(st["initial_capital"].as_f64()).unwrap_or(0.0);      // 0 = 아직 지갑이 없는 전략
-        let mut lost: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();      // 까닭 → 종목
+        total += st["equity_curve"].as_array().and_then(|c| c.last()?[1].as_f64()).or(st["initial_capital"].as_f64()).unwrap_or(0.0);      // 0 = a strategy without a wallet yet
+        let mut lost: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();      // reason → symbols
         for (tk, lot) in held(st) {
             let p = px.get(tk).map_or(Err("no close"), |p| p.as_ref().copied().map_err(String::as_str)).map_err(|e| lost.entry(e).or_default().insert(tk.as_str())).ok();      // the reason is in lost
-            let pnl = p.zip(lot).map(|(p, (size, entry))| round(round((p / entry - 1.0) * 100.0, 2) / 100.0 * size, 2));      // 화면에 함께 나오는 %(소수 둘째 자리)와 맞는 금액
+            let pnl = p.zip(lot).map(|(p, (size, entry))| round(round((p / entry - 1.0) * 100.0, 2) / 100.0 * size, 2));      // an amount that matches the % shown beside it (two decimals)
             if lot.is_none() { unread.push(format!("{} — no record of buying {tk}", w.label)) }      // a holding of unknown size is not counted as $0
             eq.push(json!({"symbol": tk, "engine": w.label, "side": "long", "usd": lot.map(|l| round(l.0 + pnl.unwrap_or(0.0), 2)), "pnl": pnl}));
         }

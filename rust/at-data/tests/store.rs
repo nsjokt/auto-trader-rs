@@ -1,4 +1,4 @@
-//! 저장소 쓰기 — 더하기만·관문·잠금·합치기, 그리고 쓰는 도중에 죽거나 디스크가 찬 뒤.
+//! Writing to the store — only adding, gate, locking, merging, and what follows a death in mid-write or a full disk.
 use at_data::store::*;
 use at_runtime::store::BarStore;
 use std::path::{Path, PathBuf};
@@ -20,31 +20,31 @@ fn add(w: &mut Writer, ts: &[i64]) -> Added { w.append(&ser(), rows(ts), 0.01, N
 fn day0(root: &Path) -> PathBuf { root.join("binance/spot/BTC/1h/day/1970-01-01.parquet") }
 fn manifest(root: &Path) -> serde_json::Value { serde_json::from_slice(&std::fs::read(root.join("binance/spot/BTC/1h/manifest.json")).unwrap()).unwrap() }
 #[test]
-fn the_engine_and_the_collector_wait_equally_after_a_close() {      // 다르면 빠른 쪽이 굳지 않은 봉을 쓰거나 느린 쪽을 헛되이 기다린다(12-27 결정 25)
+fn the_engine_and_the_collector_wait_equally_after_a_close() {      // if they differed, the faster would use a bar that is not final or wait for the slower in vain (12-27 decision 25)
     let c = at_runtime::yaml::config(&std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config.yaml")).unwrap();
     assert_eq!(c["tick_engine"]["bar_close_delay_sec"].as_f64(), Some(at_data::store::GRACE_MS as f64 / 1e3));
 }
-/// 거래소가 고친 값(충돌로 거절됨)이 다음 봉의 기준이 되지 않고, 빈 칸을 메우는 봉은 양쪽 저장된 봉과 견준다.
+/// A value the exchange revised (refused as a conflict) does not become the reference for the next bar, and a bar filling a hole is compared with the stored bars on both sides.
 #[test]
 fn a_jump_is_measured_against_the_stored_neighbours() {
     let mut w = Store { root: dir("neighbor") }.writer().unwrap();
     let mut put = |r: &[(i64, f64)]| { let a = w.append(&ser(), r.iter().map(|x| row(x.0, x.1)).collect(), 0.01, NOW).unwrap(); (a.added, a.conflicts, a.rejected) };
     assert_eq!(put(&[(0, 100.0)]), (1, 0, 0));
-    assert_eq!(put(&[(0, 10.0), (H, 10.5)]), (0, 1, 1));             // 저장된 100 에서 -89.5%
-    assert_eq!(put(&[(0, 10.0), (H, 100.0)]), (1, 0, 0));            // 저장된 100 과 같다
+    assert_eq!(put(&[(0, 10.0), (H, 10.5)]), (0, 1, 1));             // -89.5 % from the stored 100
+    assert_eq!(put(&[(0, 10.0), (H, 100.0)]), (1, 0, 0));            // same as the stored 100
     assert_eq!(put(&[(3 * H, 100.0), (2 * D, 100.0), (2 * D + 2 * H, 20.0 * 100.0)]), (0, 0, 3));
     assert_eq!(put(&[(3 * H, 100.0), (2 * D, 100.0)]), (2, 0, 0));
-    assert_eq!(put(&[(2 * H, 500.0)]), (0, 0, 1));                   // 같은 날의 빈 칸
-    assert_eq!(put(&[(2 * H, 185.0 / 2.0 + 90.0)]), (0, 0, 1));      // 앞 봉에서 +82%
-    assert_eq!(put(&[(2 * H, 55.0)]), (0, 0, 1));                    // 앞에서 -45% 뿐이지만 뒤 봉까지 +82%
-    assert_eq!(put(&[(D, 500.0)]), (0, 0, 1));                       // 앞뒤 봉이 다른 날의 파일에 있다
+    assert_eq!(put(&[(2 * H, 500.0)]), (0, 0, 1));                   // a hole in the same day
+    assert_eq!(put(&[(2 * H, 185.0 / 2.0 + 90.0)]), (0, 0, 1));      // +82 % from the bar before
+    assert_eq!(put(&[(2 * H, 55.0)]), (0, 0, 1));                    // only -45 % from the bar before, but +82 % to the one after
+    assert_eq!(put(&[(D, 500.0)]), (0, 0, 1));                       // the neighbours are in the files of other days
     assert_eq!(put(&[(D, 55.0)]), (0, 0, 1));
     assert_eq!(put(&[(2 * H, 101.0), (D, 102.0)]), (2, 0, 0));
-    assert_eq!(put(&[(23 * H, 56.0), (2 * D + H, 100.0)]), (0, 0, 2));      // 새 봉 둘 사이에 이미 저장된 날(D)이 있다
+    assert_eq!(put(&[(23 * H, 56.0), (2 * D + H, 100.0)]), (0, 0, 2));      // a day already stored (D) lies between the two new bars
     assert!(w.read(&ser()).unwrap().iter().all(|r| r.flag == 0));
 }
 
-/// 지금 못 읽을 뿐인 파일은 깨진 것이 아니다. 진짜 깨진 날은 그 뒤 열린 날까지 다시 받게 한다.
+/// A file that merely cannot be read now is not broken. A truly broken day is fetched again, with the open days after it.
 #[cfg(unix)]
 #[test]
 fn an_unreadable_day_is_kept_and_a_broken_middle_day_is_fetched_again() {
@@ -57,12 +57,12 @@ fn an_unreadable_day_is_kept_and_a_broken_middle_day_is_fetched_again() {
     std::fs::set_permissions(day0(&d), std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(r.is_err() && times(&w) == [22 * H, 23 * H, D, D + H], "{r:?}");
     std::fs::write(day0(&d), b"PAR1").unwrap();
-    assert_eq!((w.recover(&ser()), w.last(&ser()).unwrap()), (Ok(2), None));      // 뒷날만 남으면 앞 날은 영영 다시 오지 않는다
+    assert_eq!((w.recover(&ser()), w.last(&ser()).unwrap()), (Ok(2), None));      // if only the later day stayed, the earlier one would never come again
     add(&mut w, &[22 * H, 23 * H, D, D + H]);
     assert_eq!((times(&w), w.recover(&ser())), (vec![22 * H, 23 * H, D, D + H], Ok(0)));
 }
 
-/// manifest 를 못 쓰게 한다 = 봉 파일을 쓴 바로 뒤에 죽은 것과 같은 상태가 남는다.
+/// Makes the manifest unwritable = leaves the same state as a death right after writing the bar file.
 fn no_manifest<T>(root: &Path, f: impl FnOnce() -> T) -> T {
     let b = root.join("binance/spot/BTC/1h/manifest.json.tmp");
     std::fs::create_dir_all(&b).unwrap();
@@ -77,11 +77,11 @@ fn stored_bars_are_never_overwritten() {
     let mut w = Store { root: d.clone() }.writer().unwrap();
     assert_eq!(add(&mut w, &[H, 0]), Added { added: 2, ..Default::default() });
     assert_eq!(add(&mut w, &[H, 2 * H]), Added { added: 1, same: 1, ..Default::default() });
-    let mut near = row(0, 100.01);                                   // 1틱·거래량 0.1% 안 = 같은 봉
+    let mut near = row(0, 100.01);                                   // within 1 tick and 0.1 % of volume = the same bar
     (near.high, near.low, near.base_vol) = (101.0, 99.0, 1.001);
     assert_eq!(w.append(&ser(), vec![near], 0.01, NOW).unwrap().same, 1);
     let mut vol = row(0, 100.0);
-    vol.base_vol = 10.0;                                             // OKX 계약 수처럼 단위가 다른 거래량은 다른 봉
+    vol.base_vol = 10.0;                                             // a volume in other units, such as OKX contracts, is a different bar
     for x in [row(0, 100.02), vol] { assert_eq!(w.append(&ser(), vec![x], 0.01, NOW).unwrap(), Added { conflicts: 1, ..Default::default() }) }
     assert_eq!(w.read(&ser()).unwrap()[0], row(0, 100.0));
     let c = w.lines("conflicts.jsonl").unwrap();
@@ -90,7 +90,7 @@ fn stored_bars_are_never_overwritten() {
     assert_eq!(w.last(&ser()).unwrap().unwrap().open_time, 2 * H);
 }
 
-/// 매시간 다시 확인할 때마다 같은 충돌이 또 쌓이지 않는다 — 프로그램을 다시 켜도. 값이 또 달라지면 새로 적는다.
+/// The hourly re-check does not pile up the same conflict again — not even after a restart. If the value changes again it is written anew.
 #[test]
 fn the_same_conflict_is_written_and_counted_once() {
     let d = dir("once");
@@ -101,12 +101,12 @@ fn the_same_conflict_is_written_and_counted_once() {
     drop(w);
     let mut w = Store { root: d.clone() }.writer().unwrap();
     assert_eq!(ask(&mut w, row(0, 105.0)), 0);
-    assert_eq!((ask(&mut w, row(0, 106.0)), ask(&mut w, row(H, 105.0)), ask(&mut w, row(0, 105.0))), (1, 1, 0));      // 다른 값 · 다른 봉 · 처음 값으로 되돌아옴
+    assert_eq!((ask(&mut w, row(0, 106.0)), ask(&mut w, row(H, 105.0)), ask(&mut w, row(0, 105.0))), (1, 1, 0));      // another value · another bar · back to the first value
     let other = Series::new("okx", "spot", "BTC", "1h").unwrap();
     w.append(&other, rows(&[0]), 0.01, NOW).unwrap();
-    assert_eq!(w.append(&other, vec![row(0, 105.0)], 0.01, NOW).unwrap().conflicts, 1);                               // 다른 시리즈
+    assert_eq!(w.append(&other, vec![row(0, 105.0)], 0.01, NOW).unwrap().conflicts, 1);                               // another series
     assert_eq!(w.lines("conflicts.jsonl").unwrap().len(), 4);
-    assert_eq!(w.read(&ser()).unwrap(), rows(&[0, H]));                                                               // 저장값은 그대로
+    assert_eq!(w.read(&ser()).unwrap(), rows(&[0, H]));                                                               // the stored value stays
 }
 
 #[test]
@@ -115,25 +115,25 @@ fn past_days_lock_and_past_months_become_one_file() {
     let mut w = Store { root: d.clone() }.writer().unwrap();
     add(&mut w, &[0, H, 30 * D, 31 * D - H]);
     let before = w.read(&ser()).unwrap();
-    assert_eq!(w.settle(&ser(), 31 * D).unwrap(), 1);                // 마지막 봉이 1월을 다 채웠다
+    assert_eq!(w.settle(&ser(), 31 * D).unwrap(), 1);                // the last bar completed January
     let m = manifest(&d);
     assert_eq!(m["files"].as_object().unwrap().keys().collect::<Vec<_>>(), ["month/1970-01.parquet"]);
     assert_eq!((m["files"]["month/1970-01.parquet"]["rows"].as_i64(), m["retired"].as_object().unwrap().len()), (Some(4), 2));
     assert_eq!(w.read(&ser()).unwrap(), before);
-    assert_eq!(add(&mut w, &[5 * H]), Added { locked: 1, ..Default::default() });      // 합친 달
+    assert_eq!(add(&mut w, &[5 * H]), Added { locked: 1, ..Default::default() });      // a merged month
     assert_eq!(add(&mut w, &[31 * D]).added, 1);
     assert_eq!((w.gc(&ser(), 38 * D - 1).unwrap(), w.gc(&ser(), 38 * D).unwrap()), (0, 2));
     assert!(!day0(&d).exists());
     assert_eq!(times(&w), [0, H, 30 * D, 31 * D - H, 31 * D]);
 }
 
-/// 날짜만 보고 잠그면 자정에 걸친 지연·재시작 때 그날 남은 봉이 영영 못 들어온다.
+/// Locked by date alone, a delay or restart across midnight would keep the rest of that day's bars out for good.
 #[test]
 fn a_day_stays_open_until_its_last_bar_is_stored() {
     let d = dir("open");
     let mut w = Store { root: d.clone() }.writer().unwrap();
     add(&mut w, &[21 * H, 22 * H]);
-    w.settle(&ser(), D + H).unwrap();                                // 이튿날 01시, 23시 봉이 아직 안 왔다
+    w.settle(&ser(), D + H).unwrap();                                // 01 h of the next day, the 23 h bar has not come yet
     assert_eq!(add(&mut w, &[23 * H]).added, 1);
     w.settle(&ser(), D + H).unwrap();
     assert_eq!(add(&mut w, &[20 * H]).locked, 1);
@@ -155,14 +155,14 @@ fn the_gate_stores_only_closed_well_formed_bars() {
         let a = w.append(&ser(), vec![r, row(2 * H, 100.0)], 0.01, NOW).unwrap();
         assert!(a.rejected == 2 && a.added == 0 && a.why.contains(why), "{a:?}");
     }
-    let a = w.append(&ser(), rows(&[H]), 0.01, 2 * H + 2_999).unwrap();                         // 마감 + 3초 전
+    let a = w.append(&ser(), rows(&[H]), 0.01, 2 * H + 2_999).unwrap();                         // before close + 3 s
     assert!(a.why.contains("not closed yet"), "{a:?}");
     assert_eq!(w.append(&ser(), rows(&[H]), 0.01, 2 * H + 8_000).unwrap().added, 1);
     let mut z = row(2 * H, 100.0);
-    z.base_vol = 0.0;                                                                           // 거래 없는 봉은 진짜 봉이다
+    z.base_vol = 0.0;                                                                           // a bar without trades is a real bar
     assert_eq!(w.append(&ser(), vec![z, row(3 * H, 131.0)], 0.01, NOW).unwrap().added, 2);
-    assert_eq!(w.read(&ser()).unwrap().iter().map(|r| r.flag).collect::<Vec<_>>(), [0, 0, 0, 1]);      // 30% 넘으면 경고 표시
-    assert_eq!(w.append(&ser(), vec![row(H, f64::NAN)], 0.01, NOW).unwrap().conflicts, 1);      // 이미 있는 봉에는 관문이 아니라 대조
+    assert_eq!(w.read(&ser()).unwrap().iter().map(|r| r.flag).collect::<Vec<_>>(), [0, 0, 0, 1]);      // over 30 % gets a warning mark
+    assert_eq!(w.append(&ser(), vec![row(H, f64::NAN)], 0.01, NOW).unwrap().conflicts, 1);      // a bar that is already there is compared, not gated
 }
 
 #[test]
@@ -172,10 +172,10 @@ fn a_real_jump_is_stored_only_after_a_person_approves_that_bar() {
     add(&mut w, &[0]);
     let two = || vec![row(H, 200.0), row(2 * H, 20.0)];
     assert_eq!(w.append(&ser(), two(), 0.01, NOW).unwrap().rejected, 2);
-    std::fs::write(d.join("approved_outliers.jsonl"), "{\"series\": \"binance/sp").unwrap();       // 쓰다 끊긴 줄
+    std::fs::write(d.join("approved_outliers.jsonl"), "{\"series\": \"binance/sp").unwrap();       // a line cut off in mid-write
     assert!(w.approve(&ser(), H + 1, "x").is_err() && w.approve(&ser(), i64::MAX / H * H, "x").is_err());
     w.approve(&ser(), H, "checked against the exchange's original").unwrap();
-    assert_eq!(w.append(&ser(), two(), 0.01, NOW).unwrap().rejected, 2);                           // 승인 안 한 봉이 섞이면 그대로 격리
+    assert_eq!(w.append(&ser(), two(), 0.01, NOW).unwrap().rejected, 2);                           // with an unapproved bar among them all stay quarantined
     assert_eq!(w.append(&ser(), vec![row(H, 200.0)], 0.01, NOW).unwrap().added, 1);
     assert_eq!(w.last(&ser()).unwrap().unwrap().flag, 1);
 }
@@ -208,7 +208,7 @@ fn a_day_file_newer_than_the_manifest_is_adopted() {
     }
 }
 
-/// 반대로 manifest 는 있는데 봉 파일이 없거나 깨짐 — 그 날만 다시 받게 하고 나머지는 그대로 읽힌다.
+/// The other way round: the manifest is there but a bar file is missing or broken — only that day is fetched again and the rest reads as before.
 #[test]
 fn a_lost_or_broken_open_day_is_fetched_again() {
     let other_day = |d: &Path| {
@@ -232,7 +232,7 @@ fn a_lost_or_broken_open_day_is_fetched_again() {
     }
 }
 
-/// 디스크 가득 = 새 파일을 끝까지 못 씀. 옛 파일·manifest 는 그대로고, 자리가 나면 이어서 쓴다.
+/// Disk full = a new file cannot be written to the end. The old file and the manifest stay, and writing goes on once there is room.
 #[test]
 fn a_failed_write_keeps_the_old_file() {
     let d = dir("full");
@@ -254,19 +254,19 @@ fn corrections_apply_on_read_and_survive_a_torn_line() {
     let mut w = Store { root: d.clone() }.writer().unwrap();
     add(&mut w, &[0, H, 2 * H]);
     let one = |k: &str, v: f64| serde_json::json!({ k: v }).as_object().cloned();
-    std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"okx/spot/ETH/1h\", \"open_ti").unwrap();      // 다른 시리즈의 정정을 쓰다 끊긴 줄
+    std::fs::write(d.join("corrections.jsonl"), "{\"series\": \"okx/spot/ETH/1h\", \"open_ti").unwrap();      // a line cut off while writing another series' correction
     w.correct(&ser(), H, one("close", 99.0), "correction by the exchange", "x").unwrap();
     w.correct(&ser(), 2 * H, None, "fake bar during maintenance", "y").unwrap();
     let r = w.read(&ser()).unwrap();
     assert_eq!((r.len(), r[1].close, r[1].open, r[1].flag, r[0].flag), (2, 99.0, 100.0, CORRECTED, 0));
-    assert_eq!(read_file(&day0(&d)).unwrap().len(), 3);                                             // 저장된 것은 그대로
+    assert_eq!(read_file(&day0(&d)).unwrap().len(), 3);                                             // what is stored stays
     assert!(w.correct(&ser(), 0, None, "", "z").is_err());
     w.correct(&ser(), 7 * H, one("close", 99.0), "a bar that was not there", "z").unwrap();
-    assert!(w.read(&ser()).unwrap_err().contains("no open"));                                      // 모르는 값을 지어내지 않는다
+    assert!(w.read(&ser()).unwrap_err().contains("no open"));                                      // it does not make up a value it does not know
     std::fs::remove_file(d.join("corrections.jsonl")).unwrap();
     std::fs::create_dir(d.join("corrections.jsonl")).unwrap();
-    assert!(w.read(&ser()).is_err());                                // 파일을 못 읽는 것은 정정이 없는 것이 아니다
-    // 다른 기록에서 끊긴 줄 뒤에 이어 써도 새 줄은 온전하다
+    assert!(w.read(&ser()).is_err());                                // a file that cannot be read does not mean there are no corrections
+    // Written after a cut-off line of another record, the new line is still whole
     std::fs::write(d.join("repairs.jsonl"), "{\"a\": 1}\n{\"b\"").unwrap();
     assert!(no_manifest(&d, || w.append(&ser(), rows(&[3 * H]), 0.01, NOW)).is_err());
     w.recover(&ser()).unwrap();
@@ -282,7 +282,7 @@ fn hold_lock() {
     std::thread::sleep(std::time::Duration::from_secs(60));
 }
 
-/// 쓰는 프로세스는 하나. 죽은 프로세스가 남긴 .writer.lock 파일은 막지 않는다.
+/// One writing process. A .writer.lock file left by a dead process does not block.
 #[test]
 fn one_writer_and_a_dead_writer_leaves_no_lock() {
     use std::io::BufRead;
@@ -301,7 +301,7 @@ fn one_writer_and_a_dead_writer_leaves_no_lock() {
     assert!(s.writer().is_ok());
 }
 
-/// 매매 봇이 읽는 길(at-runtime)과 pandas 가 쓰던 열·압축 그대로.
+/// The way the trading bot reads (at-runtime) and the same columns and compression pandas used.
 #[test]
 fn files_look_like_the_ones_the_bot_already_reads() {
     use parquet::file::reader::{FileReader, SerializedFileReader};
@@ -310,13 +310,13 @@ fn files_look_like_the_ones_the_bot_already_reads() {
     let mut q = row(H, 100.5);
     q.quote_vol = Some(3.0);
     w.append(&ser(), vec![row(0, 100.0), q.clone()], 0.01, NOW).unwrap();
-    assert_eq!(w.read(&ser()).unwrap(), [row(0, 100.0), q]);                                       // 거래대금 없음은 0 이 아니라 없음
+    assert_eq!(w.read(&ser()).unwrap(), [row(0, 100.0), q]);                                       // no quote volume is none, not 0
     let f = SerializedFileReader::new(std::fs::File::open(day0(&d)).unwrap()).unwrap();
     let mut cols = vec![];
     for c in f.metadata().row_group(0).columns() { cols.push(format!("{} {:?} {:?} {:?}", c.column_descr().name(), c.column_type(), c.compression(), c.column_descr().self_type().get_basic_info().repetition())) }
     let want = ["open_time INT64", "open DOUBLE", "high DOUBLE", "low DOUBLE", "close DOUBLE", "base_vol DOUBLE", "quote_vol DOUBLE", "source BYTE_ARRAY", "ingested_at INT64", "gate_version INT32", "flag INT32"].map(|x| format!("{x} SNAPPY OPTIONAL"));
     assert_eq!(cols, want);
-    // 값이 빈 봉은 0 으로 읽지 않는다
+    // A bar with missing values is not read as 0
     use arrow_array::*;
     let (i, x, n): (ArrayRef, ArrayRef, ArrayRef) = (std::sync::Arc::new(Int64Array::from(vec![0])), std::sync::Arc::new(Float64Array::from(vec![1.0])), std::sync::Arc::new(Float64Array::from(vec![None::<f64>])));
     let (s, g, u): (ArrayRef, ArrayRef, ArrayRef) = (std::sync::Arc::new(StringArray::from(vec!["rest"])), std::sync::Arc::new(UInt16Array::from(vec![1])), std::sync::Arc::new(UInt32Array::from(vec![0])));
@@ -340,7 +340,7 @@ fn series_names_cannot_leave_the_store() {
     assert!(Series::new("us", "equity", "BRK-B", "1d").is_ok());
 }
 
-/// 한 번 대조용(평소엔 안 돈다): AT_SRC = 운영 저장소 사본, AT_DST = 다시 쓸 폴더, AT_SERIES = 쉼표로 이은 시리즈. 매매 봇이 읽는 길로도 두 저장소를 견준다.
+/// For a one-time comparison (normally not run): AT_SRC = a copy of the operating store, AT_DST = folder to write to, AT_SERIES = series joined by commas. The two stores are also compared the way the trading bot reads them.
 #[test]
 #[ignore = "needs the copy of the operating store"]
 fn rewrite_a_copy_of_the_live_store() {
@@ -363,7 +363,7 @@ fn rewrite_a_copy_of_the_live_store() {
     }
 }
 
-/// 진짜로 가득 찬 디스크(평소엔 안 돈다): AT_SMALL = 몇 MB 짜리 볼륨. 쓰기가 실패해도 그때까지 저장된 봉은 모두 읽히고, 자리가 나면 이어서 쓴다.
+/// A disk that is really full (normally not run): AT_SMALL = a volume of a few MB. When a write fails, every bar stored so far still reads, and writing goes on once there is room.
 #[test]
 #[ignore = "needs a small volume"]
 fn a_really_full_disk() {
@@ -372,7 +372,7 @@ fn a_really_full_disk() {
     let fill = d.join("fill");
     let day = |k: i64| -> Vec<Row> { (0..24).map(|h| row(k * D + h * H, 100.0 + (k * 24 + h) as f64 * 1e-7)).collect() };
     w.append(&ser(), day(0), 0.0, NOW).unwrap();
-    let mut size = 1 << 20;                                          // 남은 자리를 4KB 까지 채운다
+    let mut size = 1 << 20;                                          // fills what is left, down to 4 KB
     let mut f = std::fs::File::create(&fill).unwrap();
     while size >= 4096 { if std::io::Write::write_all(&mut f, &vec![1u8; size]).is_err() || f.sync_all().is_err() { size /= 2 } }
     let mut k = 1;

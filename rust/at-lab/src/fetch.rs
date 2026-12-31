@@ -1,5 +1,5 @@
-//! TradingView 공개 스크립트 페이지에 실린 Pine 소스 받기. 페이지 한 장만 묻는다.
-//! 소스가 페이지에 없으면 '못 받음' 이다 — 뒤쪽 주소(pine-facade)는 robots.txt 가 누구에게나 닫아 두었으므로 부르지 않는다.
+//! Gets the Pine source shown on a public TradingView script page. Asks for that one page only.
+//! When the source is not on the page it is 'not received' — the address behind it (pine-facade) is closed to everyone by robots.txt, so it is not called.
 use crate::Res;
 use at_jobs::web::Get;
 use std::collections::BTreeSet;
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const MARK: &str = "@version=";
 
-/// 스크립트 페이지 주소 → 'AbCd1234-Some-Name'. 다른 사이트·다른 페이지는 거부.
+/// Address of a script page → 'AbCd1234-Some-Name'. Other sites and other pages are refused.
 pub fn slug(url: &str) -> Res<String> {
     let bad = || format!("{url}: not the address of a TradingView script page (https://www.tradingview.com/script/…)");
     let (host, path) = url.strip_prefix("https://").and_then(|r| r.split_once('/')).ok_or_else(bad)?;
@@ -17,23 +17,23 @@ pub fn slug(url: &str) -> Res<String> {
     Ok(s.into())
 }
 
-/// i 를 감싼 큰따옴표 문자열을 푼 것. 따옴표 앞의 \ 가 짝수면 진짜 따옴표다.
+/// The double-quoted string around i, unescaped. A quote with an even number of \ before it is a real one.
 fn unquote(t: &str, i: usize) -> Option<String> {
     let real = |q: &usize| t[..*q].bytes().rev().take_while(|c| *c == b'\\').count() % 2 == 0;
     let a = t[..i].rmatch_indices('"').map(|x| x.0).find(real)?;
     let z = t[i..].match_indices('"').map(|x| i + x.0).find(real)?;
     serde_json::from_str(&t[a..=z]).ok()
 }
-/// 글 전체가 스크립트인가: 판 표시 줄까지는 주석뿐이고, 뒤에 선언이 있다. 설명 글에 섞인 코드 조각은 아니다.
+/// Is the whole text a script: only comments up to the version line, and a declaration after it. A piece of code inside a description is not.
 fn whole(s: &str) -> bool {
     let mut l = s.lines().map(str::trim_start).skip_while(|l| l.is_empty() || l.starts_with("//") && !l.contains(MARK));
     l.next().is_some_and(|l| l.starts_with("//")) && l.any(|l| ["indicator(", "strategy(", "study(", "library("].iter().any(|w| l.starts_with(w)))
 }
-/// 소스는 JSON 문자열 하나를 통째로 차지하고, 그 JSON 이 다시 문자열 안에 들어 있기도 하다.
+/// The source fills one whole JSON string, and that JSON may itself sit inside a string.
 fn dig(t: &str, deep: usize, out: &mut BTreeSet<String>) {
     for s in t.match_indices(MARK).filter_map(|x| unquote(t, x.0)) { if whole(&s) { out.insert(s); } else if deep > 0 { dig(&s, deep - 1, out) } }
 }
-/// 페이지에 실린 소스 전체.
+/// The whole source shown on the page.
 pub fn source(html: &str) -> Res<String> {
     let mut found = BTreeSet::new();
     dig(html, 2, &mut found);
@@ -45,9 +45,9 @@ pub fn source(html: &str) -> Res<String> {
     }
 }
 
-/// 받아서 results/pine/<이름>.pine 으로.
+/// Fetches it into results/pine/<name>.pine.
 pub fn save(root: &Path, slug: &str, get: Get) -> Res<PathBuf> {
-    std::thread::sleep(Duration::from_secs(2));      // 여러 개를 이어 받아도 요청 사이가 2초를 넘게
+    std::thread::sleep(Duration::from_secs(2));      // when several are fetched in a row, more than 2 seconds lie between the requests
     let url = format!("https://www.tradingview.com/script/{slug}/");
     let (code, body) = get(&url)?;
     if code != 200 { return Err(format!("not received: {url} HTTP {code}")) }

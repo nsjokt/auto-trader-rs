@@ -1,4 +1,4 @@
-//! (변형, 회차 시각, 원자료) → 물음 글. 순수 함수다. 그 시각에 닫힌 봉·나온 값만 쓰고, 모자라면 오류 — 빈칸이나 0 으로 채우지 않는다.
+//! (variant, time of the cycle, raw data) → prompt. A pure function. Uses only bars closed and values out at that time, and too little data is an error — never filled with blanks or 0.
 use super::raw::{Coin, Metric, Raw, DAY, HOUR, MIN};
 use super::{confirm, select, Bundle, Config, Line, Variant, STEP};
 use crate::data::Bars;
@@ -12,9 +12,9 @@ use at_pine::{ta, Bar};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// 가린 이름.
+/// The masked names.
 pub const LABELS: [&str; 3] = ["A", "B", "C"];
-/// 도는 장부의 지시문(at-jobs ledger/judge.rs)에서 이름과 뉴스만 뺀 것. 가림에 필요한 두 줄(가격·거래량의 단위, 맞히지 말 것)은 옛 anon_backtest 의 것.
+/// The instructions of the live ledger (at-jobs ledger/judge.rs) with only names and news taken out. The two lines the masking needs (units of price and volume, do not guess) come from the old anon_backtest.
 const ASK: &str = r#"You are a crypto perpetual-futures trader deciding, for each of three anonymous assets A, B and C, what to do for the next 4 hours.
 Dates, names and absolute price levels are hidden on purpose: prices are scaled so the latest 4h close = 100, volume and open interest are relative to their averages.
 Use ONLY the data in this prompt (market bars, funding, open interest, long/short ratio, Fear & Greed index).
@@ -32,16 +32,16 @@ Use ONLY the data in this prompt. Do not use tools, files, shell or web search.
 Reply with JSON only: {"A": coin ticker, "B": coin ticker, "C": coin ticker, "year": number, "month": number}.
 "#;
 const DATA: &str = "DATA (bars are [open, high, low, close, relative_volume], oldest first, completed bars only; funding_pct = latest settled 8h funding rate in percent; open_interest_vs_avg30d = 1 means its 30-day average; long_short = long/short account ratio):\n";
-/// 이어지는 평균(EMA·RMA)의 시작이 지워지는 봉 수. EMA50 의 첫 값이 남긴 몫이 백만분의 1 아래다.
+/// Number of bars after which the start of a running mean (EMA, RMA) has worn off. The share left of EMA50's first value is below one millionth.
 const WARM: usize = 400;
-/// 업비트 점검(이 구간에 5~6시간짜리 둘)으로 봉이 없을 때 마지막 봉을 쓰는 한도.
+/// How old the last bar may be when Upbit was down for maintenance (two of 5–6 hours in this span).
 const KRW_OLD: i64 = 7 * HOUR;
 const SEED: u32 = 105;
 
 fn seed(base: u32, t: i64) -> u32 { base.wrapping_add((t / 1000) as u32) }
-/// 가린 이름 → 종목. 같은 회차면 모든 변형이 같은 섞기.
+/// Masked name → symbol. In the same cycle every variant uses the same shuffle.
 pub fn labels(t: i64) -> Vec<(&'static str, usize)> { LABELS.into_iter().zip(np::Rng::new(seed(SEED, t)).shuffled(&[0.0, 1.0, 2.0]).into_iter().map(|x| x as usize)).collect() }
-/// noise 가 값을 빌려 올 회차: 3~30일 **앞**의 회차. 뒤에서 빌리면 앞일이 섞여 '뜻 없는 값'이 아니게 된다.
+/// The cycle noise borrows its values from: 3–30 days **before**. Borrowed from later ones, the future would be mixed in and they would no longer be meaningless.
 pub fn donor(t: i64) -> Res<i64> {
     if ![select(), confirm()].iter().any(|w| w.contains(&t)) { return Err(format!("{} is no cycle of the registered spans", iso_ms(t))) }
     Ok(t - 3 * DAY - np::Rng::new(seed(10 * SEED, t)).below(27 * 6 + 1) as i64 * STEP)
@@ -52,7 +52,7 @@ pub fn prompt(cfg: &Config, v: &Variant, t: i64, raw: &Raw) -> Res<String> {
     let notes: String = shown.iter().filter(|b| !b.note.is_empty()).map(|b| format!("Extra data per asset, {}\n", b.note)).collect();
     Ok(format!("{ASK}{notes}{DATA}{}", data(&shown, v.shuffled, t, raw)?.compact()))
 }
-/// 가림이 새나: base 자료를 주고 종목과 달을 맞혀 보게 한다.
+/// Does the masking leak: gives the base data and lets the model guess symbol and month.
 pub fn guess(cfg: &Config, t: i64, raw: &Raw) -> Res<String> { Ok(format!("{GUESS}{DATA}{}", data(&[cfg.bundle("base")?], false, t, raw)?.compact())) }
 fn data(shown: &[&Bundle], shuffled: bool, t: i64, raw: &Raw) -> Res<J> {
     let mut out = obj! {};
@@ -69,13 +69,13 @@ fn data(shown: &[&Bundle], shuffled: bool, t: i64, raw: &Raw) -> Res<J> {
     }
     Ok(out)
 }
-/// 모델에게 보이는 설명이 칸마다 있나. 기간만 고치고 설명을 안 고치면 모델이 다른 값으로 읽는다.
+/// Does every cell have the explanation shown to the model? With the period changed but not the explanation, the model would read another value.
 fn explained(b: &Bundle, x: &J) -> Res<()> {
     if x.obj().is_empty() { return Err(format!("{}: no cells to show (fear and greed is in base already)", b.name)) }
     let words: Vec<&str> = b.note.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
     x.obj().iter().map(|(k, _)| k.trim_end_matches("_4h").trim_end_matches("_1d")).find(|k| !words.contains(k)).map_or(Ok(()), |k| Err(format!("{}: the description (note) does not name {k}", b.name)))
 }
-/// 묶음 하나의 칸들(종목 하나).
+/// The cells of one bundle (one symbol).
 pub fn cells(b: &Bundle, raw: &Raw, c: usize, t: i64) -> Res<J> {
     let mut o = obj! {};
     for l in b.lines.iter().filter(|l| l.calc != "fear_greed") { for (k, x) in line(l, raw, c, t).map_err(|e| format!("{} {} {}: {e}", iso_ms(t), COINS[c], l.calc))? {
@@ -84,16 +84,16 @@ pub fn cells(b: &Bundle, raw: &Raw, c: usize, t: i64) -> Res<J> {
     } }
     Ok(o)
 }
-/// 그 시각에 나와 있던 값. 자정에 바뀌는 값이라 자정 뒤 10분은 아직 앞의 날 것으로 본다.
+/// The value that was out at that time. It changes at midnight, so for 10 minutes after midnight the one of the day before still counts.
 fn fear(raw: &Raw, t: i64) -> Res<J> {
     let f = raw.fear.iter().rfind(|x| x.0 + 10 * MIN <= t).filter(|x| t - x.0 <= DAY + 10 * MIN).ok_or_else(|| format!("{}: fear and greed is missing or old", iso_ms(t)))?;
     Ok(obj! {"value" => f.1, "label" => f.2.as_str()})
 }
 
 fn num(x: f64, n: usize) -> Res<J> { if x.is_finite() { Ok(round(x, n).into()) } else { Err("the calculation is not a number".into()) } }
-/// 끝 n 개 — 하나면 값, 여럿이면 목록.
+/// The last n — a value for one, a list for several.
 fn tail(v: &[f64], show: usize, n: usize) -> Res<J> { let l = v[v.len() - show..].iter().map(|x| num(*x, n)).collect::<Res<Vec<_>>>()?; Ok(if show == 1 { l[0].clone() } else { J::Arr(l) }) }
-/// t 까지 닫힌 마지막 n 봉의 자리. 방금 닫혔어야 할 봉이 없거나 가운데가 비면 오류.
+/// Positions of the last n bars closed by t. An error when the bar that should just have closed is missing or there is a gap in the middle.
 fn closed(b: &Bars, t: i64, n: usize) -> Res<Range<usize>> {
     let now = t as f64 / 1000.0;
     let z = b.t.partition_point(|x| x + b.tf <= now);
@@ -103,7 +103,7 @@ fn closed(b: &Bars, t: i64, n: usize) -> Res<Range<usize>> {
 }
 struct Alone;
 impl Feed for Alone { fn bars(&self, s: &str, tf: &str) -> Result<Vec<Bar>, String> { Err(format!("no other bars ({s} {tf}) are read")) } }
-/// 봉을 차례로 넣으며 잰 값들.
+/// Values measured while the bars go in one by one.
 fn over<A>(b: &Bars, r: Range<usize>, mut f: impl FnMut(&Cx) -> A) -> Vec<A> {
     let mut cx = Cx::new(Sym::new("X", 0.01, 1.0), if b.tf < 86_400.0 { "240" } else { "1D" }, Rc::new(Alone));
     r.map(|i| { cx.next(Bar { t: b.t[i] * 1000.0, o: b.o[i], h: b.h[i], l: b.l[i], c: b.c[i], v: b.v[i] }); f(&cx) }).collect()
@@ -112,14 +112,14 @@ fn over<A>(b: &Bars, r: Range<usize>, mut f: impl FnMut(&Cx) -> A) -> Vec<A> {
 pub(super) fn close(b: &Bars, t: i64) -> Res<f64> { let s = t as f64 / 1000.0 - b.tf; let i = b.t.partition_point(|x| *x < s); if b.t.get(i) == Some(&s) { Ok(b.c[i]) } else { Err(format!("no 1-hour bar closed at {}", iso_ms(t))) } }
 /// The last line that was out at t. A line counts as out only after its 5 minutes are over. Up to two missing lines are let pass.
 fn metric(m: &[Metric], t: i64) -> Res<&Metric> { m[..m.partition_point(|x| x.t + 5 * MIN <= t)].last().filter(|x| t - x.t < 20 * MIN).ok_or_else(|| format!("no open interest and ratio line at {}", iso_ms(t))) }
-/// (t − 시간, t] 의 평균. 열에 하나 넘게 빠지면 오류.
+/// Mean over (t − hours, t]. An error when more than one in ten is missing.
 fn mean(m: &[Metric], t: i64, hours: f64, f: impl Fn(&Metric) -> f64) -> Res<f64> {
     let at = |t: i64| m.partition_point(|x| x.t + 5 * MIN <= t);
     let v: Vec<f64> = m[at(t - (hours * HOUR as f64) as i64)..at(t)].iter().map(f).collect();
     if (v.len() as f64) < hours * 12.0 * 0.9 { return Err(format!("only {1} lines in the {hours} hours before {0}", iso_ms(t), v.len())) }
     np::mean(&v).ok_or_else(|| "empty span".into())
 }
-/// 업비트 봉이 닫힌 때(ms)의 프리미엄(%). 환율은 그때 이미 끝난 날의 종가.
+/// Premium (%) at the time an Upbit bar closed (ms). The exchange rate is the close of a day already over by then.
 fn premium(raw: &Raw, k: &Coin, i: usize) -> Res<f64> {
     let t = ((k.krw.t[i] + k.krw.tf) * 1000.0) as i64;
     let fx = raw.fx[..raw.fx.partition_point(|x| (x.0 + 1) * DAY <= t)].last().filter(|x| t - x.0 * DAY <= 6 * DAY && x.1 > 0.0).ok_or_else(|| format!("no exchange rate for {}", iso_ms(t)))?.1;
@@ -132,7 +132,7 @@ fn line(l: &Line, raw: &Raw, c: usize, t: i64) -> Res<Vec<(String, J)>> {
     let key = |s: &str| format!("{s}_{}", l.tf);
     let one = |s: String, x: J| Ok(vec![(s, x)]);
     let warm = || closed(b, t, WARM.max(l.show));
-    let per = |v: Vec<(f64, f64)>| v.into_iter().map(|(x, c)| 100.0 * x / c).collect::<Vec<_>>();      // 가격 단위의 값은 종가의 % 로 — 절대 가격이 새지 않게
+    let per = |v: Vec<(f64, f64)>| v.into_iter().map(|(x, c)| 100.0 * x / c).collect::<Vec<_>>();      // values in units of price become % of the close — so that no absolute price leaks
     match l.calc.as_str() {
         "bars" => {
             let unit = k.h4.c[closed(&k.h4, t, 1)?.start] / 100.0;

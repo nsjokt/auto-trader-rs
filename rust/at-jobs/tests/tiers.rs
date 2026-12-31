@@ -1,4 +1,4 @@
-//! 유지증거금 단계표 — 저장한 답으로. 못 받은 거래소는 옛 값 그대로.
+//! Maintenance margin tiers — with saved answers. An exchange that did not answer keeps its old values.
 use at_jobs::tiers::run;
 use at_jobs::Res;
 use serde_json::{json, Value};
@@ -24,7 +24,7 @@ fn shape_order_and_kept_venues() {
     assert_eq!(new["okx"], json!({"ETHUSDT": [[0.0, 100.0, 0.004, 0.0], [1001.0 * 0.1, 200.0, 0.01, 0.0]], "SOLUSDT": [[0.0, 1000.0, 0.004, 0.0], [1001.0, 2000.0, 0.01, 0.0]], "BTCUSDT": [[0.0, 1000.0, 0.004, 0.0], [1001.0, 2000.0, 0.01, 0.0]]}));
     assert_eq!(new["bybit"]["SOLUSDT"], json!([[0.0, 200.0, 0.005, 0.0], [200.0, 300.0, 0.02, 4.0]]));
 
-    // 한 거래소가 안 되거나 값이 이상하면 그곳만 옛 값
+    // If one exchange fails or gives odd values, only that one keeps its old values
     for bad in ["{\"data\": []}", "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"0\", \"maxSz\": \"5\", \"mmr\": \"1.5\"}]}", "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"0\", \"maxSz\": \"x\", \"mmr\": \"0.1\"}]}", "{\"code\": \"50011\", \"data\": []}",
         "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"0\", \"maxSz\": \"5\", \"mmr\": \"0.1\"}, {\"minSz\": \"9\", \"maxSz\": \"20\", \"mmr\": \"0.2\"}]}", "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"3\", \"maxSz\": \"5\", \"mmr\": \"0.1\"}]}",
         "{\"data\": [{\"ctVal\": \"1\", \"minSz\": \"0\", \"maxSz\": \"5\", \"mmr\": \"0.2\"}, {\"minSz\": \"5\", \"maxSz\": \"9\", \"mmr\": \"0.1\"}]}"] {
@@ -34,7 +34,7 @@ fn shape_order_and_kept_venues() {
     }
     std::fs::write(&p, old.to_string()).unwrap();
     assert!(run(&p, NOW, &|_| Ok((503, String::new()))).is_err() && read() == old);
-    std::fs::write(&p, "{\"binance\": {").unwrap();      // 깨진 표를 덮으면 바이낸스 몫이 사라진다
+    std::fs::write(&p, "{\"binance\": {").unwrap();      // overwriting a broken table would lose Binance's part
     assert!(run(&p, NOW, &net).is_err() && std::fs::read_to_string(&p).unwrap() == "{\"binance\": {");
     std::fs::remove_file(&p).unwrap();
 }

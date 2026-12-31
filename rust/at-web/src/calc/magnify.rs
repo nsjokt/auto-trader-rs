@@ -1,11 +1,11 @@
-//! 돋보기 — 확정 봉 하나 안의 가격 길(/api/magnify). 실제 작은 봉이 있으면 그것을, 없으면 가정한 길을 그리고 어느 쪽인지 반드시 적는다(#463).
+//! Magnifier — the price path inside one closed bar (/api/magnify). Real smaller bars when there are any, otherwise an assumed path, and it always says which of the two (#463).
 use at_core::fill::py_naive_str;
 use serde_json::{json, Value};
 
-/// 봉 하나: 시작(UTC 초) · 시 · 고 · 저 · 종.
+/// One bar: start (UTC s) · open · high · low · close.
 pub type Ohlc = (i64, f64, f64, f64, f64);
 
-/// sub = (작은 봉의 주기, 작은 봉들 오래된 것부터). 이 봉의 시간 밖에 있는 작은 봉은 뺀다.
+/// sub = (interval of the small bars, small bars oldest first). Small bars outside this bar's time are left out.
 pub fn magnify(bar: Ohlc, seconds: i64, sub: (&str, &[Ohlc])) -> Value {
     let iso = |t: i64| py_naive_str(t * 1_000_000).replace(' ', "T");
     let (t0, o, h, l, c) = bar;
@@ -13,7 +13,7 @@ pub fn magnify(bar: Ohlc, seconds: i64, sub: (&str, &[Ohlc])) -> Value {
     if !real.is_empty() {
         return json!({"kind": "candles", "n_subbars": real.len(), "path": real, "fill_resolution": "real_subbar", "source": format!("real_subbar:{}", sub.0)});
     }
-    // 오른 봉은 눌렸다가 오르고, 내린 봉은 솟았다가 내린다는 가정
+    // The assumption: a rising bar dips first and then rises, a falling bar spikes first and then falls
     let (a, z) = if c >= o { (l, h) } else { (h, l) };
     let path: Vec<Value> = [o, a, z, c].iter().zip(0..).map(|(v, k)| json!({"t": iso(t0 + seconds * k / 3), "value": v})).collect();
     json!({"kind": "line", "n_subbars": 0, "path": path, "fill_resolution": "synthetic_intrabar", "source": "synthetic_ohlc"})

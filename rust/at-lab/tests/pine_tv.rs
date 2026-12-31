@@ -1,10 +1,10 @@
-//! ta.* 를 TradingView 가 내보낸 봉별 값과 견준다. 정답 파일은 저장소에 없다(폴더를 PINE_TV 로 준다):
+//! Compares ta.* with the values per bar TradingView exported. The files with the right answers are not in the repository (their folder is given as PINE_TV):
 //!   PINE_TV=<…/t20_ta/data> cargo test --release -p at-lab --test pine_tv -- --ignored --nocapture
-//! 아래 식은 그 csv 의 머리글(= TradingView 에서 그린 식)이다. 결과 표 = results/lab/pine/tv_ta.csv.
+//! The formulas below are the headings of those csv files (= the formulas drawn in TradingView). Result table = results/lab/pine/tv_ta.csv.
 use at_lab::survey::build;
 use std::path::{Path, PathBuf};
 
-/// (csv, 앞에 둘 줄, 열마다 (머리글, 식) — 식이 비면 머리글이 곧 식).
+/// (csv, lines to put in front, per column (heading, formula) — with an empty formula the heading is the formula).
 type Case = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
 const CASES: &[Case] = &[
     ("bb", "[a, b, c] = ta.bb(close, 20, 2)", &[("ta.bb(close, 20, 2).base", "a"), ("ta.bb(close, 20, 2).upper", "b"), ("ta.bb(close, 20, 2).lower", "c"), ("ta.bbw(close, 20, 2.1)", "")]),
@@ -25,7 +25,7 @@ const CASES: &[Case] = &[
     ("min+max+median+mode", "", &[("min(close)", "ta.min(close)"), ("max(close)", "ta.max(close)"), ("median(close)", "ta.median(close, 20)"), ("mode(close)", "ta.mode(close, 20)")]),
     ("pivot", "", &[("ta.pivothigh(10, 5)", ""), ("ta.pivothigh(close, 10, 5)", ""), ("ta.pivotlow(10, 5)", ""), ("ta.pivotlow(close, 10, 5)", "")]),
     ("pivot_zero_strength", "", &[("ph_5_0", "ta.pivothigh(high, 5, 0)"), ("pl_5_0", "ta.pivotlow(low, 5, 0)"), ("ph_0_5", "ta.pivothigh(high, 0, 5)"), ("pl_0_5", "ta.pivotlow(low, 0, 5)"), ("ph_0_0", "ta.pivothigh(high, 0, 0)"), ("ph_5_3", "ta.pivothigh(high, 5, 3)")]),
-    // 이 csv 는 머리글의 마지막 인자가 틀렸다(실제로는 20·20 — 내보낸 스크립트에서)
+    // In this csv the last argument of the heading is wrong (really 20 and 20 — from the exported script)
     ("ppp", "", &[("ta.percentile_linear_interpolation(close, 20, 30)", "ta.percentile_linear_interpolation(close, 20, 20)"), ("ta.percentile_nearest_rank(close, 20, 0)", "ta.percentile_nearest_rank(close, 20, 20)"), ("ta.percentrank(close, 33)", "")]),
     ("range", "", &[("ta.range(close, 20)", "")]),
     ("sar", "", &[("ta.sar(0.02, 0.02, 0.2)", "")]),
@@ -69,7 +69,7 @@ fn ta_equals_tradingview_exports() {
         for (k, (h, _)) in cols.iter().enumerate() {
             let c = at(h);
             let diff: Vec<usize> = (0..got.len()).filter(|i| { let (a, b) = (num(&got[*i][k + 1]), num(&body[*i][c])); !(a.is_nan() && b.is_nan() || (a - b).abs() <= if *name == "correlation" { 1e-6 } else { 1e-8 } * b.abs().max(1.0)) }).collect();
-            all += 1;      // 상관은 TradingView 의 굴리는 합에 섞인 반올림(1e-8 쯤)까지는 못 따른다
+            all += 1;      // correlation cannot follow the rounding (about 1e-8) mixed into TradingView's rolling sums
             let first = diff.first().map_or(String::from(",,"), |i| format!("{i},{},{}", got[*i][k + 1], body[*i][c]));
             out += &format!("{name},\"{}\",{},{},{first}\n", h.replace('"', "\"\""), got.len(), diff.len());
             if !diff.is_empty() { bad.push(format!("{name} {h}: {}/{} bars differ, first {first}", diff.len(), got.len())) }
@@ -79,7 +79,7 @@ fn ta_equals_tradingview_exports() {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
     std::fs::write(&to, out).unwrap();
     println!("formulas {all} · differing {}\n{}", bad.len(), bad.join("\n"));
-    // 알려진 것: 조건 안에서 부르는 linreg — TradingView 는 안 부른 봉의 자리에 옛 값이 남는다(l6·m2·m3·m5)
+    // Known: linreg called inside a condition — TradingView keeps old values at the bars where it is not called (l6, m2, m3, m5)
     let left: Vec<&String> = bad.iter().filter(|b| !["l6", "m2", "m3", "m5"].iter().any(|k| b.starts_with(&format!("linreg_windows {k}:")))).collect();
     assert!(left.is_empty(), "{left:#?}");
 }

@@ -1,4 +1,4 @@
-//! 화면이 보여 주는 계산. 입력은 모두 인자로 받고 파일·네트워크·시계를 보지 않는다.
+//! The calculations the screens show. All input comes as arguments; no file, network or clock is looked at.
 pub mod board;
 pub mod chart;
 pub mod context;
@@ -9,8 +9,8 @@ pub mod ops;
 pub mod reasons;
 pub mod settled;
 
-/// 소수 d 자리 반올림(이진 값 그대로의 십진 전개를 반올림 — 화면이 받던 값과 같은 규칙).
-pub(crate) fn round(x: f64, d: usize) -> f64 { format!("{x:.d$}").parse().unwrap_or(x) + 0.0 }      // + 0.0 = 빈 합의 -0.0 을 0 으로
+/// Rounds to d decimals (rounding the decimal expansion of the binary value — the rule the screens' values have always followed).
+pub(crate) fn round(x: f64, d: usize) -> f64 { format!("{x:.d$}").parse().unwrap_or(x) + 0.0 }      // + 0.0 = turns the -0.0 of an empty sum into 0
 /// 1234567.8 → 1,234,567.80
 pub(crate) fn comma(v: f64, dp: usize) -> String {
     let s = format!("{:.dp$}", v.abs());

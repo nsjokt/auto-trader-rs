@@ -1,4 +1,4 @@
-//! 거래소 답 읽기 — 저장한 진짜 답(2026-12-26, 줄 수만 줄임)으로.
+//! Reading exchange answers — with real saved answers (2026-12-26, only shortened).
 use at_data::venue::{Place::*, *};
 use serde_json::{json, Value};
 
@@ -20,7 +20,7 @@ fn asks_only_for_the_bars_that_are_missing() {
     assert!(bars_url(BnSpot, "SOL", "1m", 0, t).unwrap().ends_with("limit=1000"));
     let near = bars_url(OkxPerp, "ETH", "2h", t, t + 2 * H).unwrap();
     assert_eq!(near, format!("https://www.okx.com/api/v5/market/candles?instId=ETH-USDT-SWAP&bar=2H&before={}&after={}&limit=3", t - 1, t + 6 * H));
-    let far = bars_url(OkxPerp, "ETH", "1d", 1_483_228_800_000, t).unwrap();      // 오래된 것은 과거 봉 주소로, 창을 앞에서부터
+    let far = bars_url(OkxPerp, "ETH", "1d", 1_483_228_800_000, t).unwrap();      // old ones from the history address, the window going forward from the start
     assert!(far.contains("history-candles") && far.contains("bar=1Dutc") && far.contains(&format!("after={}&limit=300", 1_483_228_800_000i64 + 300 * 24 * H)), "{far}");
     assert!(bars_url(OkxPerp, "ETH", "8h", t, t).is_err());
 }
@@ -29,14 +29,14 @@ fn asks_only_for_the_bars_that_are_missing() {
 fn volume_is_in_coins_and_a_shifted_row_is_refused() {
     let okx = v(r#"{"code":"0","data":[["1798250400000","1589.84","1591.39","1555.01","1562.85","4203952.67","420395.267","660783387.03997","0"],["1798243200000","1588.3","1593.58","1574.24","1589.84","1695116.64","169511.664","268896407.47076","1"]],"msg":""}"#);
     let r = x(OkxPerp).read_bars(&okx, false, 7).unwrap();
-    assert_eq!((r.len(), r[0].open_time, r[0].close, r[0].base_vol, r[0].ingested_at), (1, 1_798_243_200_000, 1589.84, 169_511.664, 7));      // 확정 안 된 봉은 뺀다
+    assert_eq!((r.len(), r[0].open_time, r[0].close, r[0].base_vol, r[0].ingested_at), (1, 1_798_243_200_000, 1589.84, 169_511.664, 7));      // a bar not final yet is left out
     assert_eq!(x(OkxPerp).read_bars(&okx, true, 7).unwrap().iter().map(|r| r.open_time).collect::<Vec<_>>(), [1_798_243_200_000, 1_798_250_400_000]);
     assert_eq!(x(OkxSpot).read_bars(&okx, false, 7).unwrap()[0].base_vol, 1_695_116.64);
     assert!(x(OkxPerp).read_bars(&v(r#"{"code":"51001","data":[],"msg":"Instrument ID does not exist"}"#), false, 7).unwrap_err().contains("51001"));
     let bn = |s: &str| x(BnPerp).read_bars(&v(s), false, 7);
     let good = r#"[[1798156800000,"60.94","61.5","59.7","59.94","1234.5",1798243199999,"74000.1",99,"600.1","36000.2","0"]]"#;
     assert_eq!(bn(good).unwrap()[0].base_vol, 1234.5);
-    assert!(bn(&good.replace(r#""0"]"#, "\"0\",1]")).is_err() && bn(&good.replace(r#""60.94","#, "")).is_err());      // 칸 수가 다르거나 한 칸 밀림
+    assert!(bn(&good.replace(r#""0"]"#, "\"0\",1]")).is_err() && bn(&good.replace(r#""60.94","#, "")).is_err());      // a wrong number of fields, or shifted by one
     assert!(bn(&good.replace("1798243199999", "1798156800000")).is_err() && bn(&good.replace("61.5", "x")).is_err());
     assert!(bn(r#"{"code":-1121,"msg":"Invalid symbol."}"#).is_err());
     assert_eq!(bn("[]").unwrap(), []);

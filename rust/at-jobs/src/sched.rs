@@ -1,6 +1,6 @@
-//! 예약 실행기 — 시각표(JOBS)대로 작업을 하위 프로세스로 띄운다. 시각은 한국 시각(UTC+9 고정). 규칙 = scheduler.py(APScheduler) 그대로:
-//!   한 작업은 겹쳐 돌지 않는다(그 차례는 건너뜀) · 기계가 잠든 사이 놓친 차례는 깨어나 한 번만 · 프로그램이 꺼져 있던 사이의 차례는 잊는다 · 간격 작업은 켜지고 한 간격 뒤부터.
-//! 기록 = logs/scheduler_<이름>.log(또는 log 칸)에 이어 쓰고, 끝날 때마다 고친 시각을 찍는다 — 화면 서버(at-web)가 그 시각을 '마지막으로 돈 때'로 읽는다.
+//! The job runner — starts jobs as child processes by the timetable (JOBS). Times are Korean (fixed UTC+9). Rules as in the old Python scheduler:
+//!   a job never overlaps itself (that turn is skipped) · turns missed while the machine slept run once after waking · turns missed while the program was off are forgotten · interval jobs start one interval after the start.
+//! Output is appended to logs/scheduler_<name>.log (or the `log` field), and the file's time is set at every end — the screen server (at-web) reads that time as 'when it last ran'.
 use crate::alerts;
 use at_runtime::replay::iso_naive;
 use std::fs::{self, File};
@@ -11,23 +11,23 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 pub type Res<T> = Result<T, String>;
-const LOG_MAX: u64 = 10 * 1024 * 1024;           // 넘으면 .1 로 돌린다(한 벌만 보관)
-const QUIET_S: f64 = 6.0 * 3600.0;               // 같은 작업의 같은 실패 알림 간격
-const NEWS_S: f64 = 3600.0;                      // 까닭이 달라졌을 때의 간격 — 4시간마다 도는 장부의 다음 실패가 앞 알림에 가리지 않게
+const LOG_MAX: u64 = 10 * 1024 * 1024;           // beyond this it is turned to .1 (one old file is kept)
+const QUIET_S: f64 = 6.0 * 3600.0;               // time between alerts for the same failure of the same job
+const NEWS_S: f64 = 3600.0;                      // time when the reason has changed — so that the next failure of a ledger that runs every 4 hours is not hidden behind the alert before
 
-/// when = "every 초" 또는 크론 다섯 칸(분 시 일 월 요일, 0 = 일요일). cmd 의 첫 낱말 at-jobs = 이 프로그램.
+/// when = "every <seconds>" or five cron fields (minute hour day month weekday, 0 = Sunday). A cmd starting with at-jobs = this program.
 #[derive(Clone, Copy)]
 pub struct Job { pub label: &'static str, pub when: &'static str, pub cmd: &'static str, pub log: &'static str }
 const fn job(label: &'static str, when: &'static str, cmd: &'static str) -> Job { Job { label, when, cmd, log: "" } }
 const fn logged(label: &'static str, when: &'static str, cmd: &'static str, log: &'static str) -> Job { Job { label, when, cmd, log } }
 
-/// 시각표. 모든 줄이 이 프로그램을 부른다. 봉·펀딩·환율 받기는 여기에 없다: 대조 감시(paritywatch)와 시세 서비스(at-data serve 의 archive.rs)가 한다.
+/// The timetable. Every line calls this program. Fetching bars, funding and exchange rates is not here: the parity watch (paritywatch) and the quote service (archive.rs of at-data serve) do it.
 pub const JOBS: &[Job] = &[
     job("alertflush", "every 60", "at-jobs flush"),
-    job("dbbackup", "20 6 * * *", "at-jobs backup"),                      // 봉 마감(홀수 시 정각)·자정 UTC 와 안 겹치는 시각
+    job("dbbackup", "20 6 * * *", "at-jobs backup"),                      // a time that meets neither a bar close (odd hours, on the hour) nor midnight UTC
     job("cleanup_events", "0 3 * * 0", "at-jobs cleanup"),
-    logged("evaluation_weekly", "0 9 * * 1", "at-jobs report weekly --send", "logs/evaluation_weekly.log"),      // 옛 weeklybrief·paper_validation 도 여기
-    logged("evaluation_monthly", "0 9 1 * *", "at-jobs report monthly --send", "logs/evaluation_monthly.log"),   // 옛 paper_monthly 도 여기
+    logged("evaluation_weekly", "0 9 * * 1", "at-jobs report weekly --send", "logs/evaluation_weekly.log"),      // the old weeklybrief and paper_validation are in here too
+    logged("evaluation_monthly", "0 9 1 * *", "at-jobs report monthly --send", "logs/evaluation_monthly.log"),   // the old paper_monthly is in here too
     #[cfg(private)]
     crate::private::JOB,
     logged("maint_tiers", "20 4 1 * *", "at-jobs tiers", "logs/maint_tiers.log"),
@@ -37,16 +37,16 @@ pub const JOBS: &[Job] = &[
     job("collect_top_n", "40 0 * * *", "at-jobs topn"),
     job("morningbrief", "0 7 * * *", "at-jobs brief"),
     job("pricealert", "every 300", "at-jobs pricealert"),
-    job("livejudge", "2 1,5,9,13,17,21 * * *", "at-jobs ledger coin"),      // LLM 판단 장부 넷 — 2027-03 까지 하루도 거르지 않는다
+    job("livejudge", "2 1,5,9,13,17,21 * * *", "at-jobs ledger coin"),      // the four LLM judgement ledgers — not one day is skipped until 2027-03
     job("livejudgepos", "2 1,5,9,13,17,21 * * *", "at-jobs ledger pos"),
     job("livejudgesns", "2 1,5,9,13,17,21 * * *", "at-jobs ledger sns"),
     job("livejudgeus", "0 7 * * *", "at-jobs ledger us"),
     job("judgewatch", "every 300", "at-jobs judgewatch"),
     job("paritywatch", "every 300", "at-jobs parity"),
-    logged("report_daily", "0 9 * * *", "at-jobs report daily --send", "logs/report_daily.log"),      // 전에는 옛 봇이 보냈다
+    logged("report_daily", "0 9 * * *", "at-jobs report daily --send", "logs/report_daily.log"),      // the old bot used to send it
 ];
 
-pub enum When { Every(f64), Cron([u64; 5]) }      // 크론 = 칸마다 허용값의 비트
+pub enum When { Every(f64), Cron([u64; 5]) }      // cron = a bit for every allowed value of each field
 
 pub fn when(s: &str) -> Res<When> {
     let bad = || format!("not a timetable: {s}");
@@ -65,28 +65,28 @@ pub fn when(s: &str) -> Res<When> {
     Ok(When::Cron(c))
 }
 
-/// 그 분(epoch 분)이 크론에 맞나 — 한국 시각으로.
+/// Does that minute (epoch minutes) match the cron — in Korean time.
 pub fn hits(c: &[u64; 5], minute: i64) -> bool {
     let (day, m) = ((minute + 540).div_euclid(1440), (minute + 540).rem_euclid(1440));
     let on = |i: usize, v: i64| c[i] >> v & 1 == 1;
-    if !on(0, m % 60) || !on(1, m / 60) || !on(4, (day + 4).rem_euclid(7)) { return false }      // 1970-01-01 = 목요일(4)
+    if !on(0, m % 60) || !on(1, m / 60) || !on(4, (day + 4).rem_euclid(7)) { return false }      // 1970-01-01 = Thursday (4)
     let d = iso_naive(day * 86_400_000_000);
     on(3, d[5..7].parse().unwrap()) && on(2, d[8..10].parse().unwrap())
 }
 
 fn say(level: &str, now: f64, msg: &str) {
-    let t = iso_naive((now * 1e3) as i64 * 1000 + 1);      // 끝의 1 = 소수부가 늘 나오게
+    let t = iso_naive((now * 1e3) as i64 * 1000 + 1);      // the 1 at the end makes the decimals always appear
     eprintln!("{} {},{} [{level}] scheduler: {msg}", &t[..10], &t[11..19], &t[20..23]);
 }
 
 extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
 
-struct Run { child: Child, since: Instant, from: u64 }      // from = 이번 글이 시작하는 자리
+struct Run { child: Child, since: Instant, from: u64 }      // from = where this run's text begins
 struct Item { job: Job, when: When, next: f64, run: Option<Run>, told: (f64, String) }
 pub struct Sched { root: PathBuf, me: PathBuf, outbox: PathBuf, items: Vec<Item>, seen: i64, pub limit: Duration }
 
 impl Sched {
-    /// root = 작업이 도는 폴더, me = at-jobs 실행 파일, outbox = 실패 알림을 남길 보관함.
+    /// root = the folder jobs run in, me = the at-jobs program, outbox = where failure alerts are left.
     pub fn new(jobs: &[Job], root: PathBuf, me: PathBuf, outbox: PathBuf, now: f64) -> Res<Sched> {
         let items = jobs.iter().map(|j| {
             let w = when(j.when).map_err(|e| format!("{}: {e}", j.label))?;
@@ -96,7 +96,7 @@ impl Sched {
     }
     pub fn running(&self) -> usize { self.items.iter().filter(|i| i.run.is_some()).count() }
 
-    /// 1초마다: 끝난 것을 거두고 차례가 된 것을 띄운다.
+    /// Every second: collects what has ended and starts what is due.
     pub fn step(&mut self, now: f64) {
         self.reap(now);
         let minute = (now / 60.0) as i64;
@@ -118,15 +118,15 @@ impl Sched {
         self.seen = self.seen.max(minute);
     }
 
-    /// 끝난 작업의 기록·실패 알림, 제한 시간을 넘긴 작업 끝내기.
+    /// Records and failure alerts of ended jobs, and ending jobs past their time limit.
     pub fn reap(&mut self, now: f64) {
         for i in 0..self.items.len() {
             let Some(r) = &mut self.items[i].run else { continue };
             let end = match r.child.try_wait() {
                 Ok(None) if r.since.elapsed() < self.limit => continue,
                 Ok(None) => {
-                    unsafe { kill(-(r.child.id() as i32), 9); }      // 묶음째 — 작업이 띄운 자식(LLM 명령 등)이 남아 다음 차례와 겹치지 않게
-                    let _ = r.child.wait();      // 방금 죽인 것을 거둘 뿐 — 알릴 것은 시간 초과다
+                    unsafe { kill(-(r.child.id() as i32), 9); }      // the whole group — so that children the job started (an LLM command, for one) do not live on into the next turn
+                    let _ = r.child.wait();      // only collects what was just killed — the thing to report is the timeout
                     Err(format!("ended after the time limit of {} s", self.limit.as_secs()))
                 }
                 Ok(Some(st)) => Ok(st.code().unwrap_or_else(|| -st.signal().unwrap_or(1))),
@@ -146,7 +146,7 @@ impl Sched {
 
     fn log(&self, j: &Job) -> PathBuf { self.root.join(if j.log.is_empty() { format!("logs/scheduler_{}.log", j.label) } else { j.log.into() }) }
 
-    /// 이번에 찍은 글의 끝(알림에 붙일 까닭).
+    /// The end of what this run printed (the reason for the alert).
     fn said(&self, i: usize, from: u64) -> String {
         let p = self.log(&self.items[i].job);
         let read = || -> std::io::Result<Vec<u8>> { let (mut f, mut b) = (File::open(&p)?, vec![]); let end = f.metadata()?.len(); f.seek(SeekFrom::Start(from.max(end.saturating_sub(4096))))?; f.read_to_end(&mut b)?; Ok(b) };
@@ -166,7 +166,7 @@ impl Sched {
             .stdin(Stdio::null()).stdout(out.try_clone().map_err(e)?).stderr(out).process_group(0).spawn().map(|c| (c, from)).map_err(|x| format!("{prog}: {x}"))
     }
 
-    /// 실패는 늘 오류 줄로 남기고, 알림은 작업마다 6시간에 한 번(까닭이 달라지면 1시간) — 보관함에 두면 다음 비우기(1분)에 나간다.
+    /// A failure always leaves an error line; the alert comes once in 6 hours per job (1 hour when the reason has changed) — left in the outbox, it goes out at the next emptying (1 minute).
     fn failed(&mut self, i: usize, now: f64, rc: &str, detail: &str) {
         let it = &mut self.items[i];
         let detail = if detail.is_empty() { String::new() } else { format!(" — {detail}") };

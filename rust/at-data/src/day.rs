@@ -1,5 +1,5 @@
-//! 주식 전략의 하루(거래일 = 명세의 market 이 가리키는 시장의 달력) — 봇(core/rust_seat.EquitySeat)이 하던 일: 필요한 종목의 일봉·배당이 다 들어오면 "이 날까지"(<엔진>.ready.json)를 적고, 진행된 뒤 체결을 원장에 베끼고 생존 줄을 남긴다.
-//! 판단·체결·지갑 저장은 rustbot 이 한다. 여기는 지갑을 읽기만 한다.
+//! The day of the stock strategies (trading day = calendar of the market named in the spec): once the daily bars and dividends of every needed symbol are in, write "up to this day" (<engine>.ready.json); after the engine has moved on, copy its fills to the ledger and leave a heartbeat line. The old Python bot did this.
+//! Decisions, fills and saving the wallet belong to rustbot. Here the wallet is only read.
 use crate::{calendar as cal, collect::files_day, store::put, venue::{Place, Stocks}};
 use at_runtime::data::Res;
 use rusqlite::{params, Connection, OpenFlags};
@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HOUR: i64 = 3_600_000;
-/// rustbot 이 신호를 보고 진행하기까지 넉넉히(초)
+/// Ample time for rustbot to see the signal and move on (s)
 const WAIT_S: f64 = 90.0;
 
-/// state = 엔진 상태 폴더(rust/·trades.db·지갑), logs = 생존 줄을 남길 폴더. told = 엔진마다 (날, 무슨 문제) — 날마다 문제 하나를 한 번만 알린다.
+/// state = folder of the engine states (rust/, trades.db, wallets), logs = folder for the heartbeat lines. told = per engine (day, which trouble) — each trouble is told once a day.
 pub struct Days { pub state: PathBuf, pub logs: Option<PathBuf>, told: BTreeMap<String, Vec<(String, &'static str)>>, beat: BTreeMap<String, (String, i64)> }
 
 fn read(p: &Path) -> Res<Value> { std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display())) }
@@ -26,7 +26,7 @@ fn text<'a>(v: &'a Value, k: &str) -> Res<&'a str> { v[k].as_str().ok_or_else(||
 impl Days {
     pub fn new(state: PathBuf, logs: Option<PathBuf>) -> Self { Days { state, logs, told: BTreeMap::new(), beat: BTreeMap::new() } }
 
-    /// 반환 = 새로 알릴 것.
+    /// Returns what is new to alert.
     pub fn step(&mut self, now: i64) -> Vec<String> {
         let dir = self.state.join("rust");
         let mut specs = match std::fs::read_dir(&dir).and_then(|d| d.map(|x| x.map(|x| x.path())).collect::<Result<Vec<_>, _>>()) {
@@ -75,7 +75,7 @@ impl Days {
         need.retain(|s| files_day(&dir.join(format!("{s}_1d.parquet"))) < want);
         if !need.is_empty() { return Ok((last_done(now - HOUR) == want).then(|| ("daily bars", format!("daily bars are late: {} — once they come it goes on by itself. If this goes on, look at the market data registry ({}:<symbol>.{} 1d) and the log of the market data service", need.join(", "), m.id().venue, m.id().market)))) }
         let ready = self.state.join(format!("rust/{name}.ready.json"));
-        let (old, s) = (read(&ready).unwrap_or_default(), now as f64 / 1000.0);      // 없음·깨짐 = 아직 신호를 안 줌 → 바로 아래에서 새로 쓴다
+        let (old, s) = (read(&ready).unwrap_or_default(), now as f64 / 1000.0);      // missing or broken = no signal given yet → written anew just below
         if old["until"] != day {
             put(&ready, json!({"until": day, "at": s}).to_string().as_bytes())?;
             println!("{name}: daily bars ready up to {day}");
@@ -83,19 +83,19 @@ impl Days {
         }
         let waited = s - old["at"].as_f64().unwrap_or(0.0);
         if waited < WAIT_S { return Ok(None) }
-        let st = read(&self.state.join(format!("rust/{name}.status.json"))).unwrap_or_default();      // 없음·깨짐 = 아래의 '멈춤'으로 알린다
+        let st = read(&self.state.join(format!("rust/{name}.status.json"))).unwrap_or_default();      // missing or broken = told as 'stopped' below
         Ok(if let Some(f) = st["fault"].as_str() { Some(("engine", f.to_string())) }
            else if s - st["now"].as_f64().unwrap_or(0.0) > WAIT_S { Some(("stopped", "rustbot is not running".into())) }
            else { (waited > 3600.0).then(|| ("progress", "all daily bars are there, but no progress for more than an hour".into())) })
     }
 
-    /// 지갑의 체결을 원장 fills 에(core/exec/equity_venue._sync_fills 와 같은 줄). 이미 있는 줄은 그대로 — 지갑 파일이 사라졌을 때 새 지갑으로 시작하는 것을 막는 근거다(at-engines/boot.rs).
+    /// Copies the wallet's fills to the ledger table fills (same rows as the old Python bot wrote). Rows already there stay — they are what stops a start with a new wallet when the wallet file is gone (at-engines/boot.rs).
     fn fills(&self, account: &str, currency: &str, w: &Value) -> Res<()> {
         let trades = w["trades"].as_array().ok_or("the wallet has no trades")?;
         if trades.is_empty() { return Ok(()) }
         let p = self.state.join("trades.db");
         let e = |x: rusqlite::Error| format!("{}: {x}", p.display());
-        let mut c = Connection::open_with_flags(&p, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(e)?;      // 없는 원장을 만들지 않는다 — 폴더를 잘못 준 것이다
+        let mut c = Connection::open_with_flags(&p, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(e)?;      // do not create a missing ledger — it means a wrong folder was given
         c.busy_timeout(Duration::from_secs(5)).map_err(e)?;
         let t = c.transaction().map_err(e)?;
         t.execute_batch("CREATE TABLE IF NOT EXISTS fills (account TEXT NOT NULL, seq INTEGER NOT NULL, filled_on TEXT NOT NULL, instrument_id TEXT NOT NULL, asset_class TEXT NOT NULL, venue TEXT NOT NULL, currency TEXT NOT NULL,
@@ -108,9 +108,9 @@ impl Days {
         t.commit().map_err(e)
     }
 
-    /// 하루에 한 줄 남기는 기록. 이 줄이 끊겨도 알리는 것은 없다 — 주식 일봉이 늦는 것은 화면의 신선도 표가 본다.
+    /// One line a day. Nothing alerts when this line stops — late daily stock bars are watched by the freshness table on the screen.
     fn line(&self, v: &Value, w: &Value, now: i64) -> Res<()> {
-        let (Some(d), Some(f)) = (&self.logs, v["heartbeat_path"].as_str()) else { return Ok(()) };      // 생존 줄을 남기지 않는 설정
+        let (Some(d), Some(f)) = (&self.logs, v["heartbeat_path"].as_str()) else { return Ok(()) };      // set up without heartbeat lines
         let p = d.join(f.strip_prefix("logs/").ok_or("heartbeat_path must be under logs/")?);
         let last = &w["equity_curve"].as_array().and_then(|a| a.last()).cloned().unwrap_or_default();
         let held: Vec<String> = w["shares"].as_object().into_iter().flatten().filter(|x| x.1.as_f64().is_some_and(|q| q > 0.0)).map(|x| format!("'{}'", x.0)).collect();

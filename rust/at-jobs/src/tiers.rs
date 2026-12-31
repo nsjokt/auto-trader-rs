@@ -1,6 +1,6 @@
-//! 유지증거금 단계표 data/maint_tiers.json (한 달에 한 번) — 모의 선물 지갑의 청산가 계산이 읽는다(exchanges/maint_tiers.py · core/rust_seat.py). scripts/fetch_maint_tiers.py 에서 옮김.
-//!   okx = [[코인 수량 하한, 상한, 비율, 0]] · bybit = [[금액 하한, 상한, 비율, 공제]] · binance = 서명 키가 있어야 받는다 → 늘 옛 값 그대로.
-//! 못 받았거나 모양이 틀린 거래소는 옛 값을 두고 오류로 끝난다.
+//! Maintenance margin tiers data/maint_tiers.json (once a month) — read by the liquidation price of the paper futures wallets (at-engines spec.rs). Brought over from the old Python script.
+//!   okx = [[from coins, to, ratio, 0]] · bybit = [[from amount, to, ratio, deduction]] · binance = needs a signed key → always keeps the old values.
+//! An exchange that did not answer or answered in the wrong shape keeps its old values, and the job ends with an error.
 use crate::web::{json, num, Get};
 use crate::Res;
 use at_runtime::replay::iso_utc;
@@ -24,12 +24,12 @@ fn bybit(get: Get, c: &str) -> Res<Option<Rows>> {
         r
     }))
 }
-/// 한 거래소의 모든 코인. 하나라도 모양이 틀리면 그 거래소는 통째로 안 받는다.
+/// Every coin of one exchange. If even one has the wrong shape, nothing of that exchange is taken.
 fn venue(get: Get, f: fn(Get, &str) -> Res<Option<Rows>>) -> Res<Value> {
     let mut out = Map::new();
     for c in COINS {
         let mut r = f(get, c)?.ok_or_else(|| format!("{c} odd shape"))?;
-        r.sort_by(|a, b| a[1].total_cmp(&b[1]));      // 읽는 쪽은 앞에서부터 상한을 견준다
+        r.sort_by(|a, b| a[1].total_cmp(&b[1]));      // the reader compares the upper bounds from the front
         if r.is_empty() || r.iter().any(|x| !(x[2] > 0.0 && x[2] < 1.0 && x[1] > x[0] && x[0] >= 0.0 && x[3] >= 0.0)) { return Err(format!("{c} odd value")) }
         // Do the tiers join: start at 0, each at the end of the one before (OKX leaves 0.01 contract between), the rate never falls with size. A missing tier makes the liquidation price wrong
         if r[0][0] != 0.0 || r.windows(2).any(|w| w[1][0] < w[0][1] || w[1][0] > w[0][1] * 1.01 || w[1][2] < w[0][2]) { return Err(format!("{c} the tiers do not join")) }

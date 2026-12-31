@@ -1,5 +1,5 @@
-//! Pine 파일 묶음을 하나씩 바꾸고 · 빌드하고 · 봉에 돌려 표로 낸다(at-lab pine-survey). TradingView 의 거래 수·순이익이 있으면 견준다.
-//! 원문은 자료다: 변환기가 만든 글만 빌드하고, 그 안에는 파일·통신·명령을 부르는 이름이 없다(실행 바탕 at_pine::{rt,ta,broker} 만 쓴다).
+//! Converts a set of Pine files one by one, builds them, runs them on bars and makes a table (at-lab pine-survey). Where TradingView's trade count and net profit are known they are compared.
+//! The sources are data: only text made by the converter is built, and it holds no name that calls files, network or commands (it uses only the runtime at_pine::{rt,ta,broker}).
 use crate::Res;
 use at_pine::convert::convert;
 use at_pine::plugins::run;
@@ -10,16 +10,16 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// from = 원문 폴더, bars = 봉 폴더(at_pine::drive), gt = TradingView 결과 목록, work = 임시 폴더, only = 이름에 이것이 든 것만.
+/// from = folder of sources, bars = folder of bars (at_pine::drive), gt = list of TradingView results, work = temp folder, only = only names that contain this.
 pub struct Ask { pub from: PathBuf, pub out: PathBuf, pub bars: PathBuf, pub gt: Option<PathBuf>, pub work: PathBuf, pub root: PathBuf, pub workers: usize, pub only: String }
-/// 표의 한 줄. state = 원문 아님 · 거부 · 빌드 실패 · 멈춤 · 돌았음 · 일치 · 다름.
+/// One line of the table. state = not the source · rejected · build failed · stopped · ran · same · differs.
 #[derive(Clone, Debug, Default)]
 pub struct Row { pub file: String, pub pine: String, pub kind: &'static str, pub state: &'static str, pub why: String, pub got: HashMap<String, f64>, pub tv: Option<(f64, Option<f64>)>, pub dropped: usize }
-/// 기본 구간 = TradingView 결과가 있는 전략들과 같은 차트(BINANCE:BTCUSDT 30분, 2025-01-01 부터).
+/// Default span = the same chart as the strategies with TradingView results (BINANCE:BTCUSDT 30 minutes, from 2025-01-01).
 const CHART: [&str; 7] = ["BINANCE:BTCUSDT", "30", "1735689600000", "1790924400000", "0.01", "0.00001", ""];
 const MAIN: &str = "#![forbid(unsafe_code)]\n#[path = \"it.rs\"]\nmod it;\nfn main() { at_pine::drive::main(|s, tf, f| Ok(it::Pine::new(s, tf, f, it::Inputs::default()))) }\n";
 
-/// 변환한 글을 실행 파일로. at_pine 은 이 도구와 함께 빌드된 것을 쓴다.
+/// Converted text into an executable. at_pine is the one built together with this tool.
 pub fn build(root: &Path, code: &str, dir: &Path) -> Res<Result<PathBuf, String>> {
     let lib = root.join("rust/target/release/libat_pine.rlib");
     if !lib.exists() { return Err(format!("no {} — cargo build --release -p at-pine", lib.display())) }
@@ -53,7 +53,7 @@ fn one(a: &Ask, f: &Path, gt: Option<&Value>, k: usize) -> Res<Row> {
     for s in gt.and_then(|g| g["data"]["security"].as_array()).into_iter().flatten() { if s["symbol"] == CHART[0] { c.arg("--cut").arg(format!("{},{},{}", s["timeframe"].as_str().filter(|x| !x.is_empty()).ok_or("a security of gt has no timeframe")?, iso_ms(s["from"].as_str().unwrap_or(""))?, iso_ms(s["to"].as_str().unwrap_or(""))?)); } }
     c.arg("--trades").arg(dir.join("trades.csv"));
     let (code, log) = run(&mut c, &dir.join("run.log"), 120)?;
-    std::fs::remove_file(dir.join("it")).map_err(|e| e.to_string())?;      // 실행 파일 수백 개가 쌓이지 않게
+    std::fs::remove_file(dir.join("it")).map_err(|e| e.to_string())?;      // so that hundreds of executables do not pile up
     if code != Some(0) { r.state = "stopped"; r.why = log.lines().next().unwrap_or("").trim_start_matches("stopped: ").to_string(); return Ok(r) }
     r.got = log.split_whitespace().filter_map(|w| w.split_once('=')).map(|(k, v)| v.parse().map(|v| (k.to_string(), v)).map_err(|_| format!("{}: unreadable result {log:?}", r.file))).collect::<Res<_>>()?;
     r.state = "ran";
@@ -64,13 +64,13 @@ fn one(a: &Ask, f: &Path, gt: Option<&Value>, k: usize) -> Res<Row> {
     }
     Ok(r)
 }
-/// 같은 결과인가: 순이익이 2%(작으면 1.0) 안이고 거래 수도 하나 안. TV 의 거래 수에는 끝에 열린 것이 들기도 빠지기도 한다. 순이익만 보면 0 근처에서 5거래와 32거래가 같다고 나온다.
+/// Is it the same result: net profit within 2 % (1.0 when small) and the trade count within one. TV's count sometimes includes the one still open and sometimes not. By net profit alone, 5 trades and 32 trades look the same near 0.
 pub fn same((net, closed, open): (f64, f64, f64), (tv, n): (f64, f64)) -> bool {
     (net - tv).abs() <= (0.02 * tv.abs()).max(1.0) && ((closed - n).abs() <= 1.0 || (closed + open - n).abs() <= 1.0)
 }
 fn csv(s: &str) -> String { if s.contains([',', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"").replace('\n', " ")) } else { s.into() } }
 
-/// 폴더의 .pine 전부 → 표(csv) → 상태·까닭별 개수. 하나가 잘못돼도 나머지를 돈다(그 줄에 까닭), 도구 자체의 실패는 멈춘다.
+/// All .pine files of the folder → table (csv) → counts by state and reason. When one goes wrong the rest still run (the reason is in its line); a failure of the tool itself stops it.
 pub fn go(a: &Ask) -> Res<String> {
     let gt: HashMap<String, Value> = match &a.gt { None => HashMap::new(), Some(p) => {
         let v: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display()))?;

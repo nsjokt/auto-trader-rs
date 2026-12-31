@@ -1,4 +1,4 @@
-//! 상태를 바꾸는 주소 11개. 제어(토큰)는 스위치와 주문 요청 줄만 쓰고, 매매는 엔진이 한다. 하나라도 거절이면 표와 파일은 그대로다.
+//! The 11 addresses that change something. Control (token) only writes switches and order requests; trading is the engine's. If anything is refused, tables and files stay as they were.
 use crate::ctx::{config, files, Ctx};
 use crate::ledger::{self as led, db_error, JUDGES};
 use crate::read_board::{manual, manual_engine, manual_file, manual_spec, min_usd, positions, ON_WATCH};
@@ -35,16 +35,16 @@ pub const ROUTES: &[Route] = &[
 
 fn no(code: u16, why: &str) -> Resp { Resp::json(code, &json!({"ok": false, "error": why})) }
 fn body(q: &Req) -> Result<Map<String, Value>, Resp> { serde_json::from_slice(&q.body).map_err(|_| no(400, "the body is not a JSON table")) }
-/// 줄바꿈 같은 제어 문자를 빼고 200자까지.
+/// Without control characters such as line breaks, up to 200 characters.
 fn clean(s: &str) -> String { s.chars().filter(|c| !c.is_control()).take(200).collect::<String>().trim().into() }
 fn now_iso(cx: &Ctx) -> String { iso_naive((cx.now() * 1e6) as i64) }
 
-/// 있는 원장에 한 묶음으로 쓴다. 파일이 없으면 만들지 않는다.
+/// Writes to an existing ledger in one transaction. Creates no file.
 fn write<T>(p: &Path, job: impl FnOnce(&Transaction) -> rusqlite::Result<T>) -> Res<T> {
     let go = || { let mut c = Connection::open_with_flags(p, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?; c.busy_timeout(Duration::from_secs(5))?; let t = c.transaction_with_behavior(Immediate)?; let v = job(&t)?; t.commit()?; Ok(v) };
     go().map_err(|e| { db_error(e); "could not write to the ledger".into() })
 }
-/// 스위치는 이미 적혔다. alive = 그것을 읽을 엔진이 살아 있나(상태를 못 읽었으면 모른다고 답한다).
+/// The switch is already written. alive = is the engine that reads it alive (when its state cannot be read the answer says unknown).
 fn switch(cx: &Ctx, what: Value, alive: Res<bool>) -> Resp {
     let note = match &alive { Ok(true) => "applied within about 10 seconds".to_string(), Ok(false) => "the engine is stopped — the switch is written and applies when the engine is back".into(), Err(e) => format!("the switch is written. Whether the engine is alive is unknown — {e}") };
     let mut v = json!({"ok": true, "engine_alive": alive.ok(), "note": note});
@@ -53,8 +53,8 @@ fn switch(cx: &Ctx, what: Value, alive: Res<bool>) -> Resp {
     Resp::json(200, &v)
 }
 
-// ── 계좌 상태 · 엔진 스위치 ──
-/// 큰 낙폭으로 걸린 전체 정지(HALTED)를 벗어나는 길은 하나: free = 까닭을 적은 ACTIVE.
+// ── account state, engine switches ──
+/// There is only one way out of a full halt (HALTED) set by a large drawdown: free = ACTIVE with a reason.
 fn set_state(cx: &Ctx, to: &str, who: &str, why: &str, free: bool) -> Resp {
     let (why, at) = (clean(why), now_iso(cx));
     let halted = write(&cx.root.join("data/trades.db"), |t| {
@@ -73,14 +73,14 @@ fn set_state(cx: &Ctx, to: &str, who: &str, why: &str, free: bool) -> Resp {
 fn risk_state(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let to = q.arg("state").unwrap_or("");
     if !["ACTIVE", "REDUCING", "HALTED"].contains(&to) { return no(400, "the state is ACTIVE, REDUCING or HALTED") }
-    // 누가 했는지는 부르는 쪽이 정하지 못한다 — 봇·낙폭 감시인 척할 수 없게
+    // The caller cannot decide who did it — so that nobody can pose as the bot or the drawdown watch
     let who: String = q.arg("updated_by").unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || ":_".contains(*c)).take(40).collect();
     set_state(cx, to, &format!("messenger:{who}"), q.arg("reason").unwrap_or(""), true)
 }
 
-/// 사람의 정지·재개. 표에 없는 엔진의 줄을 만들지 않는다 — 없는 이름에 '정지됨'이라 답하면 진짜 전략은 계속 매매한다.
+/// A person's pause and resume. It makes no row for an engine that is not in the table — answering 'paused' for a name that does not exist would let the real strategy go on trading.
 fn set_engine(cx: &Ctx, e: &str, on: bool, why: &str) -> Resp {
-    let bot = |w: &str| ["drain:", "reconcile:", "circuit_breaker"].iter().any(|p| w.trim().to_lowercase().starts_with(p));      // 봇이 쓰는 표시 — 사람이 적으면 그 전략을 다시 켤 수 없다
+    let bot = |w: &str| ["drain:", "reconcile:", "circuit_breaker"].iter().any(|p| w.trim().to_lowercase().starts_with(p));      // marks the bot uses — written by a person, that strategy could not be switched on again
     let why = clean(why);
     if bot(&why) { return no(400, &format!("a pause reason that cannot be used: {}", why.chars().take(40).collect::<String>())) }
     if JUDGES.iter().any(|j| j.0 == e) { return no(409, &format!("{e} is a decision ledger that runs on its own on the Mac and does not follow pause and resume")) }
@@ -99,14 +99,14 @@ fn set_engine(cx: &Ctx, e: &str, on: bool, why: &str) -> Resp {
     match refused { Err(x) => no(503, &x), Ok(Some(x)) => no(409, &x), Ok(None) => switch(cx, json!({"engine": e, "action": if on { "resume" } else { "pause" }}), led::status(cx).map(|l| l.get(e).is_some_and(|d| d["stale"] == false))) }
 }
 
-// ── 수동 모의 주문 ──
-/// 요청 한 줄을 넣는다. 같은 id 를 다시 보내면 처음 것 그대로 = 두 번 눌러도 한 번. 잔고·한도 판정과 체결은 엔진이 한다.
+// ── manual paper orders ──
+/// Puts in one request. The same id sent again keeps the first one = pressed twice counts once. The engine judges balance and limits and fills the order.
 fn order(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
     let id = b["id"].as_str().unwrap_or("");
     if id.len() < 8 || !plain(id, b"-", 40) { return no(400, "no request number") }
     let (kind, eng) = (b["kind"].as_str().unwrap_or(""), manual_engine(cx));
-    // 쌓아 두면 엔진이 살아날 때 묵은 주문이 나간다. 대신 감시 중에는 닫기만
+    // Left to pile up, old orders would go out when the engine comes back. While covering, only closes
     let on: &[&str] = if kind == "close" { &ON_WATCH } else { &["running"] };
     if let Some(e) = eng["error"].as_str() { return no(503, &format!("state of the manual order engine unknown ({e}) — no orders are taken")) }
     if eng["stale"] != false || !on.iter().any(|s| eng["state"] == *s) { return no(503, "the manual order engine is not running — no orders are taken") }
@@ -136,9 +136,9 @@ fn order(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     }
 }
 
-// ── 화면 기억: 가격 알림 · 그림 ──
+// ── screen memory: price alerts, drawings ──
 const ALERTS_MAX: usize = 200;
-/// 알림 작업(at-jobs)도 같은 파일을 고친다 → 읽고 고쳐 쓰는 동안 잠근다.
+/// The alert job (at-jobs) changes the same file → locked while reading, changing and writing it.
 fn alert_file<T>(cx: &Ctx, edit: impl FnOnce(&mut Vec<Value>) -> Res<T>) -> Res<T> {
     let p = cx.root.join("data/price_alerts.json");
     let lost = |e: std::io::Error| { eprintln!("alert file: {e}"); "could not write the alert file".to_string() };
@@ -173,7 +173,7 @@ fn forget_alert(cx: &Ctx, id: &str) -> Res<bool> { alert_file(cx, |all| { let n 
 
 const DRAWINGS_MAX: usize = 500;
 fn draw(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
-    static ONE: Mutex<()> = Mutex::new(());      // 개수를 세고 쓰는 사이, 그리고 같은 이름의 임시 파일
+    static ONE: Mutex<()> = Mutex::new(());      // between counting and writing, and for temp files of the same name
     let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
     let Some(p) = b["ns"].as_str().zip(b["key"].as_str()).and_then(|(n, k)| drawing(cx, n, k)) else { return no(400, "bad ns/key") };
     if !b["drawings"].is_object() { return no(400, "the drawings are not a table") }      // taken as empty it would wipe the saved drawings
@@ -188,9 +188,9 @@ fn draw(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     match std::fs::create_dir_all(dir).map_err(|e| e.to_string()).and_then(|_| replace(&p, &text)) { Ok(()) => Resp::json(200, &json!({"ok": true})), Err(e) => { eprintln!("saving drawings: {e}"); no(500, "could not save the drawings") } }
 }
 
-// ── 자식 프로그램: 보고 · 어시스트 ──
+// ── child programs: report, assistant ──
 extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-/// 끝까지 돌리고 (성공했나, 출력, 오류 글). 입력·출력은 임시 파일로 — 파이프는 차면 서로 기다린다. 시간이 지나면 딸린 프로그램까지 끈다.
+/// Runs it to the end: (did it succeed, output, error text). Input and output go through temp files — a full pipe would make both sides wait. Past the time limit its children are ended too.
 fn child(c: &mut Command, input: &str, limit: Duration) -> Res<(bool, String, String)> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!("at-web-child-{}-{}", std::process::id(), N.fetch_add(1, SeqCst)));
@@ -208,11 +208,11 @@ fn child(c: &mut Command, input: &str, limit: Duration) -> Res<(bool, String, St
         Ok((done.success(), read("out")?, read("err")?))
     };
     let r = go(c);
-    let _ = std::fs::remove_dir_all(&dir);      // 임시 파일 청소 — 실패해도 답은 맞다
+    let _ = std::fs::remove_dir_all(&dir);      // clearing temp files — the answer is right even if this fails
     r
 }
 
-/// 일일 보고를 지금 만들어 메신저로 — 예약 작업과 같은 프로그램.
+/// Makes the daily report now and sends it to the messenger — the same program as the scheduled job.
 fn report(cx: &Ctx, _: &Req, _: &[&str]) -> Resp {
     let run = child(Command::new(&cx.jobs).args(["report", "daily", "--send"]).current_dir(&cx.root), "", cx.child_limit.min(Duration::from_secs(60)));
     let (done, out, err) = match run { Ok(x) => x, Err(e) => return no(200, &format!("could not make the report — {e}")) };
@@ -224,9 +224,9 @@ fn report(cx: &Ctx, _: &Req, _: &[&str]) -> Resp {
 }
 
 const NOTE: &str = "\n\n## Rules of this screen\n- You are the observation assistant of an automatic trading system. You give no advice to buy or sell. Write labels and sentences in the language of the question.\n- Copy numbers **exactly** as they are in the snapshot below (no rounding, adding up, calculating or guessing). Without a basis, say in a Callout that the snapshot has no basis for it.\n- Tables (Table), bars (BarChart) and lines (LineChart) only from snapshot values. Short: 1 to 3 cards.";
-/// 구독 로그인만 쓴다 — 키가 보이면 프로그램이 쓴 만큼 내는 쪽을 먼저 잡는다.
+/// Subscription login only — if the program sees a key it prefers the way billed by use.
 const KEYS: [&str; 4] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
-/// 지금 상태에 관한 질문 하나 → 화면 언어로 된 답과, 답에 있는데 상태에는 없는 숫자.
+/// One question about the present state → an answer in the screen's language, and the numbers in it that are not in the state.
 fn assist(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let b = match body(q) { Ok(b) => Value::Object(b), Err(r) => return r };
     let ask: String = b["question"].as_str().unwrap_or("").trim().chars().take(500).collect();
@@ -234,7 +234,7 @@ fn assist(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
         if cx.model.is_empty() { return Err("no LLM connected".into()) }
         if ask.is_empty() { return Err("the question is empty".into()) }
         let rule = std::fs::read_to_string(cx.root.join("dashboard/openui_prompt.txt")).map_err(|_| "could not read the description of the screen language (openui_prompt.txt)")?;
-        config(cx)?;      // 아래 함수의 오류 글에는 경로가 섞인다
+        config(cx)?;      // the error text of the function below contains a path
         let s = brief::snapshot(&cx.root, cx.now(), &|p| if p == "manual" { manual(cx) } else { positions(cx) }).map_err(|e| { eprintln!("assistant: {e}"); "could not read the present state".to_string() })?;
         let mut c = Command::new(&cx.claude);
         c.args(["-p", "--model", &cx.model, "--output-format", "json", "--tools", "", "--no-session-persistence", "--setting-sources", ""]).current_dir(std::env::temp_dir());

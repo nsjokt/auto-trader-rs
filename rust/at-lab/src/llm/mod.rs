@@ -1,4 +1,4 @@
-//! LLM 매매 연구(M105) — "무엇을 더 보여 주면 판단이 나아지나". 등록 문서 = docs/2026-12-28-m105-llm-rnd-design.md. 도는 장부 넷과 따로다: 그 코드·물음 글·손익을 건드리지 않는다.
+//! LLM trading research (M105) — "what more must it be shown to decide better". Registered document = docs/2026-12-28-m105-llm-rnd-design.md. Apart from the four live ledgers: their code, prompts and profits are not touched.
 pub mod ask;
 pub mod prompt;
 pub mod raw;
@@ -10,12 +10,12 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// 등록된 회차(ms): 고르는 구간 2026-11-01 00:02 부터 180개, 확인 구간 12-01 00:02 부터 156개. 4시간마다.
+/// Registered cycles (ms): selection span = 180 from 2026-11-01 00:02, confirmation span = 156 from 12-01 00:02. Every 4 hours.
 pub fn select() -> Vec<i64> { (0..180).map(|k| 1_793_491_320_000 + k * STEP).collect() }
 pub fn confirm() -> Vec<i64> { (0..156).map(|k| 1_796_083_320_000 + k * STEP).collect() }
 const STEP: i64 = 4 * raw::HOUR;
 
-/// 계산 하나가 받는 것: 이름 · 쓸 수 있는 봉 · 기간의 개수 · 여러 개를 보여 줄 수 있나.
+/// What one calculation takes: name · bars it can use · number of periods · can it show several values.
 const CALCS: [(&str, &[&str], usize, bool); 18] = [
     ("bars", BARS, 1, true), ("funding", &["8h"], 1, true), ("oi_level", &["5m"], 1, false), ("long_short", &["5m"], 1, false), ("fear_greed", &["1d"], 1, false),
     ("ema_gap", BARS, 2, false), ("supertrend", BARS, 2, false), ("adx", BARS, 1, false), ("rsi", BARS, 1, true), ("macd", BARS, 3, true),
@@ -28,10 +28,10 @@ const BARS: &[&str] = &["4h", "1d"];
 pub struct Line { pub calc: String, pub tf: String, pub period: Vec<f64>, pub show: usize }
 #[derive(Clone, Debug)]
 pub struct Bundle { pub name: String, pub note: String, pub lines: Vec<Line>, pub rule: Option<Rule> }
-/// 시험 묶음의 단순 규칙: 칸 하나(목록이면 마지막 값, a.b = 안쪽 칸)가 long 이면 롱, short 면 숏, 둘 다 아니면 쉼.
+/// Simple rule of a trial bundle: one cell (the last value if it is a list, a.b = an inner cell) in `long` = long, in `short` = short, in neither = rest.
 #[derive(Clone, Debug)]
 pub struct Rule { pub cell: String, pub long: (char, String), pub short: (char, String) }
-/// shuffled = base 뺀 묶음을 다른 회차의 값으로(뜻 없는 값도 '도움'으로 나오면 재는 법이 틀린 것).
+/// shuffled = the bundles except base take the values of another cycle (if meaningless values come out as 'helpful' too, the measure is wrong).
 #[derive(Clone, Debug)]
 pub struct Variant { pub name: String, pub show: Vec<String>, pub shuffled: bool }
 #[derive(Clone, Debug)]
@@ -57,7 +57,7 @@ impl Config {
         for x in &variants { twice(x.show.iter())? }
         Ok(Config { calls_total: v["calls_total"].as_u64().ok_or("calls_total is not a number")? as usize, bundles, variants })
     }
-    /// 시험 묶음(config/llm_trials.yaml) = 고정된 base + 묶음 하나씩. 고정된 비교(llm_variants.yaml)에는 들어가지 않는다.
+    /// Trial bundles (config/llm_trials.yaml) = the fixed base + one bundle each. They do not enter the fixed comparison (llm_variants.yaml).
     pub fn trials(&self, root: &Path) -> Res<Config> { let p = root.join("config/llm_trials.yaml"); self.with_trials(&at_runtime::yaml::read(&p)?).map_err(|e| format!("{}: {e}", p.display())) }
     pub fn with_trials(&self, v: &Value) -> Res<Config> {
         only(v, "config", &["bundles"])?;
@@ -98,7 +98,7 @@ fn line(l: &Value) -> Res<Line> {
     let show = l["show"].as_u64().filter(|x| *x == 1 || *many && *x > 1).ok_or_else(|| format!("{calc}: odd number of values to show"))? as usize;
     Ok(Line { calc, tf, period, show })
 }
-/// 칸이 빠지지도 남지도 않았나.
+/// Is no field missing and none too many?
 fn only(v: &Value, at: &str, keys: &[&str]) -> Res<()> {
     let m = v.as_object().ok_or_else(|| format!("{at}: not a table"))?;
     if let Some(k) = keys.iter().find(|k| !m.contains_key(**k)) { return Err(format!("{at}: no field {k}")) }
@@ -108,14 +108,14 @@ fn text(v: &Value, k: &str) -> Res<String> { v[k].as_str().map(String::from).ok_
 fn list<'a>(v: &'a Value, k: &str) -> Res<&'a Vec<Value>> { v[k].as_array().filter(|l| !l.is_empty()).ok_or_else(|| format!("the field {k} is missing or an empty list")) }
 fn twice<'a>(names: impl Iterator<Item = &'a String>) -> Res<()> { let mut s = std::collections::BTreeSet::new(); for n in names { if !s.insert(n) { return Err(format!("the name is taken {n}")) } } Ok(()) }
 
-/// 등록된 물음 글. guess = 맞히기 30개(고르는 구간에서 하루 하나씩).
+/// The registered prompts. guess = 30 guesses (one a day from the selection span).
 pub fn jobs(cfg: &Config, raw: &raw::Raw, v: &Variant, cycles: &[i64]) -> Res<Vec<Job>> { cycles.iter().map(|t| Ok(Job { name: v.name.clone(), cycle: *t, prompt: prompt::prompt(cfg, v, *t, raw)? })).collect() }
 pub fn guesses(cfg: &Config, raw: &raw::Raw) -> Res<Vec<Job>> { select().into_iter().step_by(6).map(|t| Ok(Job { name: ask::GUESS.into(), cycle: t, prompt: prompt::guess(cfg, t, raw)? })).collect() }
 
 /// Calls are counted in one place, whichever working folder runs them — the answers and the call record are in results/ of the main folder.
 pub fn main_tree(root: &Path) -> Res<PathBuf> { at_ops::sh_in(root, &["git", "worktree", "list", "--porcelain"])?.lines().find_map(|l| l.strip_prefix("worktree ")).map(PathBuf::from).ok_or_else(|| "main folder not found".into()) }
 
-/// 명령 `at-lab llm …`(쓰는 법 = main.rs). → (마지막 줄, 종료 코드)
+/// The command `at-lab llm …` (how to use it = main.rs). → (last line, exit code)
 pub fn run(mut it: impl Iterator<Item = String>) -> Res<(String, i32)> {
     let what = it.next().unwrap_or_default();
     let mut f: HashMap<String, String> = HashMap::new();
@@ -136,10 +136,10 @@ pub fn run(mut it: impl Iterator<Item = String>) -> Res<(String, i32)> {
     let (cfg, load) = (Config::read(&root)?, || raw::Raw::load(&data, &at));
     let list = match what.as_str() {
         "data" => {
-            let slow = |u: &str| { std::thread::sleep(std::time::Duration::from_millis(300)); at_jobs::web::get(u) };      // 운영 봇과 같은 주소의 호출 한도를 나눠 쓴다
+            let slow = |u: &str| { std::thread::sleep(std::time::Duration::from_millis(300)); at_jobs::web::get(u) };      // the call limit is shared with the operating bot, which has the same address
             let (gone, files) = raw::fetch(&at, &raw::zip, &slow)?;
             let (raw, mut n) = (load()?, 0);
-            for v in &cfg.variants { n += jobs(&cfg, &raw, v, &[select(), confirm()].concat())?.len() }      // 받은 것이 쓰는 쪽의 조건을 채우는지: 등록된 물음 글을 모두 만들어 본다
+            for v in &cfg.variants { n += jobs(&cfg, &raw, v, &[select(), confirm()].concat())?.len() }      // does what was fetched meet the needs of its user: every registered prompt is built once
             return Ok((format!("all data fetched → {} · missing lines of open interest {gone} (files {files}) · all {n} questions can be made", at.display()), 0));
         }
         "ask" => {

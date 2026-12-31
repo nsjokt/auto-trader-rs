@@ -1,4 +1,4 @@
-//! 결산 화면(reports/settlement.html) — 요약과 이력 표를 글자로. 틀 = page.html.
+//! The settlement screen (reports/settlement.html) — summary and history tables as text. Frame = page.html.
 use super::name;
 use crate::text::{comma, html, num};
 use serde_json::Value;
@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 fn usd(v: &Value) -> String { v.as_f64().map_or("–".into(), |v| format!("{}${}", if v < 0.0 { "−" } else { "" }, comma(v, 0))) }
 fn sign(v: f64) -> &'static str { if v > 0.0 { "+" } else if v < 0.0 { "−" } else { "" } }
-/// 부호 있는 칸 — 색은 부호로만. unit = "$" 또는 "%". tip = 마우스를 올리면 보이는 글.
+/// A cell with a sign — coloured only by the sign. unit = "$" or "%". tip = the text shown under the mouse.
 fn signed(v: &Value, unit: &str, tip: &str) -> String {
     let Some(v) = v.as_f64() else { return "<td>–</td>".into() };
     let class = if v > 0.0 { "pos" } else if v < 0.0 { "neg" } else { "" };
@@ -14,13 +14,13 @@ fn signed(v: &Value, unit: &str, tip: &str) -> String {
     format!("<td{tip} class=\"{class}\">{}{d}{}{p}</td>", sign(v), comma(v, n))
 }
 fn pn(v: &Value, unit: &str) -> String { signed(v, unit, "") }
-fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }      // 없으면 0 이 아니라 NaN 으로 보인다
-/// 수는 적힌 모양대로, 없으면 None(파이썬 시절 표기 — 화면의 옛 날짜와 같게).
+fn f(v: &Value) -> f64 { v.as_f64().unwrap_or(f64::NAN) }      // a missing one shows as NaN, not 0
+/// A number as it is written, None when missing (the notation of the Python days — the same as the old dates on the screen).
 fn raw(v: &Value) -> String { v.as_f64().map_or("None".into(), num) }
 fn text<'a>(v: &'a Value) -> &'a str { v.as_str().unwrap_or("") }
 fn or_dash(v: &Value) -> String { v.as_f64().filter(|x| *x != 0.0).map_or("–".into(), num) }
 
-/// '그냥 보유' · '예금' 연환산 두 칸.
+/// The two cells 'just holding' and 'deposit', per year.
 fn versus(r: &Value) -> String {
     let (h, c) = (&r["bench"]["hold"], &r["bench"]["cash"]);
     let tip = format!(" title=\"{} total {:+.1}% · max drawdown {:.1}%\"", html(text(&h["name"])), f(&h["total_pct"]), f(&h["mdd_pct"]));
@@ -31,7 +31,7 @@ fn record(s: &Value, k: &str) -> String {
     if r.is_object() { format!("<a href=\"{}\">trades CSV</a> · <a href=\"{}\">chart</a>", html(text(&r["csv"])), html(text(&r["png"]))) } else { "–".into() }
 }
 
-/// hist = 이력 가운데 전체 합계 줄(새 날짜부터): 날짜 · 커밋 · 설정 · 최종 · 순손익 · 연환산 · 낙폭 · Sharpe.
+/// hist = the grand-total rows of the history (newest date first): date · commit · config · final · net profit · per year · drawdown · Sharpe.
 pub fn page(s: &Value, wallets: &[String], records: &[String], hist: &[Vec<String>]) -> String {
     let (t, c) = (&s["total"], &s["crypto"]);
     let list = |k: &str| s[k].as_array().into_iter().flatten();
@@ -70,15 +70,15 @@ pub fn page(s: &Value, wallets: &[String], records: &[String], hist: &[Vec<Strin
     out
 }
 
-// ── 차트 그림 ──
-/// 눈금 간격: 많아야 n 칸이 되는 1·2·2.5·5 ×10^k.
+// ── charts ──
+/// Distance of the grid lines: 1, 2, 2.5 or 5 ×10^k giving at most n steps.
 fn step(range: f64, n: f64) -> f64 {
     let base = 10f64.powf((range / n).max(1e-9).log10().floor());
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * base).find(|s| range / s <= n).unwrap_or(10.0 * base)
 }
 fn ticks(lo: f64, hi: f64, n: f64) -> Vec<f64> { let s = step(hi - lo, n); (0..=n as usize + 1).map(|i| ((lo / s).ceil() + i as f64) * s).filter(|v| *v <= hi).collect() }
 
-/// 위 = 값(자본 또는 누적 손익), 아래 = 낙폭 %. t = 마이크로초. base = 0선·낙폭의 바탕(자본 곡선이면 0, 누적 손익이면 시작 자본). years = (연도, 그해 첫 시각).
+/// Top = value (equity or running profit), bottom = drawdown %. t = microseconds. base = what the zero line and drawdown rest on (0 for an equity curve, the starting capital for running profit). years = (year, its first time).
 pub fn chart(title: &str, ylab: &str, c: &[(i64, f64)], base: f64, years: &[(String, i64)]) -> String {
     const X: (f64, f64) = (82.0, 960.0);
     let (a, z) = (c[0].0 as f64, c[c.len() - 1].0 as f64);

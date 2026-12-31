@@ -1,4 +1,4 @@
-//! 가상 장부 — 해시 사슬 기록과 포지션 상태. scripts/live_judge/book.py 와 같은 규칙·같은 글자(설계 docs/superpowers/specs/2026-12-09-live-judge-engine-design.md).
+//! The virtual book — hash-chained records and position state. Same rules and same characters as the old Python book.py (design docs/superpowers/specs/2026-12-09-live-judge-engine-design.md).
 use super::js::{self, J};
 use super::sha256;
 use crate::{obj, Res};
@@ -12,11 +12,11 @@ pub const NOTIONAL: f64 = 1000.0;
 pub const M: i64 = 60_000;
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// 봉 [시작 ms, 시·고·저·종·거래량].
+/// A bar [start ms, open, high, low, close, volume].
 pub type Bar = (i64, [f64; 5]);
 pub fn bar_j(b: &Bar) -> J { let mut v = vec![J::from(b.0)]; v.extend(b.1.map(J::from)); J::Arr(v) }
 
-/// 나가는 틀. cap = 최대 보유(코인 = 시간, 미국 주식 = 거래일).
+/// How to get out. cap = longest holding (coins = hours, US stocks = trading days).
 pub struct Exit { pub stop: f64, pub trail: Option<(f64, f64)>, pub tp: Option<f64>, pub cap: i64 }
 pub fn template(mode: &str) -> Res<Exit> {
     match mode {
@@ -26,16 +26,16 @@ pub fn template(mode: &str) -> Res<Exit> {
     }
 }
 
-// ── 해시 사슬 ──
+// ── hash chain ──
 pub fn link(prev: &str, body: &J) -> String { sha256(format!("{prev}{}", body.sorted()).as_bytes()) }
-/// 파일의 완결된 줄들. 끝이 줄바꿈이 아니면(찢긴 줄) 오류 — 그 뒤에 이어 쓰면 사슬이 망가진다.
+/// The complete lines of a file. If it does not end in a line break (a torn line) that is an error — appending after it would break the chain.
 pub fn lines(p: &Path) -> Res<Vec<J>> {
     let t = match fs::read_to_string(p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(e) => return Err(format!("{}: {e}", p.display())) };
     if !t.is_empty() && !t.ends_with('\n') { return Err(format!("{}: the last line has no end — check by hand", p.display())) }
     t.lines().map(|l| js::parse(l).map_err(|e| format!("{}: {e}", p.display()))).collect()
 }
 pub fn tail_hash(rows: &[J]) -> Res<String> { rows.last().map_or(Ok(GENESIS.into()), |r| r.str("hash").map(String::from)) }
-/// 사슬이 이어지나 — 틀린 첫 줄 번호(0부터).
+/// Does the chain hold — number of the first wrong line (from 0).
 pub fn broken(rows: &[J]) -> Option<usize> {
     let mut prev = GENESIS.to_string();
     for (i, r) in rows.iter().enumerate() {
@@ -47,9 +47,9 @@ pub fn broken(rows: &[J]) -> Option<usize> {
     None
 }
 
-/// 여러 파일에 이어 쓸 줄을 모았다가 한 번에. 먼저 일지(commit.json)에 다 적고 나서 옮기므로, 어디서 죽어도 다음 실행이 나머지를 끝낸다 — 찢긴 줄도 두 번 적힌 줄도 없다.
+/// Gathers lines for several files and writes them at once. Everything goes to a journal (commit.json) before being moved over, so wherever it dies the next run finishes the rest — no torn line and no line written twice.
 #[derive(Default)]
-pub struct Txn { files: Vec<(String, u64, String, String)>, state: Option<String> }      // 이름 · 시작 자리 · 이어 쓸 글 · 사슬 꼬리
+pub struct Txn { files: Vec<(String, u64, String, String)>, state: Option<String> }      // name · starting position · text to append · tail of the chain
 impl Txn {
     pub fn add(&mut self, root: &Path, name: &str, body: J) -> Res<()> {
         let k = match self.files.iter().position(|f| f.0 == name) {
@@ -65,7 +65,7 @@ impl Txn {
         let f = &mut self.files[k];
         let hash = link(&f.3, &body);
         let row = body.with("prev", f.3.as_str()).with("hash", hash.as_str());
-        // 파이썬 splitlines 는 이 글자들에서도 줄을 나눈다 — 옛 검증기도 읽게 \u 로 적는다(해시는 뜻으로 계산해 그대로)
+        // Python's splitlines breaks lines at these characters too — written as \u so that the old checker can read them (the hash is made from the meaning and stays the same)
         f.2 += &row.dumps().replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
         f.2.push('\n');
         f.3 = hash;
@@ -78,7 +78,7 @@ impl Txn {
         finish(root)
     }
 }
-/// 일지가 남아 있으면 못다 쓴 것을 마저 쓴다.
+/// If a journal is left, writes what was not finished.
 pub fn finish(root: &Path) -> Res<()> {
     let j = root.join("commit.json");
     let e = |x: std::io::Error| format!("{}: {x}", root.display());
@@ -96,7 +96,7 @@ pub fn finish(root: &Path) -> Res<()> {
     fs::remove_file(&j).map_err(e)
 }
 
-// ── 포지션 ──
+// ── positions ──
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pos { pub coin: String, pub dir: i64, pub mode: String, pub confidence: i64, pub entry_ms: i64, pub entry_px: f64, pub peak_px: f64, pub trade_id: String }
 impl Pos {
@@ -109,8 +109,8 @@ pub type Book = Vec<(String, Pos)>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Out { pub ms: i64, pub px: f64, pub why: &'static str, pub gaps: i64 }
 
-/// 진입 분부터 until 전에 끝난 1분봉으로 청산을 본다. 봉 안 순서를 모르므로 시간 상한(시가) → 손절·트레일(갭이면 시가) → 익절.
-/// 매번 진입가부터 다시 훑는다 — 저장된 고점으로 이른 봉을 검사하면 지나간 때로 거슬러 청산한다.
+/// Looks for an exit on the 1m bars from the entry minute up to those ended before `until`. The order inside a bar is unknown, so: time cap (open) → stop and trail (open on a gap) → take-profit.
+/// Goes through everything from the entry each time — testing early bars against the stored high would exit at a moment already past.
 pub fn settle(p: &Pos, bars: &[Bar], until: i64) -> Res<Result<Pos, Out>> {
     let (t, d, e) = (template(&p.mode)?, p.dir as f64, p.entry_px);
     let (stop, tp, cap) = (e * (1.0 - d * t.stop), t.tp.map(|x| e * (1.0 + d * x)), p.entry_ms + t.cap * 3_600_000);
@@ -133,7 +133,7 @@ pub fn settle(p: &Pos, bars: &[Bar], until: i64) -> Res<Result<Pos, Out>> {
 }
 
 pub enum Event { Note(J), Close(Pos, Out) }
-/// 판단 반영. 없음 = 실패(유지·새 진입 없음), 같은 방향 = 유지(처음 틀 그대로), 반대·flat = 청산(+반대면 새 진입).
+/// Applies the decisions. None = failure (keep, no new entry), same direction = keep (with the first exit rules), opposite or flat = exit (opposite: also a new entry).
 pub fn apply(book: &mut Book, decisions: &J, px: &dyn Fn(&str) -> Option<f64>, t: i64) -> Res<Vec<Event>> {
     let mut ev = vec![];
     for (coin, dec) in decisions.obj() {

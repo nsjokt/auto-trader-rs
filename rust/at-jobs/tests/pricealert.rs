@@ -1,4 +1,4 @@
-//! 가격 알림 — 간 것만 울림으로 적고, 시세 서비스에 새 종목을 등록시키지 않는다.
+//! Price alerts — only those that arrived are marked as rung, and no new symbol gets registered at the quote service.
 use at_jobs::pricealert::{num_text, run};
 use at_jobs::Res;
 use serde_json::{json, Value};
@@ -37,12 +37,12 @@ fn fires_once_and_only_marks_what_was_delivered() {
     let e = run(&p, "http://md", NOW, &get, &|t| { said.borrow_mut().push(t.to_string()); !t.contains("XRP") }).unwrap_err();
     assert_eq!(*said.borrow(), ["🔔 Price alert: BTC/binance ▲ up through 100 (now 100) — a note", "🔔 Price alert: ETH/binance ▲ up through 50.5 (now 51)", "🔔 Price alert: XRP/upbit ▼ down through 3,000 (now 3,000)", "🔔 Price alert: BTC/binance ▲ up through 90 (now 100)"]);
     assert!(e.contains("XRP/upbit the alert could not be sent") && e.contains("3 rang"), "{e}");
-    assert_eq!(asked.borrow().iter().filter(|u| u.starts_with("http://md")).collect::<Vec<_>>(), ["http://md/prices"]);      // /price 로 묻지 않는다
+    assert_eq!(asked.borrow().iter().filter(|u| u.starts_with("http://md")).collect::<Vec<_>>(), ["http://md/prices"]);      // it does not ask through /price
     let got = read();
     assert_eq!(got.iter().map(|x| x["triggered"] == true).collect::<Vec<_>>(), [true, false, true, false, false, true, true]);
     assert_eq!((&got[2]["fired_price"], &got[2]["fired_at"], &got[1], &got[6]), (&json!(51.0), &json!(NOW), &start[1], &start[6]));
 
-    // 시세 서비스가 안 돼도 거래소에 묻는다. 못 받은 종목·모르는 거래소·이상한 이름은 말한다
+    // Even when the quote service is down the exchange is asked. It names symbols that did not come, unknown exchanges and odd names
     std::fs::write(&p, json!([a("4", "XRP", "upbit", "above", 1.0), a("8", "NOPE", "binance", "above", 1.0), a("9", "A&B", "okx", "above", 1.0), a("10", "A", "bybit", "above", 1.0)]).to_string()).unwrap();
     let e = run(&p, "http://down", NOW, &get, &|_| true).unwrap_err();
     assert!(e.contains("1 rang") && e.contains("NOPEUSDT") && e.contains("A&B") && e.contains("bybit") && !asked.borrow().iter().any(|u| u.contains("A&B")), "{e}");

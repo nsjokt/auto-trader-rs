@@ -1,4 +1,4 @@
-//! 현재가·호가·체결·펀딩·환율과 차트가 지나가며 묻는 봉. 현재가는 거래소마다 전체를 1초에 한 번 받아 두고(종목 수와 상관없이 요청 하나), 나머지는 부를 때만 묻는다.
+//! Price, book, trades, funding, exchange rate, and the bars a chart asks for in passing. All prices of an exchange are fetched once a second (one request however many symbols); the rest is asked only when called for.
 use crate::{calendar::DAY_MS, collect::{lock, Svc}, door::Ask, venue::{self, Place}};
 use at_runtime::{data::{read_daily, Res}, direct};
 use serde_json::{json, Value};
@@ -6,24 +6,24 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// 이보다 오래전에 받은 값은 주지 않는다(service.PRICE_MAX_AGE_MS)
+/// A value received longer ago than this is not given
 const MAX_AGE_MS: i64 = 10_000;
-/// 찾을 때만 받는 거래소(prices_on_request)는 마지막으로 찾은 지 이만큼 지나면 그만 받는다
+/// An exchange fetched only on request (prices_on_request) is dropped this long after the last request
 const IDLE_MS: i64 = 3_600_000;
-/// 전체 현재가가 절반 넘게 줄어든 답은 이만큼 믿지 않는다 — 계속 그러면 정말 준 것이다
+/// An answer in which more than half of the prices vanished is not believed for this long — if it goes on, they are really gone
 const SHRUNK_MS: i64 = 3_600_000;
-/// 이보다 오래된 일봉 환율은 쓰지 않는다
+/// A daily exchange rate older than this is not used
 const FX_FILE_DAYS: i64 = 10;
 const FX_KEEP_MS: i64 = 300_000;
 const PASS_KEEP_MS: i64 = 10_000;
-/// 모든 출처가 실패했을 때의 값(core/fx_provider). 엔진은 이 값으로 판단하지 않는다(quotes.rs svc_fx).
+/// The value when every source has failed. Engines do not decide on it (quotes.rs svc_fx).
 const FX_LAST: f64 = 1400.0;
 const FX_API: &str = "https://api.exchangerate-api.com/v4/latest/USD";
 
 #[derive(Default)]
 pub(crate) struct Prices { got: HashMap<Place, (i64, HashMap<String, (f64, i64)>)>, stat: HashMap<Place, (usize, usize, String)>, asked: HashMap<Place, i64>, fx_told: bool }
 
-/// 못 주는 까닭: 없는 종목(404 — 부르는 쪽은 거래소에 직접 묻지 않는다) · 지금 못 받음(502)
+/// Why it cannot be given: no such symbol (404 — the caller does not ask the exchange itself) · cannot be fetched now (502)
 #[derive(Debug, PartialEq)]
 pub enum No { Rejected(String), Upstream(String) }
 
@@ -52,7 +52,7 @@ impl Svc {
 
     fn market<'a>(&self, id: &'a str) -> Result<(Place, &'a str), No> { venue::parse_id(id).filter(|x| x.0.exchange().is_some_and(|e| e.prices().is_some())).ok_or_else(|| No::Rejected("a symbol without last price and order book (only Binance and OKX perpetuals and Upbit KRW)".into())) }
 
-    /// (값, 받은 길). 받아 둔 것이 10초 안이면 그것, 아니면 한 종목만 묻는다.
+    /// (value, how it came). The kept one if it is under 10 s old, otherwise that one symbol is asked.
     pub fn price(self: &Arc<Self>, id: &str) -> Result<(f64, &'static str), No> {
         let (p, base) = self.market(id)?;
         let now = self.now();
@@ -63,7 +63,7 @@ impl Svc {
         }
         self.door.lend(|get| direct::price(get, id)).map(|x| (x, "rest")).map_err(No::Upstream)
     }
-    /// 최근에 받은 값들 — 등록된 종목만.
+    /// The values received lately — registered symbols only.
     pub fn prices(&self) -> Value {
         let ids: std::collections::BTreeSet<String> = self.status().as_array().into_iter().flatten().filter_map(|x| Some(x["inst_id"].as_str()?.to_string())).collect();
         let px = lock(&self.px);
@@ -71,7 +71,7 @@ impl Svc {
         json!({"prices": ids.iter().filter_map(one).collect::<serde_json::Map<_, _>>(), "watch": px.stat.iter().map(|(p, s)| (p.door().to_string(), json!({"n": s.0, "errors": s.1, "last_error": s.2}))).collect::<serde_json::Map<_, _>>()})
     }
 
-    /// 지금 호가 20단계 [[가격, 코인 수], …](기억하지 않음)
+    /// The book now, 20 levels [[price, coins], …] (not remembered)
     pub fn book(self: &Arc<Self>, id: &str, depth: usize) -> Result<Value, No> {
         self.market(id)?;
         let (b, a) = self.door.lend(|get| direct::book(get, id)).map_err(No::Upstream)?;
@@ -86,13 +86,13 @@ impl Svc {
         let t = read(&v, lot).ok_or_else(|| No::Upstream("odd shape of the trades".into()))?;
         Ok(json!({"trades": t.iter().map(|x| json!([x.0, x.1, x.2, if x.3 { "buy" } else { "sell" }])).collect::<Vec<_>>()}))
     }
-    /// 무기한 펀딩 정산 이력. 다 못 받으면 오류 — 일부만으로 정산하지 않는다.
+    /// Settlement history of perpetual funding. An error unless all of it came — nothing is settled on a part.
     pub fn funding(self: &Arc<Self>, id: &str, start: i64, end: i64) -> Result<Value, No> {
         let e = self.door.lend(|get| direct::funding(get, id, start, end)).map_err(No::Upstream)?;
         Ok(json!({"events": e}))
     }
 
-    /// 달러/원: 네이버 → exchangerate-api → 일봉 파일 → 1400(source = constant). 5분 동안 같은 값.
+    /// Dollar/won: Naver → exchangerate-api → daily file → 1400 (source = constant). The same value for 5 minutes.
     pub fn fx(self: &Arc<Self>) -> Value {
         let got = self.door.keep("fx", FX_KEEP_MS, || {
             let ok = |r: &f64| direct::won(*r);
@@ -103,10 +103,10 @@ impl Svc {
             if !std::mem::replace(&mut lock(&self.px).fx_told, true) { self.send(&[format!("[marketdata] every source of the USD/KRW rate failed — {why}")]) }
             Ok(json!({"rate": rate, "source": source}))
         });
-        got.unwrap_or(Value::Null)      // 위에서 늘 값을 준다
+        got.unwrap_or(Value::Null)      // the code above always gives a value
     }
 
-    /// 저장도 등록도 하지 않는 차트용 봉(시각순 [ms, 시, 고, 저, 종, 거래량], 마지막은 안 끝난 봉일 수 있다). 거래소가 한 번에 주는 것보다 많으면 과거로 이어 받는다.
+    /// Bars for charts, neither stored nor registered (by time, [ms, open, high, low, close, volume]; the last may still be running). More than the exchange gives at once is fetched backwards page by page.
     pub fn pass_bars(&self, p: Place, base: &str, tf: &str, limit: i64, before: Option<i64>) -> Res<Value> {
         self.door.keep(&format!("pass {p:?} {base} {tf} {limit} {before:?}"), PASS_KEEP_MS, || {
             let x = p.exchange().ok_or_else(|| venue::no_tf(p.door(), tf))?;

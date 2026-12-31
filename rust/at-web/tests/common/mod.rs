@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// 끝나면 지우는 임시 폴더.
+/// A temp folder removed at the end.
 pub struct Tmp(pub PathBuf);
 impl Tmp {
     pub fn new() -> Self {
@@ -18,7 +18,7 @@ impl Tmp {
         Tmp(p.canonicalize().unwrap())
     }
     pub fn put(&self, rel: &str, text: impl AsRef<[u8]>) { let p = self.0.join(rel); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, text).unwrap(); }
-    /// 폴더 안 모든 파일의 내용.
+    /// Contents of every file in the folder.
     pub fn all(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         fn walk(d: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) { for e in std::fs::read_dir(d).unwrap().flatten() { let p = e.path(); if p.is_dir() { walk(&p, out) } else { out.insert(p.clone(), std::fs::read(&p).unwrap()); } } }
         let mut out = BTreeMap::new();
@@ -28,7 +28,7 @@ impl Tmp {
 }
 impl Drop for Tmp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-/// 바깥이 모두 죽어 있고 시계가 멈춘 서버.
+/// A server with everything outside dead and the clock stopped.
 pub const NOW: f64 = 1_798_200_000.0;      // 2026-12-25T12:00:00
 pub fn ctx(root: &Path) -> Ctx {
     let mut c = Ctx::new(root.into(), "http://md".into());
@@ -43,7 +43,7 @@ pub fn ctx(root: &Path) -> Ctx {
 }
 pub fn app(root: &Path) -> App { App::new(ctx(root), all()) }
 
-/// "GET /a/b?x=1" + 머리말. Host 는 안 적으면 dashboard:8000.
+/// "GET /a/b?x=1" + headers. Host is dashboard:8000 unless given.
 pub fn req(line: &str, head: &[(&str, &str)]) -> Req {
     let (method, target) = line.split_once(' ').unwrap();
     let (path, args) = target.split_once('?').unwrap_or((target, ""));

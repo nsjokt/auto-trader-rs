@@ -1,4 +1,4 @@
-//! 전략 후보 시험(M104.1) — 설계 docs/2026-12-27-m104-lab-design.md. 측정만 한다: 매매·설정·data/ 를 바꾸지 않는다.
+//! Testing strategy candidates (M104.1) — design docs/2026-12-27-m104-lab-design.md. It only measures: trading, config and data/ are not changed.
 pub mod candidates;
 pub mod data;
 pub mod engine;

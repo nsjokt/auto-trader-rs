@@ -1,8 +1,8 @@
-//! 운영 엔진 결산 — 매매하는 그 Rust 엔진(at-bot replay)을 과거 전 기간 돌려 손익·낙폭을 모은다.
-//!   reports/settlement/<날짜>.json   그날 요약 · <날짜>/ 거래 표(CSV)와 차트(PNG)
-//!   reports/settlement_history.csv   날짜마다 한 묶음 — 같은 날 다시 돌리면 그날 줄을 바꾼다
-//!   reports/settlement.html          화면 /settlement
-//! 코인 지갑 = 실현 손익 기준(보유 중 평가손 없음) · 주식 지갑 현금 이자 = 지금 설정 금리 고정.
+//! Settlement of the operating engines — runs the very Rust engines that trade (at-bot replay) over the whole past and adds up profit and drawdown.
+//!   reports/settlement/<date>.json   summary of the day · <date>/ trade tables (CSV) and charts (PNG)
+//!   reports/settlement_history.csv   one group per date — run again on the same day, that day's rows are replaced
+//!   reports/settlement.html          the screen /settlement
+//! Coin wallet = realized profit (no open profit while holding) · cash interest of the stock wallets = fixed at the rate in the present config.
 pub mod calc;
 pub mod feed;
 pub mod render;
@@ -21,12 +21,12 @@ pub const DAY_US: i64 = 86_400_000_000;
 
 pub struct Trade { pub engine: String, pub symbol: String, pub opened: i64, pub closed: i64, pub pnl: f64, pub size: f64, row: Value }
 
-/// 화면 표시용 이름(/app/engines 와 같은 말).
+/// Names for the screen (the same words as /app/engines).
 pub fn name(k: &str) -> &str {
     if let Some(d) = at_engines::registry::find(k).map(|s| &s.decl).filter(|d| d.aux()) { return d.label }
     at_engines::registry::strategies().iter().flat_map(|s| s.labels).find(|x| x.0 == k).map_or(k, |x| x.1)
 }
-/// 결산하는 전략 = 켜진 것만(설정에서 끄면 재생 명세가 거부한다). (코인, 주식), 선언 순서.
+/// Strategies settled = only enabled ones (switched off in the config, the replay spec refuses them). (coins, stocks), in the order declared.
 pub fn strategies(cfg: &Value) -> Res<(Vec<&'static str>, Vec<&'static str>)> {
     let (on, lost) = (at_engines::spec::plans(cfg)?, at_engines::spec::lost(cfg));
     if !lost.is_empty() { return Err(lost.join(" · ")) }      // a settlement without it would look complete
@@ -40,7 +40,7 @@ pub fn trade(row: &Value) -> Res<Trade> {
     Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: parse_iso(s("opened_at")?)?, closed: parse_iso(s("closed_at")?)?, pnl: f("pnl_usd")?, size: f("size_usd")?, row: row.clone() })
 }
 
-/// 거래 표의 줄(닫힌 시각 · 엔진 순): (엔진, 누적에 쓸 시각과 손익, 쉼표 줄).
+/// Rows of the trade table (by time closed, then engine): (engine, time and profit for the running sum, comma-separated row).
 fn table(t: &[Trade]) -> Res<Vec<(&str, i64, f64, String)>> {
     let mut out = vec![];
     for x in t {
@@ -59,7 +59,7 @@ fn table(t: &[Trade]) -> Res<Vec<(&str, i64, f64, String)>> {
 }
 const HEAD: &str = "engine,name,symbol,side,opened_at,closed_at,hold_days,size_usd,pnl_usd,pnl_pct,exit_reason,funding_usd,capital_after,metadata\n";
 
-/// 그날 폴더에 거래 표와 차트를 남긴다 → {이름: {csv, png}} 와 그 순서.
+/// Leaves trade tables and charts in the day's folder → {name: {csv, png}} and their order.
 fn archive(reports: &Path, day: &str, t: &[Trade], eq: &[(String, Curve, Value)], states: &[Value]) -> Res<(Value, Vec<String>)> {
     let dir = reports.join("settlement").join(day);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -88,7 +88,7 @@ fn archive(reports: &Path, day: &str, t: &[Trade], eq: &[(String, Curve, Value)]
     let links = art.iter().map(|(k, _)| (k.clone(), json!({"csv": format!("settlement/{day}/trades_{k}.csv"), "png": format!("settlement/{day}/{k}.png")}))).collect::<Map<_, _>>();
     Ok((Value::Object(links), art.into_iter().map(|x| x.0).collect()))
 }
-/// 그림(SVG)을 맥의 sips 로 PNG 로 — 화면 서버가 .png 만 내준다.
+/// Drawings (SVG) to PNG with the Mac's sips — the screen server hands out only .png.
 fn draw(dir: &Path, art: &[(String, String)]) -> Res<()> {
     let tmp = dir.join(".draw");
     let io = |e: std::io::Error| format!("chart: {e}");
@@ -101,7 +101,7 @@ fn draw(dir: &Path, art: &[(String, String)]) -> Res<()> {
     std::fs::remove_dir_all(&tmp).map_err(io)
 }
 
-/// 직전 결산과 견줘 누적 손익이 20% 넘게(그리고 $200 넘게) 달라진 줄. 하루이틀 새 거래로는 그만큼 안 움직인다 → 자료·계산이 바뀐 것(12-23 배당 이중 계산 +48% 를 이틀 동안 아무도 몰랐다).
+/// Rows whose total profit differs from the settlement before by more than 20 % (and more than $200). A day or two of new trades does not move it that much → data or calculation changed (12-23: dividends counted twice, +48 %, unnoticed for two days).
 pub fn jumps(hist: &[Vec<String>], day: &str) -> Vec<String> {
     let Some(last) = hist.iter().map(|r| r[0].as_str()).filter(|d| *d < day).max() else { return vec![] };
     let at = |d: &str, k: &str| hist.iter().find(|r| r[0] == d && r[3] == k).and_then(|r| r[5].parse::<f64>().ok());
@@ -131,7 +131,7 @@ fn write(reports: &Path, s: &Value, wallets: &[String], records: &[String]) -> R
     Ok(jumps(&hist, day))
 }
 
-/// 그냥 보유할 때의 일별 값. 코인 = 바이낸스 현물 일봉 종가(그 앞은 1시간봉의 그날 마지막 값) · SPY = 배당 조정가(배당 파일을 또 더하면 두 번 센다).
+/// Daily values of simply holding. Coins = daily closes of Binance spot (before those, the last 1h value of the day) · SPY = prices adjusted for dividends (adding the dividend file would count them twice).
 fn price(data: &Path, k: &str) -> Res<Curve> {
     let d = data.join("ohlcv");
     let f = d.join(if k == "SPY" { "SPY_1d.parquet".into() } else { format!("{k}USDT_1d.parquet") });
@@ -162,7 +162,7 @@ pub fn sha1(bytes: &[u8]) -> Res<String> {
 /// Wallet size of a stock strategy = the config value. Replayed and added up with the same money as in paper trading.
 pub fn wallet(cfg: &Value, k: &str) -> Res<f64> { cfg["equity"][k]["initial_capital_usd"].as_f64().filter(|w| *w > 0.0 && w.is_finite()).ok_or_else(|| format!("config equity.{k}.initial_capital_usd: not positive")) }
 
-/// 재생 결과(raw) → 요약·거래 표·화면. now = 지금(초), day = 결산 날짜(UTC).
+/// Replay results (raw) → summary, trade tables, screen. now = seconds, day = settlement date (UTC).
 pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -> Res<String> {
     let cfg = at_runtime::yaml::config(&root.join("config.yaml"))?;
     let (coins, stocks) = strategies(&cfg)?;
@@ -172,7 +172,7 @@ pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -
         let rows = d["trades"].as_array().ok_or_else(|| format!("{s}: no trade list"))?;
         if rows.is_empty() { println!("⚠️ {s}: 0 trades") }
         for r in rows { t.push(trade(r)?) }
-        if let Some(c) = read_json(&raw.join(format!("state/{s}.json"))).ok().and_then(|m| m["key"]["code"].as_str().map(String::from)) { codes.insert(c); }      // 표시가 없음 = 도중에 끊긴 재생이거나 옛 형식 — 아래에서 커밋을 비운다
+        if let Some(c) = read_json(&raw.join(format!("state/{s}.json"))).ok().and_then(|m| m["key"]["code"].as_str().map(String::from)) { codes.insert(c); }      // no mark = a replay cut off in between or an old form — the commit is left empty below
         open.extend(d["open"].as_object().cloned().ok_or_else(|| format!("{s}: no list of holdings"))?);
     }
     for k in stocks {
@@ -186,7 +186,7 @@ pub fn collect(root: &Path, data: &Path, raw: &Path, reports: &Path, now: f64) -
     let day = iso_naive((now * 1e6) as i64)[..10].to_string();
     s["date"] = json!(day);
     s["open_positions"] = Value::Object(open);
-    // 재생을 만든 코드가 지금 코드일 때만 지금 커밋을 적는다 — 옛 재생으로 화면만 다시 만들면(--reuse) 옛 코드의 숫자가 새 커밋 이름으로 남는다
+    // The present commit is written only when the replay was made by the present code — remaking just the screen from an old replay (--reuse) would file old code's numbers under the new commit
     s["code"] = json!(codes);
     s["commit"] = if codes.len() == 1 && codes.contains(&run::code_hash(root)?) { json!(sh_in(root, &["git", "rev-parse", "--short", "HEAD"])?.trim()) } else { println!("⚠️ these trades were not made by the code of now (code of the replay {codes:?}) — the commit field stays empty"); Value::Null };
     s["config_hash"] = json!(sha1(py_json(&cfg["strategy_weights"]).as_bytes())?[..8]);

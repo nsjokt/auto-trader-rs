@@ -1,4 +1,4 @@
-//! OKX 현물·무기한. 오류도 200 으로 주고 code 에 적는다.
+//! OKX spot and perpetual. Errors come as 200 too, with the reason in `code`.
 use super::*;
 
 pub struct Okx { perp: bool }
@@ -16,7 +16,7 @@ impl Market for Okx {
     fn symbol(&self, base: &str) -> String { format!("{base}-USDT{}", if self.perp { "-SWAP" } else { "" }) }
     fn registry_name(&self, base: &str) -> String { format!("{base}/USDT{}", if self.perp { ":USDT" } else { "" }) }
     fn calendar_id(&self) -> &'static str { "24x7" }
-    /// 일봉부터는 UTC 자정에 여는 것을 고른다(그냥 1D 는 홍콩 자정).
+    /// From daily up, the bars that open at UTC midnight (plain 1D opens at Hong Kong midnight).
     fn bar_name(&self, tf: &str) -> Option<&'static str> {
         Some(match tf { "1m" => "1m", "3m" => "3m", "5m" => "5m", "15m" => "15m", "30m" => "30m", "1h" => "1H", "2h" => "2H", "4h" => "4H", "6h" => "6Hutc", "12h" => "12Hutc", "1d" => "1Dutc", "1w" => "1Wutc", "1M" => "1Mutc", _ => return None })
     }
@@ -28,18 +28,18 @@ impl Exchange for Okx {
     fn page(&self) -> i64 { 300 }
     fn bars_url(&self, base: &str, tf: &str, s: Span) -> Res<String> {
         let bar = self.bar_name(tf).ok_or_else(|| no_tf(self.door(), tf))?;
-        let path = if s.left <= 1000 { "candles" } else { "history-candles" };      // candles 는 최근 1,440봉까지만
+        let path = if s.left <= 1000 { "candles" } else { "history-candles" };      // candles goes back only 1,440 bars
         Ok(format!("{API}/market/{path}?instId={}&bar={bar}&before={}&after={}&limit={}", self.symbol(base), s.since - 1, s.since + s.n * s.step, s.n))
     }
     fn chart_url(&self, base: &str, bar: &str, before: Option<i64>, n: i64) -> String {
         format!("{API}/market/{}?instId={}&bar={bar}{}&limit={n}", if before.is_some() { "history-candles" } else { "candles" }, self.symbol(base), before.map_or(String::new(), |t| format!("&after={t}")))
     }
-    /// 거래량은 코인 수: 무기한은 계약 수(vol)가 아니라 volCcy, 현물은 vol 이 코인 수다(현물의 volCcy 는 달러).
+    /// Volume is in coins: for perpetuals volCcy, not the number of contracts (vol); for spot vol is already coins (its volCcy is dollars).
     fn read_bars(&self, v: &Value, open_too: bool, now_ms: i64) -> Res<Vec<Row>> {
         let vol = if self.perp { 6 } else { 5 };
         rows(v, if v["code"] == "0" { &v["data"] } else { &Value::Null }, |x| {
             if !x.as_array().is_some_and(|a| a.len() == 9) || !(x[8] == "0" || x[8] == "1") { return None }
-            if x[8] == "0" && !open_too { return Some(None) }                  // 거래소가 아직 확정하지 않은 봉
+            if x[8] == "0" && !open_too { return Some(None) }                  // a bar the exchange has not confirmed yet
             row(ms(&x[0])?, [&x[1], &x[2], &x[3], &x[4], &x[vol]], now_ms).map(Some)
         })
     }
@@ -49,7 +49,7 @@ impl Exchange for Okx {
     fn prices(&self) -> Feed<Prices> { if self.perp { Some((format!("{API}/market/tickers?instType=SWAP"), |v| prices(&v["data"], ["instId", "last", "ts"]))) } else { None } }
     fn prices_on_request(&self) -> bool { false }
     fn day(&self, base: &str) -> Feed<Option<(f64, f64)>> { Some((format!("{API}/market/ticker?instId={}", self.symbol(base)), |v| moved(&v["data"][0]["last"], &v["data"][0]["open24h"]))) }
-    /// 무기한의 수량은 계약 수로 온다(lot).
+    /// Quantities of perpetuals come in contracts (lot).
     fn trades(&self, base: &str, n: i64) -> TradeFeed {
         Some((format!("{API}/market/trades?instId={}&limit={n}", self.symbol(base)), |v, lot| {
             let mut out = v["data"].as_array()?.iter().map(|x| Some((ms(&x["ts"])?, num(&x["px"])?, num(&x["sz"])? * lot, x["side"] == "buy"))).collect::<Option<Vec<_>>>()?;

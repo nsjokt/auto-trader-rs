@@ -1,4 +1,4 @@
-//! 칸 나누기와 표 — 옛 scripts/backtest_matrix.py. 칸 = 거래소 × 시장 × 종목 묶음 × 주기(× 후보의 매개변수 벌).
+//! Splitting into cells, and the table — the old backtest matrix. A cell = exchange × market × group of symbols × interval (× parameter set of the candidate).
 use crate::candidates::{find, Candidate, Set};
 use crate::data::{load, No, Sym};
 use crate::{engine, sim, Res};
@@ -14,16 +14,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// 왕복 비용. 후보 = 원본 _common.COST_GRID, 운영 전략 = 편측 스프레드의 두 배(수수료는 엔진이 따로 뗀다).
+/// Round-trip costs. Candidates = COST_GRID of the original _common, operating strategies = twice the spread per side (the engine takes the fee by itself).
 pub const COSTS: [f64; 3] = [0.0006, 0.0012, 0.0020];
 pub const SPREADS: [f64; 3] = [0.0, 0.0005, 0.001];
 const DAY: f64 = 86400.0;
-/// 엔진은 봉이 닫히고 몇 초 뒤에 판다 — 그때 막 시작한 봉은 보유한 봉이 아니다.
+/// An engine sells a few seconds after the bar closed — the bar that has just started then is not one it held.
 const DELAY: f64 = 60.0;
 
 pub struct Ask {
     pub name: String, pub root: PathBuf, pub data: PathBuf, pub venues: Vec<String>, pub markets: Vec<String>, pub targets: Vec<String>, pub tfs: Vec<String>,
-    /// 비면 전부.
+    /// Empty = all.
     pub sets: Vec<String>,
     pub start: Option<f64>, pub end: Option<f64>, pub common: bool, pub min_trades: usize, pub workers: usize, pub now: f64,
 }
@@ -31,10 +31,10 @@ pub struct Ask {
 pub enum State { NotFor, Missing, Ran, Failed }
 impl State { pub fn word(self) -> &'static str { match self { State::NotFor => "not applicable", State::Missing => "no data", State::Ran => "ran", State::Failed => "failed" } } }
 
-/// 거래 하나. gain = 칸 전체 자본에 대한 몫, ret = 그 거래의 수익률, mae = 보유 중 최대 역행(모르면 NaN).
+/// One trade. gain = share of the whole cell's capital, ret = return of that trade, mae = worst move against it while held (NaN when unknown).
 #[derive(Clone, Debug)]
 pub struct Done { pub symbol: String, pub side: i8, pub opened: f64, pub closed: f64, pub entry: f64, pub exit: f64, pub reason: String, pub ret: f64, pub gain: f64, pub mae: f64 }
-/// 비용 한 칸의 결과. mdd = 후보는 보유 중 평가 포함, 운영 전략은 결산과 같은 정의(실현). late = 한 봉 늦게 들어간 연 수익. 모르는 값 = NaN(빈 칸으로 적는다).
+/// Result for one cost. mdd = for candidates with open holdings valued, for operating strategies as the settlement defines it (realized). late = yearly return entered one bar late. An unknown value = NaN (written as an empty cell).
 #[derive(Clone, Debug)]
 pub struct Score { pub cost: f64, pub trades: Vec<Done>, pub curve: Vec<(f64, f64)>, pub cagr: f64, pub mdd: f64, pub mdd_realized: f64, pub calmar: f64, pub sharpe: f64, pub sortino: f64, pub exposure: f64, pub late: f64 }
 pub struct Row { pub at: [String; 4], pub set: String, pub state: State, pub why: String, pub pass: bool, pub span: (f64, f64), pub scores: Vec<Score>, pub hold: f64, pub print: Vec<String> }
@@ -42,7 +42,7 @@ pub struct Row { pub at: [String; 4], pub set: String, pub state: State, pub why
 enum Work { Lab(&'static Candidate, &'static Set, Vec<(String, Sym)>), Live(engine::Plan) }
 struct Todo { row: Row, work: Option<Work> }
 
-/// 일을 여러 코어로. 30초마다 진행률(stderr). 답 없이 죽은 일은 여기까지 오지 않는다(스레드 묶음이 함께 멈춘다).
+/// Work over several cores. Progress every 30 s (stderr). Work that died without an answer never gets here (the thread scope stops with it).
 pub(crate) fn spread<T: Sync, R: Send>(what: &str, workers: usize, jobs: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let (t0, next, (tx, rx)) = (Instant::now(), AtomicUsize::new(0), mpsc::channel());
     let mut out: Vec<Option<R>> = jobs.iter().map(|_| None).collect();
@@ -66,7 +66,7 @@ pub(crate) fn spread<T: Sync, R: Send>(what: &str, workers: usize, jobs: &[T], f
     out
 }
 
-/// 칸 전부. 자료가 없는 칸·안 맞는 칸도 까닭과 함께 한 줄이다.
+/// All cells. One without data or one that does not fit gets its line too, with the reason.
 pub fn run(a: &Ask) -> Res<Vec<Row>> {
     let lab = find(&a.name);
     if lab.is_none() && !engine::known(&a.name) { return Err(format!("{}: neither a candidate nor an operating strategy (at-lab list){}", a.name, crate::plugins::refused(&a.name))) }
@@ -84,7 +84,7 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
     } } } }
     if cells.is_empty() { return Err("no cells — at least one exchange, market, symbol and interval".into()) }
 
-    // 자료는 한 번씩만 읽는다
+    // Data is read only once each
     let mut keys: Vec<[String; 5]> = cells.iter().filter(|c| c.1.is_some()).flat_map(|(at, s)| at[2].split('+').map(|b| [at[0].clone(), at[1].clone(), b.into(), at[3].clone(), s.map_or("", |s| s.rules.path).into()])).collect();
     keys.sort();
     keys.dedup();
@@ -127,13 +127,13 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
     }).collect())
 }
 
-/// 통과 = 거래가 충분하고 가장 비싼 비용에서도 번다. 후보는 한 봉 늦게 들어가도 벌어야 한다(앞날을 본 신호를 거른다).
+/// Passed = enough trades and a profit even at the highest cost. A candidate must also earn when it enters one bar late (this sifts out signals that saw the future).
 pub fn passes(s: &[Score], min_trades: usize, late: bool) -> bool { s.last().is_some_and(|x| x.trades.len() >= min_trades.max(1) && x.cagr > 0.0 && (!late || x.late > 0.0)) }
 
 fn day(t: f64) -> String { iso_day(t.div_euclid(DAY) as i64) }
 fn years(a: f64, z: f64) -> f64 { (z - a) / DAY / 365.25 }
 
-/// 칸 하나: 비용마다의 점수, 같은 기간 그냥 보유의 연 수익(%), 덧붙일 말.
+/// One cell: a score per cost, the yearly return (%) of simply holding over the same period, and a remark.
 fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
     let (start, end) = row.span;
     match w {
@@ -152,10 +152,10 @@ fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
             Ok((scores, hold(cut.iter().map(|x| &x.1), start, end), String::new()))
         }
         Work::Live(p) => {
-            // 봉은 역행·그냥 보유를 재는 데만 쓴다 — 판단은 엔진이 자기 자료로 한다
+            // The bars are used only to measure moves against a trade and simple holding — the engine decides on its own data
             let paths = row.at[2].split('+').map(|b| {
                 let at = |tf: &str| load(&a.data, (&row.at[0], &row.at[1], b), tf, "", a.now);
-                match at("1h") { Err(No::Missing(_)) => at(&row.at[3]), r => r }.map(|s| (b.to_string(), s)).map_err(|e| format!("{e:?}"))      // 1시간봉이 없으면 칸의 봉으로
+                match at("1h") { Err(No::Missing(_)) => at(&row.at[3]), r => r }.map(|s| (b.to_string(), s)).map_err(|e| format!("{e:?}"))      // without 1h bars, the bars of the cell
             }).collect::<Res<BTreeMap<_, _>>>()?;
             let mut left = 0;
             let scores = SPREADS.iter().map(|half| { let (rows, open) = engine::run(p, &a.data, *half, start, end)?; left = open; live_score(2.0 * half, &rows, p.cap, &paths, start, end) }).collect::<Res<Vec<_>>>()?;
@@ -164,7 +164,7 @@ fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
     }
 }
 
-/// 원장 거래 행 → 점수. 자본 곡선과 낙폭은 결산(calc::curve_stats)과 같은 계산.
+/// Trade rows of the ledger → a score. Equity curve and drawdown are computed the same way as in the settlement (calc::curve_stats).
 pub fn live_score(cost: f64, rows: &[Value], cap: f64, paths: &BTreeMap<String, Sym>, start: f64, end: f64) -> Res<Score> {
     let mut trades = rows.iter().map(|r| {
         let (t, m) = (trade(r)?, &r["metadata"]);
@@ -174,19 +174,19 @@ pub fn live_score(cost: f64, rows: &[Value], cap: f64, paths: &BTreeMap<String, 
         let (opened, closed) = (t.opened as f64 / 1e6, t.closed as f64 / 1e6);
         let b = &paths.get(&t.symbol).ok_or_else(|| format!("{}: a trade of a symbol that is not in the cell", t.symbol))?.path;
         let held = b.t.partition_point(|x| x + b.tf <= opened)..b.t.partition_point(|x| *x < closed - DELAY);
-        let mae = held.map(|i| side as f64 * (if side > 0 { b.l[i] } else { b.h[i] } / entry - 1.0)).fold(0.0, f64::min);      // 봉 안의 순서를 모르니 들고 난 봉도 다 센다
+        let mae = held.map(|i| side as f64 * (if side > 0 { b.l[i] } else { b.h[i] } / entry - 1.0)).fold(0.0, f64::min);      // the order inside a bar is unknown, so the bars of entry and exit count whole
         Ok(Done { symbol: t.symbol.clone(), side, opened, closed, entry, exit: num("exit_price")?, reason: word("reason", "exit_reason")?, ret: t.pnl / t.size, gain: t.pnl / cap, mae })
     }).collect::<Res<Vec<Done>>>()?;
-    trades.sort_by(|a, b| a.closed.total_cmp(&b.closed).then(a.gain.total_cmp(&b.gain)));      // 같은 시각이면 손실 먼저(결산과 같음)
+    trades.sort_by(|a, b| a.closed.total_cmp(&b.closed).then(a.gain.total_cmp(&b.gain)));      // at the same time losses first (as in the settlement)
     let mut now = cap;
     let curve: Vec<(f64, f64)> = std::iter::once((start, cap)).chain(trades.iter().map(|t| { now += t.gain * cap; (t.closed, now) })).collect();
     let daily: Vec<(i64, f64)> = ((start / DAY) as i64..=(end / DAY) as i64).map(|d| (d, curve[curve.partition_point(|x| x.0 < (d + 1) as f64 * DAY).max(1) - 1].1)).collect();
     let s = curve_stats(&daily, 365.0, &curve.iter().map(|x| ((x.0 * 1e6) as i64, x.1)).collect::<Vec<_>>());
-    let f = |k: &str| s[k].as_f64().unwrap_or(f64::NAN);                         // 계산할 수 없는 값(낙폭 0 의 칼마 등) = 모름
+    let f = |k: &str| s[k].as_f64().unwrap_or(f64::NAN);                         // what cannot be computed (Calmar with a drawdown of 0 …) = unknown
     Ok(Score { cost, trades, curve, cagr: f("cagr_pct"), mdd: f("mdd_pct"), mdd_realized: f("mdd_pct"), calmar: f("calmar"), sharpe: f("sharpe"), sortino: f64::NAN, exposure: f64::NAN, late: f64::NAN })
 }
 
-/// 같은 기간 종목을 같은 돈씩 들고만 있었을 때의 연 수익(%).
+/// Yearly return (%) of just holding the symbols with equal money over the same period.
 fn hold<'a>(l: impl Iterator<Item = &'a Sym>, start: f64, end: f64) -> f64 {
     let x: Vec<f64> = l.map(|s| {
         let c: Vec<f64> = s.sig.t.iter().zip(&s.sig.c).filter(|x| *x.0 >= start && *x.0 < end).map(|x| *x.1).collect();
@@ -195,14 +195,14 @@ fn hold<'a>(l: impl Iterator<Item = &'a Sym>, start: f64, end: f64) -> f64 {
     ((x.iter().sum::<f64>() / x.len() as f64).powf(1.0 / years(start, end)) - 1.0) * 100.0
 }
 
-/// 닫힌 거래 기준 기간별 수익(그 기간 시작 자본 대비 %). n = 4 연도, 7 달. 거래 없는 기간은 빠진다.
+/// Return per period from closed trades (% of the capital at its start). n = 4 year, 7 month. Periods without a trade are left out.
 pub fn by_period(curve: &[(f64, f64)], n: usize) -> BTreeMap<String, f64> {
     let mut last: BTreeMap<String, f64> = BTreeMap::new();
     for x in &curve[1..] { last.insert(day(x.0)[..n].into(), x.1); }
     let mut before = curve[0].1;
     last.into_iter().map(|(k, v)| { let r = (v / before - 1.0) * 100.0; before = v; (k, r) }).collect()
 }
-/// 아래에서 q 자리(사이는 비례).
+/// The q position from below (in proportion between two values).
 fn quantile(mut v: Vec<f64>, q: f64) -> f64 {
     if v.is_empty() || v.iter().any(|x| x.is_nan()) { return f64::NAN }
     v.sort_by(f64::total_cmp);
@@ -211,7 +211,7 @@ fn quantile(mut v: Vec<f64>, q: f64) -> f64 {
 }
 fn n2(x: f64) -> String { if x.is_finite() { format!("{x:.2}") } else { String::new() } }
 
-/// cells.csv 한 줄의 칸들. 안 돈 칸은 점수 칸이 비어 있다.
+/// The cells of one line of cells.csv. For a cell that was not run, the score fields are empty.
 fn columns(r: &Row) -> Vec<(String, String)> {
     let ran = r.state == State::Ran;
     let mut out: Vec<(String, String)> = ["venue", "market", "target", "tf"].iter().zip(&r.at).map(|(k, v)| (k.to_string(), v.clone())).collect();
@@ -321,7 +321,7 @@ pub fn summary(a: &Ask, rows: &[Row]) -> String {
     l.join("\n") + "\n"
 }
 
-/// 두 파일을 쓰고 다시 읽어 줄 수를 본다.
+/// Writes the two files and reads them back to check the number of lines.
 pub fn save(out: &Path, a: &Ask, rows: &[Row]) -> Res<()> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let f = out.join("cells.csv");

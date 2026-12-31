@@ -1,5 +1,5 @@
-//! 날마다 한 파일인 기록 — parquet 에 이어 붙이기(같은 줄은 처음 것만)와 살아 있던 분 표시(alive_YYYYMMDD.txt). 청산(liq)·호가(book) 수집기가 쓴다.
-//! 파일은 통째로 새로 써서 바꿔 단다 — 쓰다 죽어도 옛것이 남는다. 폴더 하나에 쓰는 프로그램은 하나.
+//! Records with one file per day — appending to a parquet file (of equal rows only the first) and marking the minutes it was alive (alive_YYYYMMDD.txt). Used by the liquidation (liq) and order-book (book) collectors.
+//! A file is written whole and swapped in — a death in mid-write leaves the old one. One writing program per folder.
 use crate::Res;
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
 use at_runtime::replay::{iso_naive, parse_iso};
@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell { I(i64), F(f64), S(String), No }
-/// 첫 칸 = ts(밀리초).
+/// The first cell = ts (ms).
 pub type Row = Vec<Cell>;
-/// 열 이름과 종류(i 정수 · f 소수 · s 글자).
+/// Column names and kinds (i integer · f decimal · s text).
 pub type Cols<'a> = &'a [(String, char)];
 
-/// 날(UTC) → 20261226
+/// Day (UTC) → 20261226
 pub fn day(ms: i64) -> String { iso_naive(ms * 1000)[..10].replace('-', "") }
 
 fn parse(f: File, cols: Cols) -> Res<Vec<Row>> {
@@ -39,7 +39,7 @@ fn parse(f: File, cols: Cols) -> Res<Vec<Row>> {
     }
     Ok(out)
 }
-/// 못 읽는 파일(옛 수집기가 쓰다 끊긴 것)은 옆으로 치우고 새로 시작한다 — 거기서 멈추면 앞으로의 기록까지 잃는다.
+/// A file that cannot be read (cut off by the old collector) is moved aside and a new one is started — stopping there would lose what is still to come.
 pub fn read(p: &Path, cols: Cols) -> Res<Vec<Row>> {
     let f = match File::open(p) { Ok(f) => f, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]), Err(e) => return Err(format!("{}: {e}", p.display())) };
     parse(f, cols).or_else(|e| {
@@ -70,12 +70,12 @@ fn write(p: &Path, cols: Cols, rows: &[Row]) -> Res<()> {
         Ok(fs::rename(&tmp, p)?)
     };
     go().map_err(|e| {
-        let _ = fs::remove_file(&tmp);      // 치우기까지 안 되어도 알릴 것은 쓰기 오류다
+        let _ = fs::remove_file(&tmp);      // even if this fails too, the thing to report is the write error
         format!("{}: {e}", p.display())
     })
 }
 
-/// 줄들을 날짜별 파일(머리말_YYYYMMDD.parquet)에 붙인다. key 가 같은 줄은 먼저 있던 것을 남긴다. 돌려줌 = (새로 적은 줄 수, 날 → 그 파일의 줄 수).
+/// Appends rows to the file of their day (<head>_YYYYMMDD.parquet). Of rows with the same key the one already there stays. Returns (rows newly written, day → rows in that file).
 pub fn append(dir: &Path, head: &str, cols: Cols, rows: Vec<Row>, key: &dyn Fn(&Row) -> String) -> Res<(usize, BTreeMap<String, usize>)> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (mut days, mut new, mut total) = (BTreeMap::<String, Vec<Row>>::new(), 0, BTreeMap::new());
@@ -92,14 +92,14 @@ pub fn append(dir: &Path, head: &str, cols: Cols, rows: Vec<Row>, key: &dyn Fn(&
     Ok((new, total))
 }
 
-// ── 살아 있던 분: 한 줄 = "HH:MM"(UTC). 줄이 없는 구간 = 수집이 끊겼던 때(조용한 시장과 구분) ──
+// ── minutes it was alive: one line = "HH:MM" (UTC). A stretch without lines = collection had stopped (as opposed to a quiet market) ──
 fn hhmm(l: &str) -> Option<i64> {
     let b = l.as_bytes();
     if b.len() != 5 || b[2] != b':' { return None }
     let (h, m): (i64, i64) = (l[..2].parse().ok()?, l[3..].parse().ok()?);
     (h < 24 && m < 60).then_some(h * 60 + m)
 }
-/// from 부터 to 까지의 분(epoch 분, 양 끝 포함)을 적는다. 이미 적힌 분은 건너뛰고, 쓰다 끊긴 끝 줄은 걷어 낸다.
+/// Writes the minutes from `from` to `to` (epoch minutes, both ends included). Minutes already written are skipped, a cut-off last line is removed.
 pub fn mark(dir: &Path, from: i64, to: i64) -> Res<()> {
     let mut days = BTreeMap::<i64, Vec<i64>>::new();
     for m in from..=to { days.entry(m.div_euclid(1440)).or_default().push(m.rem_euclid(1440)) }
@@ -115,7 +115,7 @@ pub fn mark(dir: &Path, from: i64, to: i64) -> Res<()> {
     }
     Ok(())
 }
-/// 마지막으로 살아 있던 분(epoch 분). 기록이 없으면 None, 못 읽으면 오류.
+/// The last minute it was alive (epoch minutes). No record = None, unreadable = an error.
 pub fn last_alive(dir: &Path) -> Res<Option<i64>> {
     let er = |x: std::io::Error| format!("{}: {x}", dir.display());
     let all = match fs::read_dir(dir) { Ok(l) => l.collect::<Result<Vec<_>, _>>().map_err(er)?, Err(x) if x.kind() == std::io::ErrorKind::NotFound => vec![], Err(x) => return Err(er(x)) };

@@ -1,6 +1,6 @@
-//! 전략 대조 감시 — 봉이 새로 닫힌 엔진마다 모의매매 원장과 같은 엔진의 재생(at-bot replay)을 견준다. scripts/parity_watch.py · core/parity/ 에서 옮김.
-//! 결과 = results/parity/<엔진>.json · history.jsonl · state.json(화면이 읽는 모양 그대로), 새 불일치·해소·실패는 알림 보관함으로.
-//! 늘 SINCE 부터 전체를 견준다 → 작업이 밀리거나 죽어도 다음 한 번으로 따라잡는다.
+//! The parity watch — whenever an engine's bar has closed, compares the paper ledger with the replay of the same engine (at-bot replay). Brought over from the old Python parity watch.
+//! Results = results/parity/<engine>.json · history.jsonl · state.json (in the shape the screens read); new mismatches, cleared ones and failures go to the alert outbox.
+//! Always compares everything from SINCE on → after a delay or a death the next run catches up by itself.
 use crate::ledger::js::{self, J};
 use crate::replay_data::Src;
 use crate::{alerts, obj, Res};
@@ -18,27 +18,27 @@ use std::time::Duration;
 const S: i64 = 1_000_000;
 const DAY: i64 = 86_400;
 const SINCE: &str = "2026-11-21T00:00:00";
-/// 재생은 여기부터 예열한다 — 짧으면 자본 경로가 달라 크기가 바뀐다. shortcut: 고정 날짜라 재생이 날마다 길어진다, 1년 뒤 다시 잰다.
+/// The replay warms up from here — too short a warm-up gives another path of capital and so other sizes. shortcut: a fixed date makes the replay longer every day, measure it again in a year.
 const WARMUP: &str = "2026-01-01T00:00:00";
-/// 봉 마감 뒤 봇의 판단·청산이 끝날 여유.
+/// Time for the bot to finish deciding and exiting after a bar closes.
 const SETTLE: i64 = 600;
 const BAD: [&str; 3] = ["exit_differs", "paper_only", "replay_only"];
 const WAIT_ALERT_AT: i64 = 3;
-/// 봇 기록이 이보다 오래 비면 봇이 멈춰 있던 것(기록은 1분 또는 5분마다 남는다).
+/// A gap in the bot's log longer than this = the bot had stopped (it logs every minute or every 5).
 const DOWN_GAP: i64 = 900;
 
-/// 시각 = UTC 마이크로초. closed 없음 = 열린 포지션.
+/// Times = UTC µs. No `closed` = an open position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trade { pub engine: String, pub symbol: String, pub opened: i64, pub closed: Option<i64>, pub size: f64, pub pnl: Option<f64> }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item { pub kind: &'static str, pub engine: String, pub symbol: String, pub bar: String, pub paper: Option<Trade>, pub replay: Option<Trade>, pub note: String }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Eng { pub name: String, pub strategy: String, pub bar: i64, pub aux: Option<Aux> }
-/// 주식 엔진 — 원장이 아니라 지갑 파일을 견준다.
+/// A stock engine — its wallet file is compared, not the ledger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Aux { pub state: String, pub status: String, pub calendar: String }
 
-/// 자료를 어디부터 받나(µs). A listing-event engine: only the listings inside the comparison window (재생은 자료가 있는 상장을 모두 매매한다 → 옛 상장까지 받으면 그 손익만큼 자본이 달라져 거래 크기가 바뀐다). 앞 열흘은 받는 쪽이 더 본다.
+/// From where to fetch data (µs). A listing-event engine: only the listings inside the comparison window (the replay trades every listing it has data for → older listings would change the capital by their profit, and with it the sizes). The fetching side looks ten days further back by itself.
 pub fn fetch_from(strategy: &str) -> i64 { parse_iso(if feed(strategy).is_some_and(Feed::listings) { SINCE } else { WARMUP }).unwrap() }
 /// An engine whose judgement settings changed is compared from that deploy (the registration's `since`) — earlier trades used the old settings.
 pub fn since(engine: &str) -> i64 { registry::strategies().iter().flat_map(|s| s.since).filter(|c| engine.starts_with(c.0)).map(|c| c.1).chain([SINCE]).map(|t| parse_iso(t).unwrap()).max().unwrap() }
@@ -49,19 +49,19 @@ fn continuous(strategy: &str) -> bool { registry::find(strategy).is_some_and(|s|
 fn seconds(iv: &str) -> i64 {
     let iv = iv.trim().to_lowercase();
     let unit = match iv.chars().last() { Some('m') => 60, Some('h') => 3600, Some('d') => DAY, Some('w') => 7 * DAY, _ => return 0 };
-    iv[..iv.len() - 1].parse::<i64>().unwrap_or(0) * unit      // 0 = 모름 → run 이 실패로 알린다
+    iv[..iv.len() - 1].parse::<i64>().unwrap_or(0) * unit      // 0 = unknown → run reports it as a failure
 }
 
-// ── 대조 ──
-/// 봉은 같은데 다른 거래인가. 봇과 재생은 자본이 달라 크기가 조금 다르다(12-27 실측 24건 0.77~1.24배, 수익률 차 2.3%p 까지) → 두 배·3%p 를 넘어야 다른 것으로 본다. 방향이 뒤집히면 수익률이 갈린다.
+// ── comparing ──
+/// Same bar but another trade? Bot and replay have different capital, so sizes differ a little (12-27, 24 measured: 0.77–1.24 times, returns up to 2.3 points apart) → only beyond twice the size or 3 points does it count as different. A flipped direction shows in the return.
 fn unlike(p: &Trade, r: &Trade) -> Option<String> {
     let k = p.size / r.size;
     if p.size > 0.0 && r.size > 0.0 && !(0.5..=2.0).contains(&k) { return Some(format!("size {k:.2}x")) }
     let of = |t: &Trade| t.pnl.filter(|_| t.size > 0.0).map(|x| x / t.size * 100.0);
     of(p).zip(of(r)).filter(|(a, b)| (a - b).abs() > 3.0).map(|(a, b)| format!("return {a:+.1}% against {b:+.1}%"))
 }
-/// 짝 = 같은 종목, 진입 봉 차이 1봉까지(날짜 단위면 같은 날만), 가까운 것부터 하나씩. 청산 봉이 1봉 넘게 다르거나 한쪽만 열려 있거나, 크기·수익률이 크게 다르면(note 에 적음) exit_differs.
-/// blocks = 위험 한도가 진입을 막은 시각들(그 엔진 것) — 진입 봉 앞뒤 1봉이면 봇이 안 산 까닭이다.
+/// A pair = same symbol, entry bars at most 1 apart (daily: the same day only), nearest first, one to one. Exit bars more than 1 apart, only one side open, or size or return far apart (in note) = exit_differs.
+/// blocks = times a risk limit stopped an entry of that engine — within 1 bar of the entry it explains why the bot did not buy.
 pub fn compare(paper: &[Trade], replay: &[Trade], bar: i64, daily: bool, blocks: &[i64], since: i64) -> Vec<Item> {
     let (key, tol) = (|t: i64| t.div_euclid(bar * S), if daily { 0 } else { 1 });
     let keep = |v: &[Trade]| -> Vec<Trade> { v.iter().filter(|t| t.opened >= since).cloned().collect() };
@@ -90,7 +90,7 @@ pub fn compare(paper: &[Trade], replay: &[Trade], bar: i64, daily: bool, blocks:
     out
 }
 
-/// 봇 기록(bot.log.1 + bot.log)의 시각이 비는 구간 = 봇이 멈춰 있던 때. 마지막 줄 뒤의 침묵은 판정하지 않는다. 파일이 없으면 넘어가고 못 읽으면 오류.
+/// Stretches without a line in the bot's log (bot.log.1 + bot.log) = the bot had stopped. Silence after the last line is not judged. No file = skipped, unreadable = an error.
 pub fn down(logs: &Path) -> Res<Vec<(i64, i64)>> {
     let mut t = vec![];
     for f in ["bot.log.1", "bot.log"] {
@@ -100,7 +100,7 @@ pub fn down(logs: &Path) -> Res<Vec<(i64, i64)>> {
     t.sort_unstable();
     Ok(t.windows(2).filter(|w| w[1] - w[0] > DOWN_GAP * S).map(|w| (w[0], w[1])).collect())
 }
-/// 재생의 진입(청산이 다르면 청산) 때 봇이 멈춰 있었으면 전략의 불일치가 아니다.
+/// If the bot had stopped at the replay's entry (or at the exit, when exits differ), it is not the strategy's mismatch.
 pub fn mark_down(items: &mut [Item], gaps: &[(i64, i64)]) {
     for x in items {
         let at = match (x.kind, &x.replay) { ("replay_only", Some(r)) => Some(r.opened), ("exit_differs", Some(r)) if x.note.is_empty() => r.closed, _ => None };
@@ -110,7 +110,7 @@ pub fn mark_down(items: &mut [Item], gaps: &[(i64, i64)]) {
     }
 }
 
-/// 주식 엔진: 봇의 지갑과, 같은 일봉으로 첫날부터 다시 돌린 지갑 — 보유 종목과 거래(날짜·종목·방향)만. 주수·금액은 배당 조정으로 조금씩 달라진다.
+/// Stock engines: the bot's wallet against one run again from the first day on the same daily bars — holdings and trades (date, symbol, side) only. Shares and amounts drift a little through dividend adjustment.
 pub fn compare_equity(name: &str, bot: &Value, again: &Value) -> Vec<Item> {
     let item = |kind, symbol: &str, bar: &str, note: &str| Item { kind, engine: name.into(), symbol: symbol.into(), bar: bar.into(), paper: None, replay: None, note: note.into() };
     let trades = |v: &Value| -> BTreeSet<[String; 3]> { v["trades"].as_array().into_iter().flatten().map(|t| ["date", "ticker", "side"].map(|k| t[k].as_str().unwrap_or("").to_string())).collect() };
@@ -123,8 +123,8 @@ pub fn compare_equity(name: &str, bot: &Value, again: &Value) -> Vec<Item> {
     out
 }
 
-// ── 알림 ──
-/// 한 번 돈 결과 → (보낼 글, 새 상태). 첫 실행은 이미 있던 불일치를 기준선으로 삼고 한 줄만. 새 불일치와 그 해소는 한 번씩(이번에 견준 엔진만), 자료 늦음은 연속 세 번째에, 같은 실패는 다시 나을 때까지 한 번.
+// ── alerts ──
+/// Result of one run → (texts to send, new state). The first run takes the mismatches already there as its baseline and sends one line. A new mismatch and its clearing are told once each (only for engines compared this time), late data at the third time in a row, the same failure once until it recovers.
 pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, bool)], errors: &BTreeMap<String, String>) -> (Vec<String>, J) {
     let set = |k: &str| -> BTreeSet<String> { state.get(k).map(|v| v.arr().iter().filter_map(|x| x.s().map(String::from)).collect()).unwrap_or_default() };
     let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>();
@@ -153,13 +153,13 @@ pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, boo
     (msgs, state.clone().with("seen", list(&seen)).with("wait_streak", streak).with("baselined", true).with("error_seen", list(&now_err)))
 }
 
-// ── 원장 ──
+// ── ledger ──
 fn open(db: &Path) -> Res<Connection> {
     let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", db.display()))?;
     c.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
     Ok(c)
 }
-/// 표가 없으면 None — 잠김 같은 다른 오류는 올린다(빈 목록으로 삼키면 대조가 조용히 빠진다).
+/// No such table = None — other errors, such as a lock, are passed up (swallowed as an empty list the comparison would silently be skipped).
 fn rows<T>(c: &Connection, table: &str, cols: &str, f: impl FnMut(&Row) -> rusqlite::Result<T>) -> Res<Option<Vec<T>>> {
     let e = |x: rusqlite::Error| format!("{table}: {x}");
     if c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get::<_, i64>(0)).map_err(e)? == 0 { return Ok(None) }
@@ -167,7 +167,7 @@ fn rows<T>(c: &Connection, table: &str, cols: &str, f: impl FnMut(&Row) -> rusql
     let got = q.query_map([], f).map_err(e)?.collect::<rusqlite::Result<Vec<T>>>().map_err(e)?;
     Ok(Some(got))
 }
-/// 견줄 엔진들: 켜져 있는 코인 엔진(engine_control) + 주식 엔진(deploy_roster).
+/// The engines to compare: coin engines that are on (engine_control) + stock engines (deploy_roster).
 pub fn roster(db: &Path) -> Res<Vec<Eng>> {
     let c = open(db)?;
     let mut out: Vec<Eng> = rows(&c, "engine_control", "engine_name, strategy_type, interval, effective_active", |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<i64>>(3)?)))?
@@ -178,7 +178,7 @@ pub fn roster(db: &Path) -> Res<Vec<Eng>> {
         .unwrap_or_default().into_iter().filter(|x| x.0).map(|x| x.1));
     Ok(out)
 }
-/// 원장의 거래와 열린 포지션(SINCE 뒤에 들어간 것), 위험 한도가 막은 기록 (엔진, 시각).
+/// Trades and open positions of the ledger (entered after SINCE), and entries stopped by a risk limit (engine, time).
 pub fn paper(db: &Path) -> Res<(Vec<Trade>, Vec<(String, i64)>)> {
     let c = open(db)?;
     type Raw = (String, String, f64, Option<f64>, String, Option<String>);
@@ -194,11 +194,11 @@ pub fn paper(db: &Path) -> Res<(Vec<Trade>, Vec<(String, i64)>)> {
     let b = rows(&c, "risk_blocks", "engine, blocked_at", |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.unwrap_or_default();
     Ok((out, b.into_iter().map(|(e, t)| Ok((e, at(&t)?))).collect::<Res<Vec<_>>>()?.into_iter().filter(|x| x.1 >= from).collect()))
 }
-/// 원장의 시각 글자(구분자 T 또는 빈칸, 시간대 없으면 UTC).
+/// Time text of the ledger (separated by T or a space, UTC when no zone is given).
 fn at(s: &str) -> Res<i64> { parse_iso(s.strip_suffix('Z').unwrap_or(s)) }
 
-// ── 봉·자료 ──
-/// 지금 끝난 봉의 번호. 코인 = 마감 + SETTLE 뒤에 넘어간다, 주식 = 가장 최근에 끝난 정규장(마감 30분 뒤)의 시각. 봉 길이를 모르면 None.
+// ── bars and data ──
+/// Number of the bar that has ended by now. Coins = moves on at close + SETTLE, stocks = time of the latest regular session that ended (30 minutes past the close). Unknown bar length = None.
 pub fn bar_no(e: &Eng, now: i64) -> Option<i64> {
     let s = now.div_euclid(S);
     match &e.aux {
@@ -207,7 +207,7 @@ pub fn bar_no(e: &Eng, now: i64) -> Option<i64> {
         _ => Some((s - SETTLE).div_euclid(e.bar)),
     }
 }
-/// 재생이 읽는 봉 파일(자료 폴더 기준)과 봉 길이(초). Listing-event bars are 1-minute and are checked when the spec is made.
+/// The bar files the replay reads (from the data folder) and their bar length (s). Listing-event bars are 1-minute and are checked when the spec is made.
 fn files(cfg: &Value, strategy: &str) -> Vec<(String, i64)> {
     let st = registry::find(strategy);
     let s = &cfg[st.map_or(strategy, |x| x.section())];
@@ -220,7 +220,7 @@ fn files(cfg: &Value, strategy: &str) -> Vec<(String, i64)> {
         _ => vec![],      // symbols from listing notices · not replayed
     }).collect()
 }
-/// 방금 끝난 봉이 없는 파일들 — 낡은 자료로도 재생은 돌아 '봇만 거래'로 보인다. 마지막 봉이 닫히기 전에 저장된 것도 낡음. 견주기 시작 전에 끊긴 파일(상장 폐지)과 없는 파일(재생이 멈춘다)은 빼고.
+/// Files without the bar that has just ended — the replay runs on stale data too, and it would look like 'only the bot traded'. A last bar saved before it closed is stale as well. Files that ended before the comparison starts (delisted) and missing files (the replay stops on those) are left out.
 pub fn stale(data: &Path, files: &[(String, i64)], now: i64) -> Res<Vec<String>> {
     let (mut out, from) = (vec![], parse_iso(SINCE)? / S);
     for (f, bar) in files {
@@ -235,8 +235,8 @@ pub fn stale(data: &Path, files: &[(String, i64)], now: i64) -> Res<Vec<String>>
     Ok(out)
 }
 
-// ── 한 번 ──
-/// 바깥 일 셋: 자료 받기(못 받은 것) · 전략 재생(거래) · 주식 재생(지갑). 시험은 가짜로.
+// ── one run ──
+/// The three things done outside: fetching data (what did not come) · replaying a strategy (trades) · replaying a stock engine (wallet). Fakes in tests.
 pub struct Watch<'a> {
     pub root: &'a Path, pub data: &'a Path, pub cfg: &'a Value, pub now: i64,
     pub fetch: &'a dyn Fn(&str) -> Vec<String>,
@@ -250,7 +250,7 @@ impl Watch<'_> {
     fn out(&self) -> PathBuf { self.root.join("results/parity") }
 
     fn strategy(&self, s: &str, engines: &[&Eng], paper: &[Trade], blocks: &[(String, i64)], gaps: &[(i64, i64)]) -> Vec<(String, Got)> {
-        // 접는 중(drain_only)인 주식 엔진: 봇은 다 팔았고 재생은 전략 그대로 들고 있다 — 견주면 거짓 불일치
+        // A stock engine being wound down (drain_only): the bot has sold everything while the replay goes on holding — comparing them gives a false mismatch
         if engines[0].aux.is_some() && self.cfg["equity"][s]["drain_only"] == true { return engines.iter().map(|e| (e.name.clone(), Got::Unsupported)).collect() }
         if engines[0].aux.is_some() { return engines.iter().map(|e| (e.name.clone(), self.stock(e).map_or_else(Got::Error, |i| Got::Ok(i, vec![])))).collect() }
         let all = |f: &dyn Fn() -> Got| engines.iter().map(|e| (e.name.clone(), f())).collect();
@@ -277,13 +277,13 @@ impl Watch<'_> {
         if a.status != "ok" || a.state.is_empty() { return Err(format!("the engine did not start ({}) — look at the rustbot log", a.status)) }      // so that it does not look like '0 differences = fine'
         if a.calendar != "US" || e.bar != DAY { return Err(format!("only daily US engines are compared (calendar {}, bar {} s)", a.calendar, e.bar)) }
         let p = self.root.join(&a.state);
-        if !p.exists() { return Ok(vec![]) }      // 첫 하루가 아직 안 지났다
+        if !p.exists() { return Ok(vec![]) }      // its first day is not over yet
         let bot = at_engines::spec::read_json(&p)?;
         if bot["equity_curve"].as_array().ok_or_else(|| format!("{}: no equity_curve", a.state))?.is_empty() { return Ok(vec![]) }      // the first day is not over yet
         Ok(compare_equity(&e.name, &bot, &(self.equity)(e, &bot)?))
     }
 
-    /// 봉이 새로 닫힌 엔진들을 견주고 (엔진, 상태)들을 돌려준다. force = 그 전략은 봉과 상관없이.
+    /// Compares the engines whose bar has closed and returns (engine, state). force = that strategy whatever its bar.
     pub fn run(&self, engines: &[Eng], db: &Path, force: Option<&str>) -> Res<Vec<(String, &'static str)>> {
         let path = self.out().join("state.json");
         let mut state = match std::fs::read_to_string(&path) { Ok(t) => js::parse(&t).map_err(|e| format!("{}: {e}", path.display()))?, Err(e) if e.kind() == std::io::ErrorKind::NotFound => obj! {}, Err(e) => return Err(format!("{}: {e}", path.display())) };
@@ -295,7 +295,7 @@ impl Watch<'_> {
             if !new && force != Some(&e.strategy) { continue }
             match due.iter_mut().find(|d| d.0 == e.strategy) { Some(d) => d.1.push(e), None => due.push((&e.strategy, vec![e])) }
         }
-        state.set("last_run", iso_utc(self.now));      // 살아 있다는 표시 — 재생이 길어 먼저 적는다
+        state.set("last_run", iso_utc(self.now));      // a sign of life — written first because the replay takes long
         write(&path, &state)?;
         if due.is_empty() { return if lost.is_empty() { Ok(vec![]) } else { Err(lost.into_iter().map(|x| x.1).collect::<Vec<_>>().join(" · ")) } }
         let ((paper, blocks), gaps) = (paper(db)?, down(&self.root.join("logs"))?);
@@ -319,7 +319,7 @@ impl Watch<'_> {
                 };
                 write(&self.out().join(format!("{name}.json")), &r)?;
                 history += &(obj! { "engine" => name.clone(), "checked_at" => iso_utc(self.now), "status" => status, "counts" => counts }.dumps() + "\n");
-                if let Some(b) = bar_no(e, self.now).filter(|_| status != "data_wait") { bars.set(&name, b) }      // 기다림 = 다음 회차에 다시
+                if let Some(b) = bar_no(e, self.now).filter(|_| status != "data_wait") { bars.set(&name, b) }      // waiting = again next time
                 waits.push((name.clone(), status == "data_wait"));
                 if let ("error", Some(w)) = (status, error) { errors.insert(s.to_string(), w); }
                 if status == "ok" { ok.insert(name.clone(), items); }
@@ -329,7 +329,7 @@ impl Watch<'_> {
         let h = self.out().join("history.jsonl");
         std::fs::OpenOptions::new().create(true).append(true).open(&h).and_then(|mut f| f.write_all(history.as_bytes())).map_err(|e| format!("{}: {e}", h.display()))?;
         let (msgs, state) = alerts(&state, &ok, &waits, &errors);
-        let sent: Vec<String> = msgs.iter().filter_map(|m| (self.send)(m).err()).collect();      // 보관함에 적은 뒤에 '알렸다'를 적는다 — 사이에 죽으면 한 번 더 간다(사라지는 것보다 낫다)
+        let sent: Vec<String> = msgs.iter().filter_map(|m| (self.send)(m).err()).collect();      // 'told' is written after the outbox — a death in between tells it once more (better than losing it)
         write(&path, &state.with("last_bar", bars))?;
         if sent.is_empty() { Ok(done) } else { Err(format!("could not leave the alert: {}", sent.join(" · "))) }
     }
@@ -340,8 +340,8 @@ fn write(p: &Path, x: &J) -> Res<()> {
     std::fs::write(&tmp, x.indented()).and_then(|_| std::fs::rename(&tmp, p)).map_err(e)
 }
 
-// ── 재생(at-bot) ──
-/// 재생을 부르는 쪽: 실행 파일과 자료 폴더, 그 자료 폴더의 시세 저장소.
+// ── replay (at-bot) ──
+/// Calls the replay: the program, the data folder, and the quote store in that folder.
 pub struct Bot<'a> { pub bin: &'a str, pub data: &'a Path, pub tmp: &'a Path }
 impl Bot<'_> {
     fn call(&self, mode: &str, args: &[(&str, String)]) -> Res<()> {
@@ -368,12 +368,12 @@ impl Bot<'_> {
         self.call("replay", &args)
     }
 
-    /// 한 전략을 WARMUP 부터 end 까지 → 그 전략 엔진들의 거래(열린 것 포함). 시세 저장소 = 봇이 읽는 것(market_snapshot 은 어제까지의 사본이라 오늘 봉이 없다).
+    /// One strategy from WARMUP to end → the trades of its engines (open ones too). Quote store = the one the bot reads (market_snapshot is a copy up to yesterday, without today's bars).
     pub fn trades(&self, cfg: &Value, strategy: &str, end: i64) -> Res<Vec<Trade>> {
         let io = |e: std::io::Error| e.to_string();
         let (start, out, seen) = (parse_iso(WARMUP)?, self.tmp.join("out.jsonl"), self.tmp.join("in"));
         let mut spec = self.specs(cfg, strategy, start, end)?;
-        for s in &mut spec { s["since"] = "1970-01-01".into() }      // 새 장부의 거래를 모두 센다(운영 값 = 지갑을 나눈 날부터)
+        for s in &mut spec { s["since"] = "1970-01-01".into() }      // count every trade of the new book (in operation it is from the day the wallets were split)
         let live = self.data.join("market");
         let data = if live.is_dir() {
             std::fs::create_dir_all(seen.join("market_snapshot")).map_err(io)?;
@@ -400,7 +400,7 @@ impl Bot<'_> {
             Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: at(s("opened_at")?)?, closed: if closed { Some(at(s("closed_at")?)?) } else { None }, size: n("size_usd")?, pnl: if closed { Some(n("pnl_usd")?) } else { None } })
         }).collect()
     }
-    /// 주식 엔진을 봇과 같은 첫날·처음 금액·현금 이자로 다시 → 지갑. 봇처럼 배당을 현금으로 받는다.
+    /// Runs a stock engine again from the bot's first day, amount and cash interest → its wallet. Dividends are taken as cash, like the bot does.
     pub fn wallet(&self, cfg: &Value, e: &Eng, bot: &Value) -> Res<Value> {
         let (mut cfg, curve) = (cfg.clone(), bot["equity_curve"].as_array().ok_or("the wallet has no equity_curve")?);
         let day = |x: Option<&Value>| x.and_then(|x| x[0].as_str()).ok_or("the wallet has no date".to_string()).and_then(|d| parse_iso(&format!("{d}T00:00:00")));
@@ -421,7 +421,7 @@ impl Bot<'_> {
 fn show(p: &Path) -> String { p.to_string_lossy().into_owned() }
 fn secs(us: i64) -> String { format!("{}", us as f64 / 1e6) }
 
-/// 명령 `at-jobs parity [전략]` — 전략을 적으면 봉과 상관없이 그것도. AT_BOT = at-bot 실행 파일(기본 = PATH 의 at-bot), AT_DATA_ROOT = 자료 폴더.
+/// The command `at-jobs parity [strategy]` — a named strategy is compared whatever its bar. AT_BOT = the at-bot program (default = at-bot on the PATH), AT_DATA_ROOT = data folder.
 pub fn main(force: Option<&str>, now: f64) -> Res<()> {
     let (root, data, now) = (PathBuf::from("."), PathBuf::from(std::env::var("AT_DATA_ROOT").unwrap_or_else(|_| "data".into())), (now * 1e6) as i64);
     let dir = root.join("results/parity");
@@ -435,7 +435,7 @@ pub fn main(force: Option<&str>, now: f64) -> Res<()> {
     let (cfg, bin, db) = (at_runtime::yaml::config(&root.join("config.yaml"))?, std::env::var("AT_BOT").unwrap_or_else(|_| "at-bot".into()), data.join("trades.db"));
     let tmp = std::env::temp_dir().join(format!("parity_{}", std::process::id()));
     let fresh = || -> Res<()> { 
-        std::fs::remove_dir_all(&tmp).ok();      // 앞 재생의 것(처음엔 없다)
+        std::fs::remove_dir_all(&tmp).ok();      // from the replay before (none the first time)
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display())) };
     let bot = Bot { bin: &bin, data: &data, tmp: &tmp };
     let src = Src { data: &data, now: now / 1000, get: &crate::web::get, pause: Duration::from_millis(250) };
@@ -447,7 +447,7 @@ pub fn main(force: Option<&str>, now: f64) -> Res<()> {
         send: &|m| alerts::put(&alerts::outbox(), now as f64 / 1e6, "parity_watch", "warning", m),
     };
     let r = roster(&db).and_then(|es| w.run(&es, &db, force));
-    std::fs::remove_dir_all(&tmp).ok();      // 임시 폴더 — 남아도 결과와 무관
+    std::fs::remove_dir_all(&tmp).ok();      // a temp folder — if it stays, the result is not affected
     let r = r?;
     if !r.is_empty() { println!("{} compared: {}", r.len(), r.iter().map(|x| format!("{} {}", x.0, x.1)).collect::<Vec<_>>().join(", ")) }
     Ok(())

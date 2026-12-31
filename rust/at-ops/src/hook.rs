@@ -1,5 +1,5 @@
-//! Claude Code 훅 둘. guard = live 전환·사이징 값을 바꾸려 하면 사용자에게 묻기(CLAUDE.md §0), checkpoint = 요약(compact) 전에 디스크·git·컨테이너의 사실을 남기고 새 세션에 넣기.
-//! 연결 = .claude/settings.json → .claude/hooks/run.sh(실행 파일이 없을 때를 맡는다).
+//! Two Claude Code hooks. guard = asks the user before live switches or sizing values change (CLAUDE.md §0), checkpoint = keeps the facts of disk, git and containers before a summary (compact) and puts them into a new session.
+//! Wiring = .claude/settings.json → .claude/hooks/run.sh (which handles the case without an executable).
 use crate::Res;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -7,15 +7,15 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-// ── live 전환 감시 ──
-/// 줄 어디에 있어도 위험한 이름과, 줄 머리에서만 보는 이름(설명 글 속 낱말로 묻지 않게).
+// ── watch over live switches ──
+/// Names that are risky anywhere in a line, and names looked at only at the start of a line (so that a word in a description does not make it ask).
 const ANY: [&str; 6] = ["CONFIRM_PRODUCTION", "initial_capital_usd", "capital_weight", "HEDGE_SHORT_MAX_LEVERAGE", "max_capital_usd", "base_capital_usd"];
-/// 묶음 안({…})에도 적히는 이름. 값이 숫자일 때만 — Rust 구조체의 `seed: u64` 는 설정이 아니다.
+/// Names also written inside a group ({…}). Only with a number as value — `seed: u64` of a Rust struct is no setting.
 const NUMBER: [&str; 2] = ["deploy_frac", "seed"];
 const HEAD: [&str; 9] = ["leverage", "position_pct", "max_position_pct", "max_position_frac", "risk_pct", "deploy_frac", "max_notional_per_coin_usd", "max_concurrent", "fraction"];
-/// 값 뒤의 설명은 값이 아니다.
+/// A description after the value is not the value.
 fn value(l: &str) -> &str { l.char_indices().find(|(i, c)| *c == '#' && l[..*i].ends_with([' ', '\t'])).map_or(l, |(i, _)| &l[..i]).trim() }
-/// 그 이름에 값을 주는 자리 모두 — 앞에 이름만 나온 자리(grep 이름 …)가 뒤를 가리지 않게.
+/// Every place that gives that name a value — so that one where only the name appears (grep name …) does not hide a later one.
 fn sets<'a>(l: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> { l.match_indices(name).filter_map(|(i, k)| l[i + k.len()..].trim_start().strip_prefix(['=', ':']).map(str::trim_start)) }
 fn risky(section: &str, l: &str) -> bool {
     let v = value(l);
@@ -26,7 +26,7 @@ fn risky(section: &str, l: &str) -> bool {
         || ["strategy_weights", "isolation"].contains(&section) && l.starts_with([' ', '\t'])
         || at_engines::registry::find(section).is_some_and(|s| s.sizes.iter().any(|k| v.contains(&format!("{k}:")))))      // keys that set a strategy's order size (registration `sizes`)
 }
-/// 위험한 줄을 적힌 순서대로. 집합으로 모으면 같은 줄이 둘일 때(지갑 5000 두 개) 하나를 바꿔도 같아 보인다.
+/// The risky lines in the order written. Collected as a set, two equal lines (two wallets of 5000) would look unchanged when one of them is changed.
 fn lines(t: &str) -> Vec<String> {
     let (mut out, mut section) = (vec![], "");
     for l in t.lines() {
@@ -35,7 +35,7 @@ fn lines(t: &str) -> Vec<String> {
     }
     out
 }
-/// 셸로 설정을 고치는가 — 고친 뒤의 글을 미리 알 수 없으므로 config.yaml 과 .env(운영 모드가 여기 있다)에 쓰는 명령은 아는 대로 모두 묻는다: sed·perl 의 제자리 고침, 넘겨쓰기, tee·cp·mv·git 되돌리기, 스크립트의 쓰기.
+/// Does it change the config through the shell — the text afterwards cannot be known beforehand, so every known way of writing config.yaml or .env (the trading mode is there) makes it ask: in-place edits of sed and perl, redirects, tee, cp, mv, git restore, writes from scripts.
 fn shell(c: &str) -> Option<String> {
     let c = &c.replace("\\\n", " ").replace(">|", ">");
     if let Some(v) = sets(c, "CONFIRM_PRODUCTION").find(|v| !v.is_empty()) { return Some(format!("CONFIRM_PRODUCTION={}", v.chars().take(12).collect::<String>())) }
@@ -49,7 +49,7 @@ fn shell(c: &str) -> Option<String> {
         let cmd = |l: &[&str]| w.iter().position(|x| l.contains(&base(x).as_str()));
         let inplace = w.iter().any(|x| x.starts_with('-') && !x.starts_with("--") && x.contains('i') || x.starts_with("--in-place"));
         let over = s.match_indices('>').any(|(i, _)| s[i + 1..].trim_start_matches('>').split_whitespace().next().is_some_and(&cfg));
-        // 옮기는 명령은 첫 자리(가져오는 곳)만 읽기다. 뒤에 무엇이 붙어도(2>/dev/null·주석) 두 번째부터는 쓰는 곳으로 본다. mv 는 첫 자리도 없앤다
+        // For commands that move things only the first place (the source) is read. Whatever follows (2>/dev/null, a comment), from the second on they count as written to. mv removes the first place too
         let copied = |l: &[&str], from: usize| cmd(l).is_some_and(|i| w[i + 1..].iter().filter(|x| !x.starts_with('-')).skip(from).any(|x| cfg(x)));
         let here = cmd(&["cp", "mv", "install", "ln", "rsync"]).is_some_and(|i| w[i + 1..].iter().any(|x| cfg(x)) && w[i + 1..].iter().any(|x| ["." , "./"].contains(x)));
         over || here || copied(&["cp", "install", "ln", "rsync"], 1) || copied(&["mv", "tee", "truncate", "dd"], 0)
@@ -61,7 +61,7 @@ fn shell(c: &str) -> Option<String> {
         && (c.match_indices("write").any(|(i, _)| !c[..i].ends_with(|x: char| x.is_alphanumeric())) || ["'w'", "\"w\"", "'a'", "\"a\"", "'r+'", "\"r+\"", "dump("].iter().any(|w| c.contains(w)));
     (written || script).then(|| "config.yaml or .env changed from the shell (what changes cannot be known beforehand)".into())
 }
-/// 물어야 할 까닭. 없으면 None. 편집은 앞뒤 파일 전체를 견줘 위험한 줄이 달라질 때만(문맥으로 따라온 같은 줄은 지나간다).
+/// The reason to ask. None when there is none. For an edit the whole file before and after is compared, and only a change in the risky lines asks (equal lines that came along as context pass).
 pub fn guard(d: &Value) -> Res<Option<String>> {
     let (tool, i) = (d["tool_name"].as_str().ok_or("no tool_name")?, d["tool_input"].as_object().ok_or("tool_input is not an object")?);
     let s = |v: &Value, k: &str| v[k].as_str().map(String::from).ok_or_else(|| format!("{tool}: no {k}"));
@@ -71,7 +71,7 @@ pub fn guard(d: &Value) -> Res<Option<String>> {
     let mut old = match i.get("file_path").and_then(Value::as_str).map(std::fs::read) {
         Some(Ok(b)) => String::from_utf8_lossy(&b).into_owned(),
         Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("could not read the file to edit: {e}")),
-        _ => String::new(),      // 새 파일
+        _ => String::new(),      // a new file
     };
     let mut new = old.clone();
     if tool == "Write" { new = s(input, "content")? } else {
@@ -79,24 +79,24 @@ pub fn guard(d: &Value) -> Res<Option<String>> {
         for e in &l {
             let (a, b) = (s(e, "old_string")?, s(e, "new_string")?);
             if !a.is_empty() && new.contains(&a) { new = if e["replace_all"] == true { new.replace(&a, &b) } else { new.replacen(&a, &b, 1) } }
-            else { old += &format!("\n{a}"); new += &format!("\n{b}") }      // 파일에서 못 찾은 조각은 조각끼리 견준다
+            else { old += &format!("\n{a}"); new += &format!("\n{b}") }      // pieces not found in the file are compared with each other
         }
     }
     let (a, b) = (lines(&old), lines(&new));
     if a == b { return Ok(None) }
-    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();      // 처음 달라지는 줄을 보인다
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();      // shows the first line that differs
     let at = |l: &[String]| l.get(same).cloned().unwrap_or("(nothing)".into());
     Ok(Some(format!("{} → {}", at(&a), at(&b)).chars().take(200).collect()))
 }
 
-// ── 세션 기록 ──
-/// 밖의 명령 하나. 매달리면 끊는다 — 훅이 세션을 붙잡지 않게(도커가 멈춘 날).
+// ── session record ──
+/// One outside command. Cut off when it hangs — so that the hook does not hold the session (the day docker stopped).
 fn ask(root: &Path, c: &[&str], s: u64) -> Res<String> {
     let mut p = Command::new(c[0]).args(&c[1..]).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", c[0]))?;
     let (mut o, mut e) = (p.stdout.take().ok_or("no output")?, p.stderr.take().ok_or("no output")?);
     let err = std::thread::spawn(move || { let mut b = vec![]; e.read_to_end(&mut b).map(|_| b) });
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || { let mut b = vec![]; let r = o.read_to_end(&mut b).map(|_| b); tx.send(r).ok(); });      // 받는 쪽이 이미 떠났으면 버린다
+    std::thread::spawn(move || { let mut b = vec![]; let r = o.read_to_end(&mut b).map(|_| b); tx.send(r).ok(); });      // thrown away if the receiver has already left
     let Ok(out) = rx.recv_timeout(Duration::from_secs(s)) else {
         p.kill().and_then(|_| p.wait()).map_err(|x| format!("{}: no answer for {s} s and could not be cut off either: {x}", c[0]))?;
         return Err(format!("{}: no answer for {s} s", c[0]))
@@ -108,7 +108,7 @@ fn ask(root: &Path, c: &[&str], s: u64) -> Res<String> {
 }
 fn containers(root: &Path) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
-    let exe = ["/usr/local/bin/docker".to_string(), "/opt/homebrew/bin/docker".into(), format!("{home}/.orbstack/bin/docker"), "/usr/bin/docker".into()].into_iter().find(|p| Path::new(p).exists()).unwrap_or("docker".into());      // 훅의 PATH 는 짧다
+    let exe = ["/usr/local/bin/docker".to_string(), "/opt/homebrew/bin/docker".into(), format!("{home}/.orbstack/bin/docker"), "/usr/bin/docker".into()].into_iter().find(|p| Path::new(p).exists()).unwrap_or("docker".into());      // the hook's PATH is short
     match ask(root, &[&exe, "ps", "-a", "--filter", "label=com.docker.compose.project=autotrader-prod", "--format", "{{.Label \"com.docker.compose.service\"}}: {{.Status}}"], 5) {
         Err(e) => format!("❔ could not read the state of the containers — {e}"),
         Ok(o) if o.is_empty() => "⚠️ not one autotrader-prod container".into(),
@@ -123,7 +123,7 @@ fn pending(root: &Path) -> String {
 }
 const KEEP: usize = 20;
 fn stamp(now: f64) -> String { at_runtime::replay::iso_naive(((now + 9.0 * 3600.0) * 1e6) as i64) }
-/// 지금의 사실을 .claude/checkpoints/latest.md 에(때를 붙인 사본은 20개까지). 못 읽은 것은 못 읽었다고 적는다.
+/// The facts of now into .claude/checkpoints/latest.md (up to 20 copies with their time). What could not be read is written as such.
 pub fn checkpoint(root: &Path, now: f64) -> Res<std::path::PathBuf> {
     let git = |a: &[&str]| ask(root, &[&["git"], a].concat(), 8).unwrap_or_else(|e| format!("❔ could not be read — {e}"));
     let status = ask(root, &["git", "status", "--short"], 8);
@@ -142,7 +142,7 @@ pub fn checkpoint(root: &Path, now: f64) -> Res<std::path::PathBuf> {
     for p in &l[..l.len().saturating_sub(KEEP)] { std::fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display()))? }
     Ok(d.join("latest.md"))
 }
-/// 새 세션에 넣을 글(60줄까지). 기록이 아직 없으면 None.
+/// The text for a new session (up to 60 lines). None when there is no record yet.
 pub fn opening(root: &Path) -> Res<Option<String>> {
     let p = root.join(".claude/checkpoints/latest.md");
     let t = match std::fs::read_to_string(&p) { Ok(t) => t, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None), Err(e) => return Err(format!("{}: {e}", p.display())) };
@@ -151,7 +151,7 @@ pub fn opening(root: &Path) -> Res<Option<String>> {
     Ok(Some(if l.len() > 60 { format!("{}\n... (all of it: .claude/checkpoints/latest.md)", l[..60].join("\n")) } else { t }))
 }
 
-/// 훅 하나. 반환 = 종료 코드. 고장은 1 = 도구를 막지 않되 까닭이 화면에 보인다(12-27 사용자 결정 28).
+/// One hook. Returns = exit code. A fault is 1 = the tool is not blocked, but the reason shows on the screen (12-27, user decision 28).
 pub fn go(root: &Path, what: &str, input: &mut dyn Read) -> i32 {
     let r = (|| -> Res<()> {
         match what {

@@ -1,35 +1,35 @@
-//! 엔진 하나의 요약·주식 장부·노출.
+//! Summary, stock book and exposure of one engine.
 use super::round;
 use crate::ledger::{first, meta, side};
 use at_runtime::data::Res;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-/// pct = 거래마다 손익 %(모르는 것은 뺀다). 거래가 없으면 평균·승률은 빈칸이다.
+/// pct = profit % per trade (unknown ones left out). Without a trade, mean and win rate are empty.
 pub fn stats(pnl: &[f64], pct: &[f64], alloc: Option<f64>) -> Value {
     let (n, sum, wins) = (pnl.len(), round(pnl.iter().sum(), 2), pnl.iter().filter(|p| **p > 0.0).count());
     let avg = |v: &[f64]| (!v.is_empty()).then(|| round(v.iter().sum::<f64>() / v.len() as f64, 2));
     with_alloc(json!({"n": n, "pnl_usd": sum, "wins": wins, "winrate": (n > 0).then(|| round(wins as f64 / n as f64, 3)), "avg_pnl_usd": avg(pnl), "worst_pnl_usd": pnl.iter().copied().min_by(f64::total_cmp).map(|v| round(v, 2)), "avg_pct": avg(pct)}), alloc)
 }
-/// 손익 % = 손익 ÷ 배분 자본. 배분을 모르면 빈칸(0% 아님).
+/// Profit % = profit ÷ allocated capital. Empty (not 0 %) when the allocation is unknown.
 pub fn with_alloc(mut s: Value, alloc: Option<f64>) -> Value {
     let alloc = alloc.filter(|a| *a != 0.0);
     s["pnl_pct"] = json!(alloc.map(|a| round(s["pnl_usd"].as_f64().unwrap_or(0.0) / a * 100.0, 2)));
     s["alloc_usd"] = json!(alloc);
     s
 }
-/// 엔진 → 배분 자본 = 그 엔진 혼자 쓰는 지갑의 합. 여럿이 쓰는 지갑은 몫을 나눌 근거가 없어 뺀다.
+/// Engine → allocated capital = the sum of wallets that engine uses alone. A shared wallet is left out, because nothing says how to split it.
 pub fn allocations(wallets: &Value) -> HashMap<String, f64> {
     let mut out: HashMap<String, f64> = HashMap::new();
     for w in wallets["wallets"].as_array().into_iter().flatten() {
         if let Some([e]) = w["engines"].as_array().map(Vec::as_slice) { let a = out.entry(e.as_str().unwrap_or("").into()).or_default(); *a = round(*a + w["need_usd"].as_f64().unwrap_or(f64::NAN), 2); }
     }
-    out.retain(|_, a| a.is_finite());      // 지갑 하나라도 모르면 그 엔진의 배분은 모르는 것이다
+    out.retain(|_, a| a.is_finite());      // with even one wallet unknown, that engine's allocation is unknown
     out
 }
 
-/// 주식 상태 파일 → {stats, positions, trades}. from = 이 날짜부터("" = 전부).
-/// 손익 = 기간의 처음과 끝 자산의 차 − 가상 현금 이자(전략이 번 돈이 아니다). 주문마다의 손익은 없다.
+/// Stock state file → {stats, positions, trades}. from = from this date on ("" = all).
+/// Profit = equity at the end − at the start of the period − the virtual cash interest (not earned by the strategy). There is no profit per order.
 pub fn equity(st: &Value, engine: &str, from: &str) -> Value {
     let all = st["trades"].as_array().map_or(&[][..], Vec::as_slice);
     let day = |v: &Value| v.as_str().map(|d| format!("{d}T00:00:00Z"));
@@ -37,15 +37,15 @@ pub fn equity(st: &Value, engine: &str, from: &str) -> Value {
         "size_usd": t["delta_usd"].as_f64().map(f64::abs), "pnl_usd": null, "pnl_pct": null, "entry_price": t["price"], "exit_price": null, "reason": "rebalance"})).collect();
     let curve: Vec<(&str, f64)> = st["equity_curve"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_str()?, c[1].as_f64()?))).collect();
     let part: Vec<f64> = curve.iter().filter(|c| c.0 >= from).map(|c| c.1).collect();
-    let (interest, start) = (st["floor_income_usd"].as_f64().unwrap_or(0.0),      // 이자를 적기 전의 옛 파일 — 엔진도 0 으로 읽는다
+    let (interest, start) = (st["floor_income_usd"].as_f64().unwrap_or(0.0),      // an old file from before interest was recorded — the engine reads it as 0 too
         st["initial_capital"].as_f64().filter(|v| *v != 0.0));
     let pnl = match (part.first(), part.last()) {
         (Some(a), Some(z)) if part.len() == curve.len() => z - start.unwrap_or(*a) - interest,
-        // shortcut: 이자를 곡선의 구간 수에 비례해 나눈다. 정확해야 하면 매매 프로그램이 날마다의 이자를 적게 한다
+        // shortcut: interest is split by the number of steps on the curve, have the trading program record it per day when it must be exact
         (Some(a), Some(z)) if part.len() > 1 => z - a - interest * (part.len() - 1) as f64 / (curve.len() - 1) as f64,
         _ => 0.0,
     };
-    // 종목 → (수량, 산 금액, 지금 보유를 처음 산 날). 1% 도 안 남으면 다 판 것(비용을 떼고 팔아 딱 0 이 되지 않는다)
+    // Symbol → (quantity, amount bought, day the present holding was first bought). Under 1 % left = all sold (costs are taken off the sale, so it is not exactly 0)
     let mut lots: BTreeMap<&str, (f64, f64, &Value)> = BTreeMap::new();
     for t in all {
         let (Some(s), Some(px), usd) = (t["ticker"].as_str(), t["price"].as_f64().filter(|p| *p > 0.0), t["delta_usd"].as_f64().unwrap_or(0.0)) else { continue };
@@ -65,7 +65,7 @@ pub fn equity(st: &Value, engine: &str, from: &str) -> Value {
     json!({"stats": with_alloc(s, start), "positions": positions, "trades": trades})
 }
 
-/// 지금가를 붙인다. 모르면 빈칸과 까닭(price_error).
+/// Adds the price now. Unknown = empty, with the reason (price_error).
 pub fn mark(p: &mut Value, px: Res<f64>) {
     let px = crate::ctx::told(p, "price_error", px);
     let sign = match p["side"].as_str() { Some("long") => Some(1.0), Some("short") => Some(-1.0), _ => None };
@@ -75,10 +75,10 @@ pub fn mark(p: &mut Value, px: Res<f64>) {
     p["unrealized_usd"] = json!(pct.zip(p["size_usd"].as_f64()).map(|(v, u)| round(v / 100.0 * u, 2)));
 }
 
-/// 열린 포지션의 (자산군, 통화)별 진입 금액. open = 원장 줄, legs = 엔진 → 배치 다리, stock = 주식 보유.
-/// 다리·방향·금액을 모르는 것은 unknown 으로 따로 센다 — 합계에 섞지 않는다.
+/// Entry amounts of open positions by (asset class, currency). open = ledger rows, legs = engine → legs of the roster, stock = stock holdings.
+/// A leg, side or amount that is unknown is counted apart as unknown — not mixed into the totals.
 pub fn exposure(open: &[Map<String, Value>], legs: &HashMap<String, Value>, stock: &[Value]) -> Value {
-    let mut sum: BTreeMap<(&str, &str), [f64; 4]> = BTreeMap::new();      // 롱 · 숏 · 개수 · 그중 헤지 다리
+    let mut sum: BTreeMap<(&str, &str), [f64; 4]> = BTreeMap::new();      // long · short · count · hedge legs among them
     let (mut n, mut lost) = (0, 0.0);
     let place = |l: &Value, sym: &str| -> (&'static str, &'static str) {
         let won = if l["market"] == "equity" { sym.ends_with(".KS") || sym.ends_with(".KQ") } else { ["upbit", "bithumb"].iter().any(|v| l["venue"] == *v) };
@@ -93,7 +93,7 @@ pub fn exposure(open: &[Map<String, Value>], legs: &HashMap<String, Value>, stoc
         } else {
             role("main").or(by.first().filter(|_| eq || by.len() == 1)).and_then(|l| {
                 let s = side(&st, "direction", "side");
-                if s == "?" && l["market"] == "perp" { return None }      // 현물·주식은 숏이 없다
+                if s == "?" && l["market"] == "perp" { return None }      // spot and stocks have no short
                 Some(vec![(l, s != "short")])
             })
         };
@@ -109,7 +109,7 @@ pub fn exposure(open: &[Map<String, Value>], legs: &HashMap<String, Value>, stoc
         "unknown": {"n": n, "size_usd": round(lost, 2)}, "basis": "entry_notional_usd"})
 }
 
-/// 날마다 잰 자산 → 지표. s = [(시각 초, 자산)] 옛것부터.
+/// Equity measured per day → metrics. s = [(time in s, equity)], oldest first.
 pub fn curve_metrics(s: &[(f64, f64)]) -> Value {
     let (Some(a), Some(z), true) = (s.first(), s.last(), s.len() > 1) else { return json!({"days": s.len(), "total_return_pct": null, "max_drawdown_pct": null, "sharpe": null, "sortino": null, "cagr_pct": null}) };
     let years = ((z.0 - a.0) / 86_400.0).floor().max(1.0) / 365.0;
@@ -121,16 +121,16 @@ pub fn curve_metrics(s: &[(f64, f64)]) -> Value {
     let mean = r.iter().sum::<f64>() / n;
     let ratio = |sd: f64| if r.len() > 1 && sd >= 1e-12 { round(mean / sd * per_year, 2) } else { 0.0 };
     json!({"days": s.len(), "total_return_pct": round(total * 100.0, 2), "max_drawdown_pct": round(dd * 100.0, 2), "sharpe": ratio((r.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt()),
-        "sortino": ratio((r.iter().filter(|x| **x < 0.0).map(|x| x * x).sum::<f64>() / n).sqrt()), "cagr_pct": (years >= 0.25).then(|| round(((1.0 + total).powf(1.0 / years) - 1.0) * 100.0, 2))})      // 석 달이 안 되는 기록을 연으로 늘리면 과장이다
+        "sortino": ratio((r.iter().filter(|x| **x < 0.0).map(|x| x * x).sum::<f64>() / n).sqrt()), "cagr_pct": (years >= 0.25).then(|| round(((1.0 + total).powf(1.0 / years) - 1.0) * 100.0, 2))})      // a record shorter than three months stretched to a year would overstate
 }
 
-/// 원장의 거래 한 줄 → 화면의 거래.
+/// One trade row of the ledger → a trade on the screen.
 pub fn trade(r: &Map<String, Value>) -> Value {
     let (m, size, pnl) = (meta(&r["metadata"]), r["size_usd"].as_f64(), r["pnl_usd"].as_f64());
     json!({"engine": r["engine"], "symbol": r["symbol"], "opened_at": crate::ledger::at_z(&r["opened_at"]), "closed_at": crate::ledger::at_z(&r["closed_at"]), "side": side(&m, "direction", "side"), "size_usd": size, "pnl_usd": pnl, "pnl_pct": pnl.zip(size.filter(|s| *s != 0.0)).map(|(p, s)| round(p / s * 100.0, 2)),
         "entry_price": m["entry_price"], "exit_price": m["exit_price"], "reason": first(&m, &["exit_reason", "reason"])})
 }
-/// 원장의 보유 한 줄 → 화면의 보유.
+/// One holding row of the ledger → a holding on the screen.
 pub fn position(r: &Map<String, Value>) -> Value {
     let m = meta(&r["engine_state"]);
     let mut p = json!({"engine": r["engine"], "position_id": r["position_id"], "symbol": r["symbol"], "opened_at": crate::ledger::at_z(&r["opened_at"]), "side": side(&m, "direction", "side"), "size_usd": r["size_usd"], "entry_price": m["entry_price"], "sl_price": first(&m, &["stop", "sl", "sl_price"]), "tp_price": first(&m, &["tp", "tp_price"])});

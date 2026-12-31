@@ -1,6 +1,6 @@
-//! 디스코드 명령 — 채널 글을 2초마다 읽어(REST) `!명령` 을 화면 서버의 API 로 답한다. scripts/messenger.py · core/commands.py 에서 옮김(텔레그램·슬랙은 키가 없어 뺐다).
-//! 같은 명령을 두 번 돌리지 않는다: 글 번호를 파일에 적은 **다음에** 돌린다(중간에 죽으면 한 번 빠진다). 켜지기 전에 와 있던 명령은 돌리지 않고 그렇다고 답한다.
-//! 상태를 바꾸는 명령은 차례대로 하나씩, 5분 넘게 지난 글이면 돌리지 않는다. 오래 걸리는 둘(ask·report)만 따로 돌아 정지 명령을 막지 않는다.
+//! Discord commands — reads the channel every 2 s (REST) and answers `!command` through the API of the screen server. Brought over from the old Python messenger (Telegram and Slack were left out, there are no keys).
+//! No command runs twice: a message id is written to the file **before** its command runs (a death in between loses it once). Commands that were there before the start are not run, and it says so.
+//! Commands that change something run one at a time in order, and not at all when the message is over 5 minutes old. Only the two slow ones (ask, report) run apart, so they do not hold up a halt.
 use crate::alerts::{q, redact};
 use crate::web::num;
 use crate::{brief, replace, Res};
@@ -17,11 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const API: &str = "https://discord.com/api/v10";
-const LIMIT: usize = 2000;      // 글 하나의 상한(글자)
+const LIMIT: usize = 2000;      // The limit of one message (characters)
 const EVERY: f64 = 2.0;
 const LATE_S: f64 = 300.0;
-const EPOCH_MS: u64 = 1_420_070_400_000;      // 디스코드 글 번호의 시작(2015-01-01)
-/// 상태를 바꾸는 명령 — 늦으면 돌리지 않는다.
+const EPOCH_MS: u64 = 1_420_070_400_000;      // where Discord's message ids start (2015-01-01)
+/// Commands that change something — not run when late.
 const CONTROL: [&str; 5] = ["!pause", "!resume", "!halt", "!reduce", "!unhalt"];
 const SLOW: [&str; 2] = ["!ask", "!report"];
 
@@ -49,12 +49,12 @@ const COMMANDS: [(&str, &str); 21] = [
     ("!ask [coin] [interval]", "TradingAgents Bull/Bear analysis (LLM, default ETH 2h)"),
 ];
 
-// ── 바깥으로 나가는 요청 ──
-/// 답 하나. code 0 = 답을 못 받음(body 에 까닭). left·reset = 이 주소에 남은 횟수와 다시 찰 때까지의 초.
+// ── requests to the outside ──
+/// One answer. code 0 = none received (why is in body). left and reset = tries left at this address and seconds until they are refilled.
 #[derive(Default, Debug, Clone)]
 pub struct Got { pub code: u16, pub wait: Option<f64>, pub left: Option<f64>, pub reset: Option<f64>, pub body: String }
 
-/// 열쇠가 든 머리말은 인자가 아니라 표준 입력으로(프로세스 목록에 안 보이게).
+/// Headers holding a key go in on stdin, not as arguments (so the process list does not show them).
 pub fn curl(secs: u32, cfg: &str) -> Got {
     let run = || {
         let mut c = Command::new("curl").args(["-q", "-sS", "--compressed", "-m", &secs.to_string(), "--max-filesize", "33554432", "-A", "generic-client", "-K", "-", "-w", "\n%{http_code}|%header{retry-after}|%header{x-ratelimit-remaining}|%header{x-ratelimit-reset-after}"])
@@ -73,19 +73,19 @@ pub fn curl(secs: u32, cfg: &str) -> Got {
 }
 fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 
-/// 화면 서버의 답 → JSON. 실패 = {"error": …}.
+/// The screen server's answer → JSON. Failure = {"error": …}.
 pub fn answer(g: &Got) -> Value {
     let v = serde_json::from_str::<Value>(&g.body);
     if g.code == 0 { return json!({"error": if g.body.is_empty() { "no answer" } else { &g.body }}) }
     if g.code < 400 { return v.unwrap_or_else(|e| json!({"error": format!("the answer is not JSON: {e}")})) }
-    let v = v.unwrap_or(Value::Null);      // 오류 답은 JSON 이 아닐 수 있다
+    let v = v.unwrap_or(Value::Null);      // an error answer may not be JSON
     if !none(&v["error"]) { return v }
     json!({"error": format!("HTTP {} {}", g.code, text(&v["detail"], "")).trim_end()})
 }
-/// (메서드, 경로, 물음) → 답.
+/// (method, path, query) → answer.
 pub type Api<'a> = &'a dyn Fn(&str, &str, &[(&str, &str)]) -> Value;
 
-/// 화면 서버에 보낼 curl 설정. 제어 토큰은 상태를 바꾸는 요청에만.
+/// The curl config for the screen server. The control token goes only with requests that change something.
 pub fn request(base: &str, token: &str, method: &str, path: &str, args: &[(&str, &str)]) -> String {
     let query = args.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&");
     let mut c = format!("url = {}\n", q(&format!("{base}{path}{}{query}", if query.is_empty() { "" } else { "?" })));
@@ -96,15 +96,15 @@ pub fn request(base: &str, token: &str, method: &str, path: &str, args: &[(&str,
     c
 }
 
-// ── 명령 ──
-/// 명령 하나가 쓰는 것들. say = 답 하나 보내기(진행 글도).
+// ── commands ──
+/// What one command uses. say = send one answer (progress too).
 pub struct Env<'a> { pub root: &'a Path, pub base: &'a str, pub user: &'a str, pub now: f64, pub api: Api<'a>, pub llm: Option<brief::Ask<'a>>, pub say: &'a dyn Fn(&str) }
 
 fn none(v: &Value) -> bool { match v { Value::Null => true, Value::Bool(b) => !b, Value::Number(n) => n.as_f64() == Some(0.0), Value::String(s) => s.is_empty(), Value::Array(a) => a.is_empty(), Value::Object(o) => o.is_empty() } }
-/// 글자는 그대로, 숫자는 적힌 모양으로, 비었으면 or.
+/// Text as it is, a number as written, empty = `or`.
 fn text(v: &Value, or: &str) -> String { match v { Value::Null => or.into(), Value::String(s) if s.is_empty() => or.into(), Value::String(s) => s.clone(), v => v.to_string() } }
 fn list(v: &Value) -> &[Value] { v.as_array().map_or(&[], Vec::as_slice) }
-/// 없는 숫자는 0 이 아니라 ? 다.
+/// A missing number is ?, not 0.
 fn amt(v: &Value, show: impl Fn(f64) -> String) -> String { num(v).map_or("?".into(), show) }
 fn cut(s: &str, n: usize) -> String { s.chars().take(n).collect() }
 fn stamp(v: &Value) -> String { cut(&text(v, ""), 19).replace('T', " ") }
@@ -118,7 +118,7 @@ fn comma(x: f64, d: usize) -> String {
 fn count(args: &[&str]) -> usize { args.first().filter(|a| a.bytes().all(|b| b.is_ascii_digit())).and_then(|a| a.parse().ok()).unwrap_or(10) }
 impl Env<'_> {
     fn get(&self, path: &str) -> Value { (self.api)("GET", path, &[]) }
-    /// 값이 비었는데 실패 표시가 있으면 오류 — 실패를 '없음'으로 답하면 포지션이 있어도 없다고 말한다.
+    /// An empty value with a failure mark is an error — answering a failure with 'none' would deny positions that exist.
     fn read(&self, path: &str, key: &str, err: &str, args: &[(&str, &str)]) -> Res<Value> {
         let r = (self.api)("GET", path, args);
         for e in ["error", err] { if none(&r[key]) && !none(&r[e]) { return Err(text(&r[e], "?")) } }
@@ -195,7 +195,7 @@ fn pause(e: &Env, args: &[&str], act: &str) -> String {
 }
 fn sim(e: &Env, args: &[&str]) -> String {
     if args.len() < 2 { return format!("usage: `!sim <strategy> <coin>`\ne.g. `!sim {} ETH`", example_strategy()) }
-    let coin = args[if args.len() > 3 { 2 } else { 1 }].to_uppercase();      // 옛 모양(전략 거래소 종목 주기)도 받는다
+    let coin = args[if args.len() > 3 { 2 } else { 1 }].to_uppercase();      // the old form (strategy exchange symbol interval) is taken too
     let d = (e.api)("GET", "/api/backtest_replay", &[("strategy", args[0]), ("coin", &coin)]);
     if !none(&d["error"]) { return format!("❌ {}", text(&d["error"], "?")) }
     let n = |k: &str, unit: &str| num(&d["stats"][k]).map_or("—".into(), |x| format!("{x:.2}{unit}"));
@@ -235,7 +235,7 @@ fn risk(e: &Env) -> String {
     layers.dedup();
     for k in layers {
         let name = match k.as_str() { "layer_1" => "Layer 1 (position size)", "layer_2" => "Layer 2 (concurrent positions)", "layer_3" => "Layer 3 (time loss)", "layer_4" => "Layer 4 (regime)", "layer_5" => "Layer 5 (capital)", k => k };
-        l.push(format!("{name:30}  24h={:>6}  5m={:>4}", text(&day[k], "0"), text(&now[k], "0")));      // 막은 적 없는 층은 답에 없다 = 0
+        l.push(format!("{name:30}  24h={:>6}  5m={:>4}", text(&day[k], "0"), text(&now[k], "0")));      // a layer that never blocked is not in the answer = 0
     }
     l.push("```".into());
     let top = list(&r["top_engines_24h"]);
@@ -315,13 +315,13 @@ fn state(e: &Env, args: &[&str], to: &str, mark: &str) -> String {
     if r["ok"] == true { format!("{mark} **{to}** is set\nreason: {why}\n_The bot follows within ~10 seconds._") } else { format!("❌ {}", text(&r["error"], "?")) }
 }
 
-/// 의견 하나 {action, confidence, reasoning, key_factors}. 못 읽으면 skip·0 으로 치고 그 까닭을 적는다.
+/// One opinion {action, confidence, reasoning, key_factors}. Unreadable counts as skip and 0, with the reason.
 fn opinion(t: &str) -> Value {
     let v = t.find('{').zip(t.rfind('}')).filter(|(a, b)| a < b).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()).filter(Value::is_object);
     let v = v.unwrap_or_else(|| json!({"reasoning": format!("parsing the JSON failed: {}", cut(t, 100))}));
     json!({"action": text(&v["action"], "skip"), "confidence": num(&v["confidence"]).unwrap_or(0.0), "reasoning": text(&v["reasoning"], ""), "key_factors": format!("[{}]", list(&v["key_factors"]).iter().map(|x| format!("'{}'", text(x, ""))).collect::<Vec<_>>().join(", "))})
 }
-/// 사는 쪽·파는 쪽·결정, 세 번 묻는다(구독 로그인).
+/// Asks three times: the buyer, the seller, the decision (subscription login).
 fn ask(e: &Env, args: &[&str]) -> Res<String> {
     let (coin, tf) = (args.first().unwrap_or(&"ETH"), args.get(1).unwrap_or(&"2h"));
     (e.say)(&format!("🧠 TradingAgents analysis: {coin} {tf}..."));
@@ -345,7 +345,7 @@ fn ask(e: &Env, args: &[&str]) -> Res<String> {
     Ok(format!("```\n{}\n```", if t.chars().count() > 1900 { cut(&t, 1900) + "\n...(truncated)" } else { t }))
 }
 
-/// 명령 하나를 돌리고 답한다. 권한·늦음은 앞에서 보았다.
+/// Runs one command and answers. Permission and lateness were checked before.
 pub fn handle(cmd: &str, args: &[&str], e: &Env) {
     let r = match cmd {
         "!help" => Ok(help(e)), "!status" => Ok(status(e)), "!health" => Ok(health(e)), "!engines" => engines(e), "!positions" => positions(e),
@@ -359,14 +359,14 @@ pub fn handle(cmd: &str, args: &[&str], e: &Env) {
     (e.say)(&r.unwrap_or_else(|x| format!("❌ error while handling the command: {x}")));
 }
 
-/// 상한을 넘는 글을 줄 단위로 나눈다. 코드 묶음이 걸치면 닫고 다음 조각에서 다시 연다.
+/// Splits a text over the limit at line breaks. A code block cut in two is closed and opened again in the next piece.
 pub fn split(t: &str, limit: usize) -> Vec<String> {
     if t.chars().count() <= limit { return vec![t.into()] }
     let (mut out, mut cur, mut code): (Vec<String>, String, bool) = (vec![], String::new(), false);
     let end = |code: bool| if code { "\n```" } else { "" };
     let open = |code: bool| if code { "```\n" } else { "" };
     for line in t.split('\n') {
-        // 줄 하나가 상한보다 길면 글자로 자른다
+        // A single line longer than the limit is cut by characters
         let mut line: Vec<char> = line.chars().collect();
         while line.len() > limit - 8 {
             if !cur.trim_start_matches("```\n").is_empty() { out.push(format!("{}{}", cur.trim_end_matches('\n'), end(code))) }
@@ -386,12 +386,12 @@ pub fn split(t: &str, limit: usize) -> Vec<String> {
     out
 }
 
-// ── 받은 글 ──
+// ── messages received ──
 pub enum Act<'a> { Run { cmd: String, args: Vec<&'a str>, user: &'a str }, Refuse(String) }
-/// 어디까지 보았나. seen 파일 = {"channel", "last"}.
+/// How far it has looked. The `seen` file = {"channel", "last"}.
 pub struct Inbox { file: PathBuf, channel: String, allowed: HashSet<String>, last: Option<u64>, old: Option<u64> }
 fn id(m: &Value) -> Option<u64> { m["id"].as_str()?.parse().ok() }
-/// 글을 쓴 시각(초) — 글 번호 안에 들어 있다.
+/// When the message was written (s) — it is inside the message id.
 fn written(id: u64) -> f64 { ((id >> 22) + EPOCH_MS) as f64 / 1e3 }
 
 impl Inbox {
@@ -404,14 +404,14 @@ impl Inbox {
     pub fn ready(&self) -> bool { self.old.is_some() }
     pub fn last(&self) -> u64 { self.last.unwrap_or(0) }
     fn save(&self) -> Res<()> { replace(&self.file, &json!({"channel": self.channel, "last": self.last().to_string()}).to_string()) }
-    /// 켜질 때 한 번: 채널의 가장 새 글까지가 '켜지기 전 글'이다. 본 적 없는 채널이면 거기서부터 본다.
+    /// Once at the start: everything up to the newest message is 'from before the start'. For a channel never seen it begins there.
     pub fn begin(&mut self, newest: &[Value]) -> Res<()> {
         let old = newest.iter().filter_map(id).max().unwrap_or(0);
         if self.last.is_none() { self.last = Some(old); if let Err(e) = self.save() { self.last = None; return Err(e) } }
         self.old = Some(old);
         Ok(())
     }
-    /// 새 글을 쓴 차례대로. 번호를 못 적으면 그 명령은 돌리지 않고 다음에 다시 본다.
+    /// New messages in the order written. If the id cannot be saved, that command is not run and is looked at again next time.
     pub fn take(&mut self, batch: &[Value], now: &dyn Fn() -> f64, act: &mut dyn FnMut(Act)) -> Res<()> {
         let mut l: Vec<(u64, &Value)> = batch.iter().filter_map(|m| Some((id(m)?, m))).collect();
         if l.len() < batch.len() { eprintln!("skipped {} messages whose number could not be read", batch.len() - l.len()) }
@@ -438,22 +438,22 @@ impl Inbox {
     }
 }
 
-/// 다음에 읽기까지 쉴 초. fails = 이번까지 이어진 실패 수.
+/// Seconds to rest before the next read. fails = failures in a row including this one.
 pub fn pause_s(g: &Got, fails: u32) -> f64 {
     match g.code {
         200 => if g.left == Some(0.0) { g.reset.unwrap_or(EVERY).max(EVERY) } else { EVERY },
         429 => g.wait.or_else(|| num(&serde_json::from_str::<Value>(&g.body).ok()?["retry_after"])).unwrap_or(5.0).max(EVERY),
-        401 | 403 | 404 => 60.0,      // 열쇠·권한이 틀림. 거절이 10분에 1만 번 쌓이면 주소째 막힌다
+        401 | 403 | 404 => 60.0,      // wrong key or permission. 10,000 refusals in 10 minutes get the whole address blocked
         _ => (EVERY * f64::from(1u32 << fails.min(5))).min(60.0),
     }
 }
 
-/// 이어진 실패 n 번째에 알리나 — 열쇠가 거절됐으면 바로, 끊긴 것은 열 번(몇 분) 이어진 뒤, 그 뒤로 하루쯤마다.
+/// Alert at the n-th failure in a row? A refused key at once, a broken connection after ten (a few minutes), then about once a day.
 pub fn tell_at(n: u32, refused: bool) -> bool { n == if refused { 1 } else { 10 } || n % 1440 == 0 }
 
 struct Bot { root: PathBuf, discord: String, token: String, channel: String, base: String, control: String, model: String }
 impl Bot {
-    /// 디스코드 한 번. 실패 글에 열쇠가 섞여도 지운다.
+    /// One call to Discord. A key that slipped into the failure text is erased.
     fn call(&self, path: &str, body: Option<&Value>) -> Got {
         let mut c = format!("url = {}\nheader = {}\n", q(&format!("{}/channels/{}/messages{path}", self.discord, self.channel)), q(&format!("Authorization: Bot {}", self.token)));
         if let Some(b) = body { c += &format!("header = \"Content-Type: application/json\"\ndata-raw = {}\n", q(&b.to_string())) }
@@ -465,7 +465,7 @@ impl Bot {
     fn say(&self, t: &str) {
         static SEQ: AtomicU32 = AtomicU32::new(0);
         for part in split(&self.hide(t), LIMIT) {
-            // nonce = 답을 못 받아 다시 보내도 디스코드가 같은 글로 알아본다
+            // nonce = Discord recognises the same message when it is sent again after no answer came
             let nonce = format!("{:x}-{:x}", (now_s() * 1e3) as u64, SEQ.fetch_add(1, Ordering::Relaxed));
             let body = json!({"content": part, "allowed_mentions": {"parse": []}, "nonce": nonce, "enforce_nonce": true});
             for turn in 1..=4 {
@@ -477,9 +477,9 @@ impl Bot {
         }
     }
     fn run(&self, cmd: &str, args: &[&str], user: &str) {
-        static ONE: Mutex<()> = Mutex::new(());      // claude 는 한 번에 하나(같은 임시 폴더를 쓴다)
+        static ONE: Mutex<()> = Mutex::new(());      // one claude at a time (they share a temp folder)
         let _one = (cmd == "!ask").then(|| ONE.lock().unwrap_or_else(|e| e.into_inner()));
-        let secs = if cmd == "!report" { 90 } else { 20 };      // 보고는 화면 서버가 60초까지 만든다
+        let secs = if cmd == "!report" { 90 } else { 20 };      // the screen server takes up to 60 s to make a report
         let api = |method: &str, path: &str, a: &[(&str, &str)]| answer(&curl(secs, &request(&self.base, &self.control, method, path, a)));
         let llm = |p: &str| brief::claude("claude", &self.model, p, Duration::from_secs(120));
         handle(cmd, args, &Env { root: &self.root, base: &self.base, user, now: now_s(), api: &api, llm: (!self.model.is_empty()).then_some(&llm as brief::Ask), say: &|t| self.say(t) });
@@ -492,7 +492,7 @@ pub fn run(root: &Path) -> Res<()> {
     catch_signals();
     serve(root, API, &|k| std::env::var(k).unwrap_or_default(), &|| STOP.load(Ordering::SeqCst))
 }
-/// discord = 디스코드 API 주소, env = 설정, stop = 그만둘 때인가.
+/// discord = address of the Discord API, env = settings, stop = time to end?
 pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dyn Fn() -> bool) -> Res<()> {
     let var = |k: &str| env(k).trim().to_string();
     let need = |k: &str| Some(var(k)).filter(|v| !v.is_empty()).ok_or(format!("{k} is empty"));
@@ -514,7 +514,7 @@ pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dy
                     if l.is_empty() { eprintln!("not one message of the channel can be seen — unless the channel is empty, check the READ_MESSAGE_HISTORY permission") }
                     return inbox.begin(&l);
                 }
-                full = l.len() == 100;      // 밀린 글이 더 있다
+                full = l.len() == 100;      // more messages are waiting
                 inbox.take(&l, &now_s, &mut |a| match a {
                     Act::Refuse(t) => { eprintln!("{t}"); bot.say(&t) }
                     Act::Run { cmd, args, user } => {
@@ -528,7 +528,7 @@ pub fn serve(root: &Path, discord: &str, env: &dyn Fn(&str) -> String, stop: &dy
         };
         fails = match done { Ok(()) => { if fails > 0 { eprintln!("connected again (after {fails} failed attempts)") } 0 } Err(e) => {
             if fails % 30 == 0 { eprintln!("could not read the channel: {e}") }
-            if tell_at(fails + 1, matches!(g.code, 401 | 403 | 404)) {      // 웹훅은 다른 열쇠라 이 길은 살아 있다
+            if tell_at(fails + 1, matches!(g.code, 401 | 403 | 404)) {      // the webhook has another key, so this way still works
                 if let Err(x) = crate::alerts::put(&outbox, now_s(), "discord", "error", &format!("Discord commands cannot be read — `!halt` is not heard either. Stop on the web page. Reason: {e}")) { eprintln!("could not leave that alert: {x}") }
             }
             fails + 1

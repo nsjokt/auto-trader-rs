@@ -1,5 +1,5 @@
-//! 승격 판정(M104.2) — 후보의 한 벌을 축마다 재고 합격·불합격·모름을 적는다. 판정까지만: 설정·대기 목록·원장에 쓰지 않는다.
-//! 문턱 = 옛 validate_candidate·strategy_promotion(적힌 곳 '도구') 과 스킬 strategy-validation('스킬'). 둘이 다르면 고르지 않고 두 줄 다 넘어야 한다.
+//! Promotion verdict (M104.2) — measures one parameter set of a candidate on every axis and writes pass, fail or unknown. Nothing beyond the verdict: no config, waiting list or ledger is written.
+//! Thresholds = the old validate_candidate and strategy_promotion (marked 'tool') and the skill strategy-validation ('skill'). Where the two differ none is picked: both lines must be passed.
 use crate::candidates::{find, Candidate, Set};
 use crate::data::{load, Bars, No, Sym};
 use crate::matrix::{self, spread, Ask, State};
@@ -16,35 +16,35 @@ use std::path::Path;
 const DAY: f64 = 86400.0;
 const MIN_TRADES: usize = 20;
 const MIN_BARS: usize = 260;
-/// 수수료 위에 얹는 왕복 미끄러짐: 보통 · 도구의 압박 · 스킬의 '현실 비용' 위 끝(한쪽 0.3%).
+/// Round-trip slippage on top of the fee: normal · the tool's stress · the upper end of the skill's 'real cost' (0.3 % per side).
 const SLIP: [f64; 3] = [0.002, 0.004, 0.006];
 const PLACEBOS: usize = 1000;
 const SEED: u64 = 52;
 
-/// 한 축. ok = None 은 모름(재지 못함) — 합격이 아니다.
+/// One axis. ok = None is unknown (could not be measured) — not a pass.
 #[derive(Clone, Debug)]
 pub struct Axis { pub name: &'static str, pub value: String, pub rule: String, pub from: &'static str, pub ok: Option<bool> }
-/// 운영 엔진 하나의 자본 곡선(초, 자본). mark = 보유 중 평가까지(일봉이 없으면 None), end = 결산이 끝난 시각.
+/// Equity curve of one operating engine (s, capital). mark = with open holdings valued (None without daily bars), end = when the settlement ended.
 #[derive(Clone, Debug)]
 pub struct Op { pub name: String, pub real: Vec<(f64, f64)>, pub mark: Option<Vec<(f64, f64)>>, pub end: f64 }
 
 /// The axis that, missed, is no fail but a 'caution' a person looks at (user decision 30, 12-27) — an engine on paper today does not reach 20 trades either.
 const CARE: &str = "concentration (20 trades)";
 pub fn word(a: &Axis) -> &'static str { match a.ok { Some(true) => "pass", Some(false) if a.name == CARE => "caution", Some(false) => "fail", None => "unknown" } }
-/// 합격이 아니면 등록하지 않는다. 주의 = 다른 축은 다 넘었다 → 사용자에게 묻는다.
+/// Anything but pass is not registered. caution = every other axis passed → the user is asked.
 pub fn verdict(l: &[Axis]) -> &'static str {
     ["fail", "unknown", "caution"].into_iter().find(|w| l.iter().any(|a| word(a) == *w)).unwrap_or(if l.is_empty() { "unknown" } else { "pass" })
 }
-/// 편측 수수료(엔진 명세의 값, 선물은 비싼 쪽).
+/// Fee per side (the value of the engine spec; futures take the dearer one).
 pub fn fee(venue: &str, market: &str) -> f64 { if (venue, market) == ("binance", "spot") { 0.001 } else { 0.0005 } }
 
 fn sum(v: impl Iterator<Item = f64>) -> f64 { v.sum::<f64>() * 100.0 }
 fn date(t: f64) -> String { iso_day((t / DAY).floor() as i64) }
 
-/// 시간 쏠림 T1~T6. pnl = (청산 시각, 손익), 달력의 해·달을 첫 청산부터 마지막 청산까지 다 센다(거래 없는 달은 연속 손실을 끊는다).
+/// Concentration in time, T1–T6. pnl = (exit time, profit); every calendar year and month from the first exit to the last counts (a month without a trade breaks a losing run).
 pub fn time_axes(pnl: &[(f64, f64)], seed: f64) -> Vec<Axis> {
     let mut by: BTreeMap<(i32, i32), f64> = BTreeMap::new();
-    for (t, p) in pnl { let d = date(*t); *by.entry((d[..4].parse().unwrap_or(0), d[5..7].parse().unwrap_or(0))).or_default() += p }      // iso_day 가 만든 글자라 늘 읽힌다
+    for (t, p) in pnl { let d = date(*t); *by.entry((d[..4].parse().unwrap_or(0), d[5..7].parse().unwrap_or(0))).or_default() += p }      // text made by iso_day, always readable
     let axis = |name, value, rule: &str, ok| Axis { name, value, rule: rule.into(), from: "tool, skill", ok };
     let (Some(a), Some(z)) = (by.keys().next().copied(), by.keys().next_back().copied()) else { return ["T1", "T2", "T3", "T4", "T5", "T6"].map(|n| axis(n, "no trades".into(), "", None)).into() };
     let year: Vec<f64> = (a.0..=z.0).map(|y| by.range((y, 0)..(y + 1, 0)).map(|x| x.1).sum()).collect();
@@ -60,7 +60,7 @@ pub fn time_axes(pnl: &[(f64, f64)], seed: f64) -> Vec<Axis> {
     }
     let lost = year.iter().filter(|x| **x < 0.0).count();
     let rest = if n > 1 { (all - best) / seed / (n - 1) as f64 } else { f64::MIN };
-    let long = n >= 4;                                                           // 해가 모자라면 T1~T5 는 불통과가 아니라 보류 — 어느 쪽도 합격은 아니다
+    let long = n >= 4;                                                           // with too few years T1–T5 are held back, not failed — neither is a pass
     let hold = |x: bool| long.then_some(x);
     vec![axis("T1 share of the best year", if all > 0.0 { format!("{:.0}%", best / all * 100.0) } else { "no money made".into() }, "≤ 50%", hold(all > 0.0 && best / all <= 0.5)),
         axis("T2 yearly return without that year", if n > 1 { format!("{:+.1}%", rest * 100.0) } else { "only one year".into() }, "> 3%", hold(rest > 0.03)),
@@ -70,7 +70,7 @@ pub fn time_axes(pnl: &[(f64, f64)], seed: f64) -> Vec<Axis> {
         axis("T6 calendar years", n.to_string(), "≥ 4 (with fewer, T1~T5 are on hold)", long.then_some(true))]
 }
 
-/// 앞날을 본 봉: 봉을 k 까지만 준 신호와 전부 준 신호가 다른 (수, 첫 자리).
+/// Bars that saw the future: (how many, the first index) where the signal from bars up to k differs from the signal from all of them.
 pub fn looks_ahead(signal: fn(&Bars, &[f64; 4]) -> Signals, b: &Bars, p: &[f64; 4], workers: usize) -> (usize, Option<usize>) {
     let (n, all) = (b.t.len(), signal(b, p));
     let step = (n / (workers.max(1) * 8)).max(1);
@@ -89,17 +89,17 @@ pub fn looks_ahead(signal: fn(&Bars, &[f64; 4]) -> Signals, b: &Bars, p: &[f64; 
     (bad.len(), bad.first().copied())
 }
 
-/// 위약: 전 종목의 거래 일정을 한 번에 같은 만큼 돌려(방향·보유 봉 수 그대로) 시가에 사고 시가에 판다. 실제 평균 이상인 몫 p.
+/// Placebo: shifts the trade schedule of all symbols by the same amount (sides and bars held stay) and trades from open to open. p = share with a mean at or above the real one.
 pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64) -> Option<f64> {
     let n: usize = runs.iter().map(|r| r.trades.len()).sum();
     let real = runs.iter().flat_map(|r| &r.trades).map(|t| t.ret).sum::<f64>() / n as f64;
     if !real.is_finite() { return None }
     let coins: Vec<(Vec<f64>, &Sym, usize)> = syms.iter().map(|(_, s)| {
         let mut o = s.path.o.clone();
-        for i in (0..o.len() - 1).rev() { if o[i].is_nan() { o[i] = o[i + 1] } }   // 쉰 시간이면 다시 연 첫 시가
+        for i in (0..o.len() - 1).rev() { if o[i].is_nan() { o[i] = o[i + 1] } }   // if the exchange was closed then, the first open after it
         (o, s, s.path.t.partition_point(|t| *t < s.span().0))
     }).collect();
-    // 한 바퀴를 다 돌아 제자리로 오는 만큼은 뽑지 않는다(실제 거래가 자기 위약이 된다)
+    // A shift that goes full circle back to its place is not drawn (the real trades would be their own placebo)
     let short = coins.iter().map(|c| c.0.len() - c.2).min()?.saturating_sub(runs.iter().flat_map(|r| &r.trades).map(|t| t.bars).max()?.max(1)).max(2);
     let mut seed = SEED;
     let mut roll = || { seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15); let z = (seed ^ (seed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9); let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB); 1 + ((z ^ (z >> 31)) % (short as u64 - 1)) as usize };
@@ -115,9 +115,9 @@ pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64) -> Option<f64> {
     Some((1 + hit) as f64 / (1 + PLACEBOS) as f64)
 }
 
-/// 곡선 → [a, z] 의 날마다 마지막 값(빈 날은 앞 값, 시작 전은 첫 값).
+/// Curve → the last value of each day of [a, z] (empty days take the one before, days before the start the first).
 fn daily(c: &[(f64, f64)], a: i64, z: i64) -> Vec<f64> { (a..=z).map(|d| c[c.partition_point(|x| x.0 < (d + 1) as f64 * DAY).max(1) - 1].1).collect() }
-/// 두 곡선의 일별 수익 상관. 겹치는 날이 30 에 못 미치거나 한쪽이 움직이지 않으면 모름.
+/// Correlation of the daily returns of two curves. Unknown with fewer than 30 common days or when one side does not move.
 pub fn corr(x: &[(f64, f64)], y: &[(f64, f64)], end: f64) -> Option<f64> {
     let day = |t: f64| (t / DAY).floor() as i64;
     let (a, z) = (day(x.first()?.0.max(y.first()?.0)), day(x.last()?.0.min(end - 1.0)));
@@ -130,18 +130,18 @@ pub fn corr(x: &[(f64, f64)], y: &[(f64, f64)], end: f64) -> Option<f64> {
     Some(xy / (xx * yy).sqrt()).filter(|c| c.is_finite())
 }
 
-/// 결산 거래 행들 → 엔진마다의 자본 곡선. price = 종목의 날 → 종가(일봉이 없으면 None).
+/// Trade rows of the settlement → an equity curve per engine. price = day → close of a symbol (None without daily bars).
 pub fn ops(rows: &[Value], end: f64, mut price: impl FnMut(&str, &str, &str) -> Res<Option<BTreeMap<i64, f64>>>) -> Res<Vec<Op>> {
     let mut by: BTreeMap<String, Vec<(at_ops::settle::Trade, &Value)>> = BTreeMap::new();
     for r in rows { let t = trade(r)?; by.entry(t.engine.clone()).or_default().push((t, r)) }
     by.into_iter().map(|(name, mut l)| {
         l.sort_by_key(|x| x.0.closed);
         let cap = l[0].1["capital_after"].as_f64().ok_or_else(|| format!("{name}: a trade has no capital_after"))? - l[0].0.pnl;
-        let open = l.iter().map(|x| x.0.opened).min().unwrap_or(l[0].0.opened) as f64 / 1e6;      // l 은 비지 않는다
+        let open = l.iter().map(|x| x.0.opened).min().unwrap_or(l[0].0.opened) as f64 / 1e6;      // l is never empty
         let mut now = cap;
         let real: Vec<(f64, f64)> = std::iter::once((open, cap)).chain(l.iter().map(|x| { now += x.0.pnl; (x.0.closed as f64 / 1e6, now) })).collect();
         if !real.iter().all(|x| x.1.is_finite() && x.1 > 0.0) { return Err(format!("{name}: the capital is 0 or less, or not a number")) }
-        let mut held: Option<BTreeMap<i64, f64>> = Some(BTreeMap::new());                          // 날마다 들고 있는 것들의 평가 손익
+        let mut held: Option<BTreeMap<i64, f64>> = Some(BTreeMap::new());                          // open profit of what is held, day by day
         for (t, r) in &l {
             let m = match &r["metadata"] { Value::String(s) => meta(s)?, Value::Object(m) => m.clone(), _ => return Err(format!("{name}: a trade has no metadata")) };
             let at = r["instrument_id"].as_str().and_then(|s| Some((s.split_once(':')?.0.to_lowercase(), s.rsplit_once('.')?.1.to_lowercase())));
@@ -160,7 +160,7 @@ pub fn ops(rows: &[Value], end: f64, mut price: impl FnMut(&str, &str, &str) -> 
     }).collect()
 }
 
-/// 한 벌의 모든 축. venues = (거래소, 같은 기간의 칼마 — 못 쟀으면 None), 첫째가 운영할 거래소. limit = 운영과의 상관 상한.
+/// Every axis of one parameter set. venues = (exchange, Calmar over the same period — None if it could not be measured), the first is where it would run. limit = highest correlation allowed with the operating engines.
 pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: &[(String, Option<f64>)], ops: &[Op], limit: f64, workers: usize) -> Res<Vec<Axis>> {
     let mut out: Vec<Axis> = vec![];
     let sigs: Vec<Signals> = syms.iter().map(|(_, s)| (c.signal)(&s.sig, &set.p)).collect();
@@ -229,14 +229,14 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
     out.push(Axis { name: "look-ahead", value: if ahead.is_empty() { "the same on every bar".into() } else { ahead.join(" · ") }, rule: "signal with the bars up to there = signal with all bars".into(), from: "tool", ok: Some(ahead.is_empty()) });
     let r = &set.rules;
     let why: Vec<&str> = [(!r.open_first, "a bar that starts beyond the stop line is filled at the stop price (open_first off)"), (r.stop_slip <= 0.0, "the stop has no slippage (stop_slip 0)")].iter().filter(|x| r.stop > 0.0 && x.0).map(|x| x.1).collect();
-    // 스스로 체결하는 스크립트: 봉 안에서 닫은 거래는 선 그대로 체결된 것이다(미끄러짐 0)
+    // A script with its own fills: trades closed inside a bar were filled exactly on the line (slippage 0)
     let inside: usize = sigs.iter().map(|g| g.inside).sum();
     let why = if inside > 0 { vec!["the script fills right on its line within the bar (slippage 0)"] } else { why };
     out.push(Axis { name: "fill assumptions", value: if r.stop <= 0.0 && inside == 0 { "no stop".into() } else if why.is_empty() { format!("looks from the open · stop slippage {:.1}%", r.stop_slip * 100.0) } else { why.join(" · ") }, rule: "the stop is not filled too favourably".into(), from: "added", ok: Some(why.is_empty()) });
     Ok(out)
 }
 
-/// 켜진 운영 전략 전부의 결산 결과를 읽는다. 하나라도 없거나 비면 오류 — 빠진 전략과의 상관을 '낮음' 으로 적지 않는다.
+/// Reads the settlement results of every enabled operating strategy. An error when even one is missing or empty — the correlation with a missing strategy is not written as 'low'.
 /// own = the candidate: a strategy file already on paper is not compared with itself.
 fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec<Op>> {
     let (mut coins, stocks) = strategies(cfg)?;
@@ -250,7 +250,7 @@ fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec
         out.extend(ops(rows, end, |v, m, b| {
             let k = format!("{v}/{m}/{b}");
             if !seen.contains_key(&k) {
-                let c = match load(data, (v, m, b), "1d", "", now) { Ok(s) => Some(s.sig.t.iter().zip(&s.sig.c).map(|x| ((x.0 / DAY) as i64, *x.1)).collect()), Err(No::Bad(e)) => return Err(e), Err(No::Missing(_) | No::NotFor(_)) => None };      // 일봉이 없는 종목 = 실현 손익으로만 견주고 그렇게 적는다
+                let c = match load(data, (v, m, b), "1d", "", now) { Ok(s) => Some(s.sig.t.iter().zip(&s.sig.c).map(|x| ((x.0 / DAY) as i64, *x.1)).collect()), Err(No::Bad(e)) => return Err(e), Err(No::Missing(_) | No::NotFor(_)) => None };      // a symbol without daily bars = compared only on realized profit, and written so
                 seen.insert(k.clone(), c);
             }
             Ok(seen[&k].clone())
@@ -264,7 +264,7 @@ fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec
     Ok(out)
 }
 
-/// 후보 한 벌을 판정해 out 에 적고 다시 읽는다 → (판정, 마지막 줄). a.venues 의 첫째 = 운영할 거래소.
+/// Judges one parameter set, writes it to out and reads it back → (verdict, last line). The first of a.venues = the exchange where it would run.
 pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
     let c = find(&a.name).ok_or_else(|| format!("{}: not a candidate (at-lab list) — the replay of an operating strategy is the settlement's work{}", a.name, crate::plugins::refused(&a.name)))?;
     let ([market], [target], [tf]) = (&a.markets[..], &a.targets[..], &a.tfs[..]) else { return Err("a verdict takes one cell — only one of --markets, --targets, --tfs (a + within --targets is fine)".into()) };
@@ -274,7 +274,7 @@ pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
     let ask = Ask { name: a.name.clone(), root: a.root.clone(), data: a.data.clone(), venues: a.venues.clone(), markets: a.markets.clone(), targets: a.targets.clone(), tfs: a.tfs.clone(), sets: vec![set.name.into()], start: None, end: None, common: true, min_trades: MIN_TRADES, workers: a.workers, now: a.now };
     let rows = matrix::run(&ask)?;
     if rows.len() != a.venues.len() { return Err(format!("{} exchanges but {} cells", a.venues.len(), rows.len())) }
-    // 거래가 모자란 거래소는 센 것으로 치지 않는다
+    // An exchange with too few trades does not count as one that was measured
     let venues: Vec<(String, Option<f64>)> = rows.iter().map(|r| (r.at[0].clone(), r.scores.last().filter(|s| r.state == State::Ran && s.trades.len() >= MIN_TRADES).map(|s| s.calmar))).collect();
     let syms = target.split('+').map(|b| load(&a.data, (&a.venues[0], market, b), tf, set.rules.path, a.now).map(|s| (b.to_string(), s)).map_err(|e| format!("{b}: {e:?}"))).collect::<Res<Vec<_>>>()?;
     let cfg = at_runtime::yaml::config(&a.root.join("config.yaml"))?;

@@ -1,4 +1,4 @@
-//! 자료 → 프롬프트 → 모델 → 종목별 판단. 프롬프트는 등록 문서로 고정돼 있다 — 한 글자도 바꾸지 않는다(시험이 저장된 해시와 견준다). 실패는 None + 까닭(flat 으로 섞지 않는다).
+//! Data → prompt → model → decision per symbol. The prompt is fixed by the registration document — not one character changes (a test compares it with a saved hash). A failure is None + reason (never mixed in as flat).
 use super::collect::COINS;
 use super::js::{self, J};
 use super::sha256;
@@ -38,14 +38,14 @@ pub fn sources(snap: &J) -> J { let mut k: Vec<&str> = snap.get("errors").map(J:
 /// The fields of the snapshot that go into the prompt.
 pub fn pick(snap: &J, keys: &[&str]) -> Res<J> { keys.iter().map(|k| Ok((k.to_string(), snap.get(k).ok_or_else(|| format!("the snapshot has no {k}"))?.clone()))).collect::<Res<_>>().map(J::Obj) }
 
-/// positions = 보유를 보여 주는 장부(M65)만. 스냅샷에 bluesky 가 있으면 SNS 장부(M66).
+/// positions = only for the ledger that shows its holdings (M65). With bluesky in the snapshot it is the SNS ledger (M66).
 pub fn prompt(snap: &J, positions: Option<&J>) -> Res<String> {
     let mut data = pick(snap, &["asof", "market", "fear_greed", "news"])?;
     let mut head = INSTR.to_string();
     if let Some(b) = snap.get("bluesky") {
         let coins = b.obj().iter().map(|(c, v)| {
             let mut v = v.clone();
-            for k in ["top_engaged", "latest"] {      // 글 주소는 기록에만
+            for k in ["top_engaged", "latest"] {      // addresses of posts are for the record only
                 if let Some(posts) = v.get(k) { let p: Vec<J> = posts.arr().iter().map(|p| { let mut p = p.clone(); p.pop("uri"); p }).collect(); v.set(k, p) }
             }
             (c.clone(), v)
@@ -61,13 +61,13 @@ pub fn prompt(snap: &J, positions: Option<&J>) -> Res<String> {
     Ok(head + &data.compact())
 }
 
-/// 모델의 답 → (종목별 판단 또는 null, 실패 까닭).
+/// The model's answer → (decision per symbol or null, reasons of failures).
 pub fn parse(out: &J, symbols: &[&str]) -> (J, J) {
     let none = || J::Obj(symbols.iter().map(|s| (s.to_string(), J::Null)).collect());
     let all = |why: &str| J::Obj(symbols.iter().map(|s| (s.to_string(), J::from(why))).collect());
-    if out.get("num_turns").and_then(J::n).is_some_and(|n| n >= 2.0) { return (none(), all("agy_tool_use")) }      // 두 번 이상 주고받음 = 도구를 썼다
+    if out.get("num_turns").and_then(J::n).is_some_and(|n| n >= 2.0) { return (none(), all("agy_tool_use")) }      // more than one turn = it used a tool
     let resp = out.get("response").and_then(J::s).unwrap_or("");
-    let Some(Ok((d, _))) = resp.find('{').map(|i| js::prefix(&resp[i..])) else { return (none(), all("parse")) };      // 같은 JSON 을 두 번 이어 붙이기도 한다 — 첫 것만
+    let Some(Ok((d, _))) = resp.find('{').map(|i| js::prefix(&resp[i..])) else { return (none(), all("parse")) };      // sometimes the same JSON comes twice in a row — only the first
     let (mut dec, mut fail) = (none(), obj! {});
     for s in symbols {
         let Some(v @ J::Obj(_)) = d.get(s) else { fail.set(s, "missing"); continue };
@@ -80,7 +80,7 @@ pub fn parse(out: &J, symbols: &[&str]) -> (J, J) {
     (dec, fail)
 }
 
-/// 모델 부르기: (프롬프트, 답 모양) → 답 dict.
+/// Calling the model: (prompt, shape of the answer) → answer dict.
 pub type Run<'a> = &'a dyn Fn(&str, &J) -> Res<J>;
 pub fn judge(prompt: &str, symbols: &[&str], run: Run) -> J {
     let sha = sha256(prompt.as_bytes());

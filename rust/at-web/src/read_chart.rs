@@ -1,4 +1,4 @@
-//! 차트가 부르는 계산과 국면·거시 신호.
+//! The calculations the chart asks for, and regime and macro signals.
 use crate::calc::{chart, magnify, round};
 use crate::ctx::{each, Ctx};
 use crate::ledger::{arr, main_db, rows};
@@ -8,7 +8,7 @@ use at_runtime::{data::{read_cols, read_minutes, Res}, replay::parse_iso};
 use serde_json::{json, Value};
 
 pub const ROUTES: &[Route] = &[
-    Route { method: "POST", path: "/api/indicators/compute", grade: Grade::Read, weight: Weight::Light, call: compute },      // 계산만 한다
+    Route { method: "POST", path: "/api/indicators/compute", grade: Grade::Read, weight: Weight::Light, call: compute },      // only computes
     get("/api/magnify", Weight::Heavy, magnifier),
     get("/api/regime", Weight::Heavy, regime),
 ];
@@ -28,7 +28,7 @@ fn seconds(iv: &str) -> Option<i64> {
     let (n, unit) = iv.split_at_checked(iv.len().checked_sub(1)?)?;
     Some(n.parse::<i64>().ok().filter(|n| (1..=60).contains(n))? * match unit { "m" => 60, "h" | "H" => 3600, "d" | "D" => 86_400, "w" | "W" => 604_800, _ => return None })
 }
-/// 확정 봉 하나의 봉 안 경로. 작은 봉 파일이 있으면 그것, 없으면 가정한 길이라고 적어서.
+/// The path inside one closed bar. From a file of smaller bars if there is one, otherwise an assumed path that says so.
 fn magnifier(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let arg = |k: &str| q.arg(k).unwrap_or("");
     let (coin, at, iv) = (arg("coin"), arg("bar_time"), q.arg("interval").unwrap_or("2h"));
@@ -37,7 +37,7 @@ fn magnifier(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     let Some(sec) = seconds(iv) else { return Resp::error(400, "unknown bar interval") };
     let Some(v) = ["o", "h", "l", "c"].iter().map(|k| arg(k).parse::<f64>().ok().filter(|x| x.is_finite())).collect::<Option<Vec<_>>>() else { return Resp::error(400, "o, h, l and c are numbers") };
     let t = t.div_euclid(1_000_000);
-    // 그 봉의 시간이 다 있는(거래가 없어 빠진 것 1% 까지) 파일 가운데 가장 잘게 나눈 것 — 5·10·30초봉은 더 받지 않는 파일이라 옛 봉에만 맞는다
+    // Of the files that hold the whole time of that bar (up to 1 % may be missing for lack of trades), the finest one — the 5, 10 and 30 s files are no longer extended, so they fit only old bars
     let read = || -> Res<(&'static str, Vec<magnify::Ohlc>)> {
         for (tf, step) in [("5s", 5), ("10s", 10), ("30s", 30), ("5m", 300)] {
             let p = cx.root.join("data/ohlcv").join(if tf == "5m" { format!("OKX_{coin}_USDT_SWAP_5m.parquet") } else { format!("{coin}USDT_{tf}.parquet") });
@@ -54,9 +54,9 @@ fn magnifier(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
     Resp::json(200, &magnify::magnify((t, v[0], v[1], v[2], v[3]), sec, (tf, &bars)))
 }
 
-/// FRED 자료 이름 · 코인에 좋은 쪽이 +인 무게.
+/// Name of the FRED series · weight, + where it is good for coins.
 const SIGNALS: [(&str, f64); 5] = [("DTWEXBGS", -0.30), ("VIXCLS", -0.20), ("DGS10", -0.20), ("M2SL", 0.20), ("WALCL", 0.10)];
-/// 마지막 값과 한 달 전 값 대비 변화. 답은 새것부터, 휴장일 값은 "."
+/// The last value and its change against a month before. Answers come newest first, holidays as "."
 fn signal(d: &Value) -> Option<(f64, Option<f64>)> {
     let v: Vec<(&str, f64)> = d["observations"].as_array()?.iter().filter_map(|o| Some((o["date"].as_str()?, o["value"].as_str()?.parse().ok()?))).collect();
     let (day, last) = *v.first()?;
@@ -66,21 +66,21 @@ fn signal(d: &Value) -> Option<(f64, Option<f64>)> {
 fn macros(cx: &Ctx) -> Res<Value> {
     let day = |back: f64| cx.ago(back * 86_400.0)[..10].to_string();
     let got: Vec<Res<(f64, Option<f64>)>> = each(&SIGNALS, |(id, _)| {
-        let d = (cx.web)(&format!("https://api.stlouisfed.org/fred/series/observations?series_id={id}&api_key={}&file_type=json&observation_start={}&observation_end={}&sort_order=desc&limit=60", cx.fred_key, day(if *id == "M2SL" { 120.0 } else { 60.0 }), day(0.0)), 10);      // M2 는 월간이고 늦게 나온다 — 60일 창에서는 달의 어느 날이냐에 따라 한 달 전 값이나 값 전부가 빠진다
+        let d = (cx.web)(&format!("https://api.stlouisfed.org/fred/series/observations?series_id={id}&api_key={}&file_type=json&observation_start={}&observation_end={}&sort_order=desc&limit=60", cx.fred_key, day(if *id == "M2SL" { 120.0 } else { 60.0 }), day(0.0)), 10);      // M2 is monthly and comes out late — in a 60-day window the value of a month before, or every value, may be missing depending on the day of the month
         if let Err(e) = &d { eprintln!("FRED {id}: {e}") }
         signal(&d?).ok_or("not one usable value".into())
     });
-    // 하나라도 못 받으면 점수를 내지 않는다 — 빠진 신호를 0 으로 센 점수는 잰 값처럼 보인다
+    // If even one did not come there is no score — a score with a missing signal counted as 0 would look measured
     let lost: Vec<String> = SIGNALS.iter().zip(&got).filter_map(|((id, _), g)| Some(format!("{id}: {}", g.as_ref().err()?))).collect();
     if !lost.is_empty() { return Err(lost.join(", ")) }
-    // 한 달에 5% 움직이면 그 신호는 최대. 한 달 전 값이 아직 없는 자료(월간)는 변화를 셈하지 않는다
+    // A move of 5 % in a month is that signal's maximum. A series without a value of a month before (monthly) has no change computed
     let parts: Vec<f64> = SIGNALS.iter().zip(&got).filter_map(|((_, w), g)| Some(w * (g.as_ref().ok()?.1? / 0.05).clamp(-1.0, 1.0))).collect();
     if parts.is_empty() { return Err("not one usable value".into()) }      // 0 points and neutral are not measured values
     let score: f64 = parts.iter().sum();
     Ok(json!({"score": round(score, 4), "regime": if score > 0.30 { "bull" } else if score < -0.30 { "bear" } else { "neutral" },
         "signals": SIGNALS.iter().zip(got).filter_map(|((id, _), g)| g.ok().map(|g| (id.to_string(), json!({"value": g.0, "change_30d_pct": g.1})))).collect::<serde_json::Map<_, _>>()}))
 }
-/// 메신저 !regime · !macro 가 읽는다. 지금 국면은 봇이 정하던 값이라 없다(Rust 엔진은 국면을 쓰지 않는다). 읽지 못한 부분은 그 부분의 _error 로.
+/// Read by !regime and !macro of the messenger. There is no present regime, because the old bot used to set it (Rust engines do not use it). What could not be read goes to that part's _error.
 fn regime(cx: &Ctx, _: &Req, _: &[&str]) -> Resp {
     let mut out = json!({"active_in_regime": [], "blocked_in_regime": [], "history": []});
     let c = main_db(cx);

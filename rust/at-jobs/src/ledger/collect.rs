@@ -1,4 +1,4 @@
-//! 판단에 넣을 자료(코인) — 공개 주소만, 스냅샷 시각 이전 것만. 안 되는 원천은 errors 에 적고 빈칸으로 둔다(우회 없음). scripts/live_judge/collect.py 와 같은 값.
+//! Data for the judgement (coins) — public addresses only, nothing after the snapshot time. A source that fails is written to `errors` and left empty (no workaround). Same values as the old Python collect.py.
 use super::book::{bar_j, Bar, M};
 use super::js::{self, J};
 use super::xml;
@@ -11,9 +11,9 @@ pub const FAPI: &str = "https://fapi.binance.com";
 const FEEDS: [&str; 3] = ["https://cointelegraph.com/rss", "https://www.coindesk.com/arc/outboundfeeds/rss/", "https://decrypt.co/feed"];
 const HOUR: i64 = 3_600_000;
 
-/// 한 번 받기: 본문 또는 오류 글(파이썬이 남기던 모양).
+/// One fetch: the body, or an error text (in the form Python left).
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Res<Vec<u8>>;
-/// 넘겨주기를 따라가고, 200대가 아니면 오류. 20초 동안 말이 없으면 끊는다.
+/// Follows redirects; anything but a 2xx is an error. Broken off after 20 s of silence.
 pub fn http_get(url: &str) -> Res<Vec<u8>> {
     let o = Command::new("curl").args(["-q", "-sS", "-g", "-L", "--max-redirs", "10", "--proto", "=http,https", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "20", "-m", "120", "--max-filesize", "33554432", "-A", "live-judge-research/1.0", "-w", "%{stderr}\n%{http_code}", "--", url])
         .output().map_err(|e| format!("curl: {e}"))?;
@@ -26,13 +26,13 @@ pub fn http_get(url: &str) -> Res<Vec<u8>> {
 }
 pub fn text(b: Vec<u8>) -> Res<String> { String::from_utf8(b).map_err(|e| e.to_string()) }
 pub fn cut(s: &str, n: usize) -> String { s.chars().take(n).collect() }
-/// 받아서 JSON 으로. 거래소의 거절({"code", "msg"})은 상태가 200 이어도 오류다.
+/// Fetches JSON. An exchange's refusal ({"code", "msg"}) is an error even with status 200.
 pub fn ask(get: Fetch, url: &str) -> Res<J> {
     let v = js::parse(&text(get(url)?)?)?;
     if v.get("code").is_some() && v.get("msg").is_some() { Err(format!("거절 {}", cut(&v.dumps(), 200))) } else { Ok(v) }
 }
 
-/// 거래소 봉 → [시작 ms, 시·고·저·종·거래량].
+/// Exchange bars → [start ms, open, high, low, close, volume].
 fn bars(rows: &J) -> Res<Vec<Bar>> {
     rows.arr().iter().map(|r| {
         let v = r.arr();
@@ -43,7 +43,7 @@ fn bars(rows: &J) -> Res<Vec<Bar>> {
 }
 fn tail(b: Vec<J>, n: usize) -> J { J::Arr(b[b.len().saturating_sub(n)..].to_vec()) }
 
-/// 뉴스 피드들: 판단 시각 전 24시간 것을 최신부터 limit 개. (목록, 원천별 오류)
+/// News feeds: up to `limit` items of the 24 hours before the judgement, newest first. (list, errors per source)
 pub fn news(asof_us: i64, get: Fetch, feeds: &[String], limit: usize) -> (J, J) {
     let (mut items, mut errs) = (vec![], obj! {});
     for url in feeds {
@@ -51,7 +51,7 @@ pub fn news(asof_us: i64, get: Fetch, feeds: &[String], limit: usize) -> (J, J) 
         match get(url).and_then(|b| xml::items(&b)) {
             Err(e) => errs.set(&format!("rss:{host}"), cut(&e, 200)),
             Ok(v) => for it in v {
-                let Some(t) = it.date.as_deref().and_then(xml::mail_date).map(|t| t * 1_000_000) else { continue };      // 날짜 없는 글은 판단 시각 앞의 것인지 알 수 없다
+                let Some(t) = it.date.as_deref().and_then(xml::mail_date).map(|t| t * 1_000_000) else { continue };      // an item without a date may be from after the judgement
                 if (asof_us - 24 * HOUR * 1000..=asof_us).contains(&t) { items.push((iso_utc(t), host.to_string(), strip(it.title.as_deref().unwrap_or("")).to_string())) }
             },
         }
@@ -61,15 +61,15 @@ pub fn news(asof_us: i64, get: Fetch, feeds: &[String], limit: usize) -> (J, J) 
     (J::Arr(items.into_iter().map(|(t, s, title)| obj! {"source" => s, "title" => title, "published" => t}).collect()), errs)
 }
 pub fn strip(s: &str) -> &str { s.trim_matches(ws) }
-/// 파이썬이 빈칸으로 보는 글자.
+/// Characters Python counts as blank.
 pub fn ws(c: char) -> bool { c.is_whitespace() || ('\x1c'..='\x1f').contains(&c) }
 
 pub fn collect(asof_us: i64, get: Fetch, clock: &dyn Fn() -> i64) -> Res<J> {
     let asof = super::ms(asof_us);
     let (mut errors, mut market, mut fetched) = (obj! {}, obj! {}, obj! {});
     let mut j = |key: String, url: String| {
-        fetched.set(&key, iso_ms(clock()));      // 요청을 시작한 시각 — 기록에만, 프롬프트에는 안 들어간다
-        let v = ask(get, &url).map_err(|e| errors.set(&key, cut(&e, 200))).ok()?;      // 까닭은 errors 에 남고 값은 빈칸이 된다
+        fetched.set(&key, iso_ms(clock()));      // when the request started — for the record only, not in the prompt
+        let v = ask(get, &url).map_err(|e| errors.set(&key, cut(&e, 200))).ok()?;      // the reason stays in errors and the value becomes empty
         if !v.truthy() { eprintln!("{key}: empty answer"); return None }      // not put into errors — the text the model sees would differ from the old ledger
         Some(v)
     };
@@ -94,7 +94,7 @@ pub fn collect(asof_us: i64, get: Fetch, clock: &dyn Fn() -> i64) -> Res<J> {
 /// isoformat(timespec="milliseconds")
 fn iso_ms(us: i64) -> String { format!("{}.{:03}+00:00", &iso_utc(us.div_euclid(1_000_000) * 1_000_000)[..19], us.rem_euclid(1_000_000) / 1000) }
 
-/// [start, end) 의 1분봉.
+/// 1m bars of [start, end).
 pub fn minute_bars(get: Fetch, coin: &str, start: i64, end: i64) -> Res<Vec<Bar>> {
     let (mut out, mut s) = (vec![], start);
     while s < end {
@@ -106,10 +106,10 @@ pub fn minute_bars(get: Fetch, coin: &str, start: i64, end: i64) -> Res<Vec<Bar>
     }
     Ok(out)
 }
-/// (start, end] 에 정산된 펀딩률의 합(롱이 낸 비율).
+/// Sum of the funding rates settled in (start, end] (the part a long paid).
 pub fn funding_sum(get: Fetch, coin: &str, start: i64, end: i64) -> Res<f64> {
     let v = ask(get, &format!("{FAPI}/fapi/v1/fundingRate?symbol={coin}USDT&startTime={}&endTime={end}&limit=1000", start + 1))?;
-    let want = (end - M - 1).div_euclid(8 * HOUR) - start.div_euclid(8 * HOUR);      // 정산은 적어도 8시간마다. 끝에 걸친 것은 아직 없을 수 있다(12-27 전에는 5분을 봐줘서 00·08·16시 회차의 빠진 정산이 0 으로 적혔다)
-    if (v.arr().len() as i64) < want { return Err(format!("{coin} 펀딩: {want}번 있어야 하는데 {}번만 옴", v.arr().len())) }      // 부르는 쪽이 funding_missing 으로 적는다
+    let want = (end - M - 1).div_euclid(8 * HOUR) - start.div_euclid(8 * HOUR);      // settled at least every 8 hours. One right at the end may not be there yet (before 12-27 it allowed 5 minutes, and missing settlements of the 00, 08 and 16 h cycles were written as 0)
+    if (v.arr().len() as i64) < want { return Err(format!("{coin} 펀딩: {want}번 있어야 하는데 {}번만 옴", v.arr().len())) }      // the caller writes it as funding_missing
     v.arr().iter().try_fold(0.0, |a, r| Ok(a + r.get("fundingRate").ok_or("펀딩 모양")?.float()?))
 }

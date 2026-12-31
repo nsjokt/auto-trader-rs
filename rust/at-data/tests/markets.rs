@@ -196,10 +196,10 @@ fn only_its_own_file_names_a_market() {
 const MAY_NAME: [(&str, &str, &str); 15] = [
     ("source.rs", "pub mod naver;", "the list of providers"), ("source.rs", "pub mod yahoo;", "the list of providers"),
     ("door.rs", "(\"query1.finance.yahoo.com\", p)", "the limit of an address is written where every limit is"), ("door.rs", "(\"api.stock.naver.com\", p)", "a limit"), ("door.rs", "(\"api.stock.naver.com\", \"marketindex", "a limit"),
-    ("door.rs", "야후는 늘 전 기간", "how long to wait after an answer of almost 1 MB"), ("door.rs", "const YAHOO_MAX_S", "the same"), ("door.rs", "a.url.contains(\"yahoo\")", "the same"),
-    ("price.rs", "달러/원: 네이버", "the exchange rate"), ("price.rs", "exchange rate, Naver failed", "the exchange rate"),
-    ("archive.rs", "//! 지나가면 다시 못 받는 자료", "the archive of named data sets: intraday bars of US stocks and the dollar in won"), ("archive.rs", "야후", "the archive"), ("archive.rs", "yahoo", "the archive"),
-    ("archive.rs", "venue::us as cal", "the archive"), ("archive.rs", "LLM 미국 장부", "the archive"),
+    ("door.rs", "Yahoo always sends the whole history", "how long to wait after an answer of almost 1 MB"), ("door.rs", "const YAHOO_MAX_S", "the same"), ("door.rs", "a.url.contains(\"yahoo\")", "the same"),
+    ("price.rs", "Dollar/won: Naver", "the exchange rate"), ("price.rs", "exchange rate, Naver failed", "the exchange rate"),
+    ("archive.rs", "//! Data that cannot be had again once it has passed", "the archive of named data sets: intraday bars of US stocks and the dollar in won"), ("archive.rs", "Yahoo", "the archive"), ("archive.rs", "yahoo", "the archive"),
+    ("archive.rs", "venue::us as cal", "the archive"), ("archive.rs", "LLM ledger of American stocks", "the archive"),
 ];
 /// Lines (comments too) that name a provider or a country and have no reason to. used = the entries of MAY_NAME that were needed.
 fn providers_named(file: &str, text: &str, used: &mut BTreeSet<usize>) -> Vec<String> {

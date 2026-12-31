@@ -1,4 +1,4 @@
-//! 시장마다 다른 것을 묻는 자리: 종목 이름, 물을 주소, 답 읽기, 거래일. 통신은 하지 않는다(보내는 것은 door.rs).
+//! Where to ask what differs by market: symbol names, the address to ask, reading the answer, trading days. No network here (door.rs sends).
 //! One file per market family in venue/, and one list of them (`markets!` below). No method has a default body: a market that leaves one out does not compile, and "it does not have that" is written there as None or Err.
 //! The rest of the code never names a market — it asks the list (tests/markets.rs refuses a name anywhere else).
 use crate::{calendar::Calendar, source::{Second, Source}, store::Row};
@@ -52,9 +52,9 @@ pub trait Market: Sync {
     fn id(&self) -> Id;
     /// Characters a base may have besides A-Z and 0-9.
     fn more_chars(&self) -> &'static str;
-    /// 저장소 폴더 이름(거래소, 시장)
+    /// Folder names in the store (exchange, market)
     fn folder(&self) -> (&'static str, &'static str);
-    /// 요청 문이 쓰는 이름(쉬는 단위).
+    /// The name the request door uses (what rests).
     fn door(&self) -> &'static str;
     /// The symbol its source knows.
     fn symbol(&self, base: &str) -> String;
@@ -69,11 +69,11 @@ pub trait Market: Sync {
 
 /// An address and how to read its answer. None = the exchange has no such address.
 pub type Feed<T> = Option<(String, fn(&Value) -> T)>;
-/// 거래소 종목 이름 → (가격, 거래소 시각 — 없으면 0)
+/// Symbol name at the exchange → (price, exchange time — 0 if not given)
 pub type Prices = HashMap<String, (f64, i64)>;
-/// (ms, 가격, 코인 수, 산 쪽이 때렸나)
+/// (ms, price, coins, did the buyer take)
 pub type Trade = (i64, f64, f64, bool);
-/// Its reader also takes the lot = 수량 1이 코인 몇 개인가.
+/// Its reader also takes the lot = how many coins one unit of quantity is.
 pub type TradeFeed = Option<(String, fn(&Value, f64) -> Option<Vec<Trade>>)>;
 /// Which bars to ask for: n bars of `step` from `since` (inclusive). `left` = how many bars there are from `since` to now.
 pub struct Span { pub since: i64, pub step: i64, pub left: i64, pub n: i64 }
@@ -82,27 +82,27 @@ pub struct Span { pub since: i64, pub step: i64, pub left: i64, pub n: i64 }
 pub trait Exchange: Market {
     /// Its name in /pass and in the chart addresses.
     fn chart_name(&self) -> &'static str;
-    /// 한 번에 받는 봉 수
+    /// How many bars one request brings
     fn page(&self) -> i64;
     fn bars_url(&self, base: &str, tf: &str, s: Span) -> Res<String>;
-    /// 차트용: before(제외) 앞의 봉 n개, 없으면 가장 최근. bar = bar_name(tf).
+    /// For charts: n bars before `before` (excluded), without it the latest. bar = bar_name(tf).
     fn chart_url(&self, base: &str, bar: &str, before: Option<i64>, n: i64) -> String;
-    /// 봉 답 → 시각순. 모양이 다르면 하나도 쓰지 않는다. open_too = 아직 안 끝난 봉도(차트용).
+    /// Bar answer → by time. With an unexpected shape nothing of it is used. open_too = the running bar as well (for charts).
     fn read_bars(&self, v: &Value, open_too: bool, now_ms: i64) -> Res<Vec<Row>>;
     /// true = an empty answer only means that the asked window is empty (before the listing), not that there are no more bars.
     fn answers_window_only(&self) -> bool;
     /// The market whose clock this one shares.
     fn clock_of(&self) -> Place;
     fn clock(&self) -> Feed<Option<i64>>;
-    /// 전체 현재가 한 번. None = no live price (nor book, nor trades) is given for its symbols.
+    /// All prices at once. None = no live price (nor book, nor trades) is given for its symbols.
     fn prices(&self) -> Feed<Prices>;
     /// true = prices are polled only while someone keeps asking for them.
     fn prices_on_request(&self) -> bool;
-    /// 하루 변동(차트 옆 관심 목록): 가격과 %.
+    /// Change over a day (the watch list beside the chart): price and %.
     fn day(&self, base: &str) -> Feed<Option<(f64, f64)>>;
-    /// 방금 체결된 것 n개, 오래된 것부터.
+    /// The last n trades, oldest first.
     fn trades(&self, base: &str, n: i64) -> TradeFeed;
-    /// 지금 거래되는 종목들과 계약 크기(코인 수).
+    /// Symbols traded now and their contract size (in coins).
     fn listing(&self, base: &str) -> Feed<Res<HashMap<String, f64>>>;
 }
 
@@ -123,7 +123,7 @@ pub trait Stocks: Market {
     fn second_source(&self) -> Option<Second>;
 }
 
-/// "BINANCE:BTCUSDT.PERP" → (바이낸스 무기한, "BTC"). 모르는 모양 = None.
+/// "BINANCE:BTCUSDT.PERP" → (Binance perpetual, "BTC"). An unknown form = None.
 pub fn parse_id(id: &str) -> Option<(Place, &str)> {
     let (v, rest) = id.split_once(':')?;
     let (sym, m) = rest.rsplit_once('.')?;
@@ -136,12 +136,12 @@ pub fn parse_id(id: &str) -> Option<(Place, &str)> {
 pub fn by_chart_name(name: &str) -> Option<Place> { Place::ALL.iter().copied().find(|p| p.exchange().is_some_and(|x| x.chart_name() == name)) }
 pub fn chart_names() -> String { let mut l: Vec<&str> = Place::ALL.iter().filter_map(|p| Some(p.exchange()?.chart_name())).collect(); l.sort(); l.join("·") }
 
-/// 거래소가 그 주기를 주나.
+/// Does the exchange give this interval?
 pub fn has_tf(p: Place, tf: &str) -> bool { p.bar_name(tf).is_some() }
 pub(crate) fn no_tf(door: &str, tf: &str) -> String { format!("{door} does not give the interval {tf}") }
 fn no_bars(base: &str) -> String { format!("{base}: an exchange whose bars are not collected") }
 
-/// since(포함)부터 앞으로 n봉. 거래소가 주는 만큼만 묻는다 — 필요한 것보다 많이 물으면 한도를 몇 배로 쓴다(12-23).
+/// n bars forward from since (included). Asks only for what the exchange would give — asking for more than needed uses several times the limit (12-23).
 pub fn bars_url(p: Place, base: &str, tf: &str, since: i64, now_ms: i64) -> Res<String> {
     let step = tf_ms(tf)?;
     let x = p.exchange().ok_or_else(|| no_bars(base))?;
@@ -154,9 +154,9 @@ pub fn chart_url(p: Place, base: &str, tf: &str, before: Option<i64>, n: i64) ->
     Ok(x.chart_url(base, bar, before, n.clamp(1, x.page())))
 }
 
-// ---- 여러 거래소가 같이 쓰는 읽기
+// ---- readers shared by exchanges
 
-/// 거래소는 숫자를 글자로도 준다.
+/// Exchanges also give numbers as text.
 fn num(v: &Value) -> Option<f64> { v.as_f64().or_else(|| v.as_str()?.parse().ok()).filter(|x| x.is_finite()) }
 fn ms(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.parse().ok()) }
 fn short(v: &Value) -> String { v.to_string().chars().take(160).collect() }
@@ -174,7 +174,7 @@ fn rows(v: &Value, list: &Value, one: impl Fn(&Value) -> Option<Option<Row>>) ->
     Ok(out)
 }
 pub fn read_clock(v: &Value) -> Option<i64> { ms(&v["serverTime"]).or_else(|| ms(&v["data"][0]["ts"])).filter(|t| *t > 0) }
-/// 가격이 0 인 종목(상장폐지)은 뺀다. 목록이 없으면 빈 것 — 부르는 쪽(poll_prices)이 오류로 센다.
+/// Symbols priced at 0 (delisted) are left out. No list = empty — the caller (poll_prices) counts it as an error.
 fn prices(list: &Value, [sym, px, at]: [&str; 3]) -> Prices {
     list.as_array().into_iter().flatten().filter_map(|x| Some((x[sym].as_str()?.to_string(), (num(&x[px]).filter(|p| *p > 0.0)?, ms(&x[at]).unwrap_or(0))))).collect()
 }

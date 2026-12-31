@@ -1,6 +1,6 @@
-//! 차트 지표 — POST /api/indicators/compute 의 답. 봉은 요청에 들어 있다. 화면(dashboard/chart_view.js _serverSpecs)이 부르는 지표만 있다.
+//! Chart indicators — the answer of POST /api/indicators/compute. The bars come with the request. Only the indicators the screen (dashboard/chart_view.js _serverSpecs) asks for.
 //! Averages, deviation and N-bar high/low = the at-pine functions the operating engines trade with → chart lines and the bot's judgement use the same formula.
-//! 값이 아직 없는 앞쪽 봉은 지표마다 정해진 채움 값(RSI 50 · CCI 0 …)이다. 화면은 null 만 빈칸으로 그린다.
+//! The first bars, where there is no value yet, get each indicator's fill value (RSI 50, CCI 0 …). The screen leaves only null empty.
 use at_pine::MAX_BACK;
 #[cfg(private)]
 use crate::private::{bottom, ema, hma, rma, sma, stdev, top};
@@ -8,18 +8,18 @@ use crate::private::{bottom, ema, hma, rma, sma, stdev, top};
 use public_ind::{bottom, ema, hma, rma, sma, stdev, top};
 use serde_json::{json, Map, Value};
 
-/// t = 봉 시작(초). 숫자가 아닌 시각이 섞였으면 None.
-/// v = 거래량. 하나라도 숫자가 아니면 None — 0 으로 채우면 틀린 OBV·VWAP·MFI 가 그럴듯하게 나온다.
+/// t = bar start (s). None when a time among them is not a number.
+/// v = volume. None if even one is not a number — filled with 0, a wrong OBV, VWAP or MFI would look plausible.
 struct Bars { t: Option<Vec<f64>>, h: Vec<f64>, l: Vec<f64>, c: Vec<f64>, v: Option<Vec<f64>> }
 
-// at-pine 의 최고·최저는 길이 1 에서 거꾸로 세어 앞 봉까지 본다. 봇이 쓰는 코드라 여기서만 거른다
+// at-pine's highest and lowest count backwards at length 1 and look at the bar before as well. The bot uses that code, so it is caught only here
 fn highest(x: &[f64], n: f64) -> Vec<f64> { if n == 1.0 { x.to_vec() } else { top(x, n) } }
 fn lowest(x: &[f64], n: f64) -> Vec<f64> { if n == 1.0 { x.to_vec() } else { bottom(x, n) } }
 
 fn zip(a: &[f64], b: &[f64], f: impl Fn(f64, f64) -> f64) -> Vec<f64> { a.iter().zip(b).map(|(a, b)| f(*a, *b)).collect() }
 
-/// 요청 {candles: [{t, o, h, l, c, v}], indicators: [{id, type, params}]} → {n_candles, results: {id: {type, params, series} | {error, type}}}.
-/// 지표 하나가 실패해도 나머지는 계산한다.
+/// Request {candles: [{t, o, h, l, c, v}], indicators: [{id, type, params}]} → {n_candles, results: {id: {type, params, series} | {error, type}}}.
+/// One failing indicator does not stop the others.
 pub fn compute(req: &Value) -> Value {
     let rows = req["candles"].as_array().map_or(&[][..], |a| a);
     if rows.is_empty() { return json!({"error": "no candles", "results": {}}) }
@@ -36,7 +36,7 @@ pub fn compute(req: &Value) -> Value {
     json!({"n_candles": rows.len(), "results": results})
 }
 
-/// LLM 판단 화면이 적는 지표의 마지막 값. 봉 = [초, 시, 고, 저, 종]. null = 봉이 준비 구간보다 적어 모르는 값.
+/// The last values of the indicators written on the LLM judgement screen. A bar = [s, open, high, low, close]. null = unknown because there are fewer bars than the warm-up needs.
 pub fn last_values(bars: &[[f64; 5]]) -> Result<Value, String> {
     let n = bars.len();
     let col = |i: usize, sign: f64| bars.iter().map(|b| sign * b[i]).collect::<Vec<_>>();
@@ -47,7 +47,7 @@ pub fn last_values(bars: &[[f64; 5]]) -> Result<Value, String> {
     };
     let of_close = |x: Option<f64>, f: fn(f64, f64) -> f64| x.map(|x| super::round(100.0 * f(b.c[n - 1], x), 2));
     let ema = |k: usize| at(&b, k, "ma", json!({"period": k, "ma_type": "EMA"}), "value").map(|e| of_close(e, |c, e| c / e - 1.0));
-    // Supertrend 는 첫 봉을 '하락'으로 놓고 시작한다. 위아래를 뒤집은 봉(= '상승'으로 놓고 시작)과 답이 맞을 때만 봉이 정한 방향이다(다르면 unset)
+    // Supertrend starts with the first bar set to 'down'. Only when the answer agrees with that of bars turned upside down (= started as 'up') do the bars themselves give the direction (otherwise unset)
     let above = |b: &Bars| at(b, 10, "supertrend", json!({"period": 10, "multiplier": 3}), "value").map(|s| s.map(|s| b.c[n - 1] > s));
     let (up, down) = (above(&b)?, above(&Bars { t: None, h: col(3, -1.0), l: col(2, -1.0), c: col(4, -1.0), v: None })?);
     Ok(json!({"rsi": at(&b, 15, "rsi", json!({"period": 14}), "value")?.map(|x| super::round(x, 1)), "macd_hist": at(&b, 34, "macd", json!({"fast": 12, "slow": 26, "signal": 9}), "hist")?,
@@ -80,7 +80,7 @@ fn series(kind: &str, p: &Value, b: &Bars) -> Result<Value, String> {
             let n = len("period")?;
             let ch: Vec<f64> = b.c.windows(2).map(|w| w[1] - w[0]).collect();
             let side = |s: f64| rma(&ch.iter().map(|x| (s * x).max(0.0)).collect::<Vec<_>>(), n);
-            let (up, dn) = (side(1.0), side(-1.0));      // [i − 1] = i 봉까지의 평균. 변화는 봉보다 하나 적다
+            let (up, dn) = (side(1.0), side(-1.0));      // [i − 1] = the mean up to bar i. There is one change fewer than bars
             json!({"value": (0..b.c.len()).map(|i| if i < n as usize { 50.0 } else if dn[i - 1] == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + up[i - 1] / dn[i - 1]) }).collect::<Vec<_>>()})
         }
         "stoch" => {
@@ -95,7 +95,7 @@ fn series(kind: &str, p: &Value, b: &Bars) -> Result<Value, String> {
             json!({"value": (0..tp.len()).map(|i| {
                 if i + 1 < n { return 0.0 }
                 let w = &tp[i + 1 - n..=i];
-                if w.iter().all(|x| *x == w[0]) { return 0.0 }      // 평균을 반올림한 찌꺼기를 나누면 ±66.7 이 나온다
+                if w.iter().all(|x| *x == w[0]) { return 0.0 }      // dividing by the leftovers of a rounded mean would give ±66.7
                 let m = w.iter().sum::<f64>() / n as f64;
                 (tp[i] - m) / (0.015 * w.iter().map(|x| (x - m).abs()).sum::<f64>() / n as f64)
             }).collect::<Vec<_>>()})
@@ -133,7 +133,7 @@ fn series(kind: &str, p: &Value, b: &Bars) -> Result<Value, String> {
     })
 }
 
-/// 최근 n 봉의 최저~최고 사이에서 종가의 자리(0~1). 봉이 모자라거나 폭이 0 이면 None.
+/// Where the close lies between the low and high of the last n bars (0–1). None with too few bars or no range.
 fn place(b: &Bars, n: f64) -> Vec<Option<f64>> {
     let (hi, lo) = (highest(&b.h, n), lowest(&b.l, n));
     (0..b.c.len()).map(|i| (i + 1 >= n as usize && hi[i] > lo[i]).then(|| (b.c[i] - lo[i]) / (hi[i] - lo[i]))).collect()
@@ -141,7 +141,7 @@ fn place(b: &Bars, n: f64) -> Vec<Option<f64>> {
 
 fn typical(b: &Bars) -> Vec<f64> { (0..b.c.len()).map(|i| (b.h[i] + b.l[i] + b.c[i]) / 3.0).collect() }
 
-/// 참 범위(Wilder). 첫 봉은 앞 종가가 없어 고가 − 저가.
+/// True range (Wilder). The first bar has no close before it, so high − low.
 fn true_range(b: &Bars) -> Vec<f64> {
     (0..b.c.len()).map(|i| {
         let r = b.h[i] - b.l[i];
@@ -149,16 +149,16 @@ fn true_range(b: &Bars) -> Vec<f64> {
     }).collect()
 }
 
-/// 예상 변동 폭의 계수(M99 — docs/2026-12-25-m99-indicators-result.md). 코인 2시간봉에서만 ATR(14)보다 다음 봉의 폭을 잘 맞혔다. 다른 주기·주식에는 쓰지 않는다.
-/// shortcut: 고정 계수(바이낸스 현물 BTC·ETH·SOL, 2026-11 까지), 1~2년에 한 번 다시 맞춘다(scripts/candidate_bt/bt_m99_indicators.py 의 자료·식)
+/// Coefficients of the expected range (M99 — docs/2026-12-25-m99-indicators-result.md). Only on 2h bars of coins did it hit the next bar's range better than ATR(14). Not used for other intervals or stocks.
+/// shortcut: fixed coefficients (Binance spot BTC, ETH, SOL up to 2026-11), fit them again every 1–2 years (data and formula in bt_m99_indicators.py of the archive branch)
 const XR_STEP: f64 = 7200.0;
-const XR_COEF: [f64; 4] = [-0.0302, 0.3109, 0.4435, 0.2324];      // 절편 · ln 앞 봉의 폭 · ln 12봉 평균 · ln 84봉 평균
-const XR_HOUR: [f64; 12] = [0.0, -0.2449, -0.2861, -0.2149, -0.1406, -0.2161, 0.0521, 0.1319, -0.0404, -0.1441, -0.1106, -0.1371];      // 시작 시각 0·2·…·22시(UTC)
+const XR_COEF: [f64; 4] = [-0.0302, 0.3109, 0.4435, 0.2324];      // intercept · ln of the last bar's range · ln of the 12-bar mean · ln of the 84-bar mean
+const XR_HOUR: [f64; 12] = [0.0, -0.2449, -0.2861, -0.2149, -0.1406, -0.2161, 0.0521, 0.1319, -0.0404, -0.1441, -0.1106, -0.1371];      // start hour 0, 2, … 22 (UTC)
 
-/// (그 봉이 열리기 전에 말할 수 있던 폭 %, 실제 폭 %). 폭 = max(고가, 앞 종가) ÷ min(저가, 앞 종가) − 1. 앞 84봉이 2시간 간격으로 이어지지 않으면 None.
+/// (range % that could be told before the bar opened, real range %). Range = max(high, last close) ÷ min(low, last close) − 1. None unless the 84 bars before follow each other every 2 hours.
 fn expected_range(b: &Bars) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     let n = b.c.len();
-    let (mut fcst, mut real, mut w, mut run) = (vec![None; n], vec![None; n], vec![0.0; n], 0);      // run = 여기까지 끊기지 않고 이어진 폭의 수
+    let (mut fcst, mut real, mut w, mut run) = (vec![None; n], vec![None; n], vec![0.0; n], 0);      // run = how many ranges in a row, without a break, up to here
     let Some(t) = &b.t else { return (fcst, real) };
     for i in 1..n {
         if t[i] - t[i - 1] == XR_STEP && t[i] % XR_STEP == 0.0 {
@@ -177,8 +177,8 @@ fn expected_range(b: &Bars) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
     (fcst, real)
 }
 
-/// Parabolic SAR — the variant an operating engine uses (#387, do not change): 표준은 앞 두 봉의 저가까지 되밀지만 이것은 **지금 봉**의 저가까지 되민다.
-/// 그래서 저가가 선을 뚫는 일이 없고, 표준과 달리 뒤집히지 않는다 — 선은 늘 저가 아래에 있다.
+/// Parabolic SAR — the variant an operating engine uses (#387, do not change): the standard pushes back to the lows of the two bars before, this one to the low of **the present bar**.
+/// So the low never breaks through the line and, unlike the standard, it does not flip — the line always stays below the lows.
 fn sar(b: &Bars, start: f64, inc: f64, max: f64) -> Vec<f64> {
     let (mut ep, mut af, mut out) = (b.h[0], start, vec![b.l[0]]);
     for i in 1..b.c.len() {
@@ -189,12 +189,12 @@ fn sar(b: &Bars, start: f64, inc: f64, max: f64) -> Vec<f64> {
     out
 }
 
-/// [ADX, +DI, −DI] (Wilder). 봉이 기간의 두 배보다 적으면 모두 0.
+/// [ADX, +DI, −DI] (Wilder). All 0 with fewer bars than twice the period.
 fn adx(b: &Bars, n: f64) -> [Vec<f64>; 3] {
     let m = b.c.len();
     if m < 2 * n as usize { return [vec![0.0; m], vec![0.0; m], vec![0.0; m]] }
     let (mut tr, mut up, mut dn) = (true_range(b), vec![0.0; m], vec![0.0; m]);
-    tr[0] = 0.0;      // 첫 봉은 방향 이동이 없다 → 분모에서도 뺀다(the same formula as the engine)
+    tr[0] = 0.0;      // the first bar has no directional movement → it is left out of the denominator too (the same formula as the engine)
     for i in 1..m {
         let (u, d) = (b.h[i] - b.h[i - 1], b.l[i - 1] - b.l[i]);
         if u > d && u > 0.0 { up[i] = u } else if d > u && d > 0.0 { dn[i] = d }
@@ -205,7 +205,7 @@ fn adx(b: &Bars, n: f64) -> [Vec<f64>; 3] {
     [rma(&zip(&p, &q, |p, q| if p + q > 0.0 { 100.0 * (p - q).abs() / (p + q) } else { 0.0 }), n), p, q]
 }
 
-/// Supertrend(TradingView 공식 — 앞 값이 위 띠였는지로 방향을 안다). 첫 봉은 위 띠에서 시작한다.
+/// Supertrend (TradingView's formula — the direction is known from whether the last value was the upper band). The first bar starts on the upper band.
 fn supertrend(b: &Bars, n: f64, k: f64) -> Vec<f64> {
     let atr = rma(&true_range(b), n);
     let (mut hi, mut lo, mut out) = (0.0, 0.0, vec![]);

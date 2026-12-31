@@ -1,4 +1,4 @@
-//! 파이썬 json 과 같은 글자를 내는 JSON — 열쇠 순서(적힌 순서)·정수와 실수의 구분·실수 표기·구분자. 장부의 해시와 프롬프트가 글자 단위라 필요하다.
+//! JSON that gives the same characters as Python's json — key order (as written), integers apart from decimals, notation of decimals, separators. Needed because the ledger's hashes and prompts work character by character.
 use crate::Res;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,15 +13,15 @@ impl From<bool> for J { fn from(x: bool) -> J { Bool(x) } }
 impl<T: Into<J>> From<Option<T>> for J { fn from(x: Option<T>) -> J { x.map_or(Null, Into::into) } }
 impl<T: Into<J>> From<Vec<T>> for J { fn from(x: Vec<T>) -> J { Arr(x.into_iter().map(Into::into).collect()) } }
 
-/// 적은 순서대로의 객체.
+/// An object in the order written.
 #[macro_export]
 macro_rules! obj { ($($k:expr => $v:expr),* $(,)?) => { $crate::ledger::js::J::Obj(vec![$(($k.to_string(), $crate::ledger::js::J::from($v))),*]) } }
 
 impl J {
     pub fn get(&self, k: &str) -> Option<&J> { if let Obj(v) = self { v.iter().find(|x| x.0 == k).map(|x| &x.1) } else { None } }
-    /// 없거나 null 이면 None.
+    /// None when absent or null.
     pub fn some(&self, k: &str) -> Option<&J> { self.get(k).filter(|x| **x != Null) }
-    /// 있던 열쇠는 그 자리에서, 없던 열쇠는 끝에(파이썬 dict).
+    /// A key that is there keeps its place, a new one goes to the end (a Python dict).
     pub fn set(&mut self, k: &str, x: impl Into<J>) { if let Obj(v) = self { let x = x.into(); match v.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 = x, None => v.push((k.into(), x)) } } }
     pub fn pop(&mut self, k: &str) -> Option<J> { if let Obj(v) = self { v.iter().position(|e| e.0 == k).map(|i| v.remove(i).1) } else { None } }
     pub fn with(mut self, k: &str, x: impl Into<J>) -> J { self.set(k, x); self }
@@ -30,14 +30,14 @@ impl J {
     pub fn s(&self) -> Option<&str> { if let Str(x) = self { Some(x) } else { None } }
     pub fn i(&self) -> Option<i64> { if let Int(x) = self { i64::try_from(*x).ok() } else { None } }
     pub fn n(&self) -> Option<f64> { match self { Int(x) => Some(*x as f64), Float(x) => Some(*x), _ => None } }
-    /// float(x): 거래소는 숫자를 글자로 준다.
+    /// float(x): exchanges give numbers as text.
     pub fn float(&self) -> Res<f64> { self.n().or_else(|| self.s()?.trim().parse().ok()).ok_or_else(|| format!("수가 아님: {}", self.dumps())) }
     pub fn arr(&self) -> &[J] { if let Arr(v) = self { v } else { &[] } }
     pub fn obj(&self) -> &[(String, J)] { if let Obj(v) = self { v } else { &[] } }
     pub fn str(&self, k: &str) -> Res<&str> { self.get(k).and_then(J::s).ok_or_else(|| format!("{k} 없음")) }
     pub fn int(&self, k: &str) -> Res<i64> { self.get(k).and_then(J::i).ok_or_else(|| format!("{k} 없음")) }
     pub fn num(&self, k: &str) -> Res<f64> { self.get(k).and_then(J::n).ok_or_else(|| format!("{k} 없음")) }
-    /// 파이썬의 참·거짓.
+    /// True or false as Python sees it.
     pub fn truthy(&self) -> bool { match self { Null => false, Bool(b) => *b, Int(i) => *i != 0, Float(f) => *f != 0.0, Str(s) => !s.is_empty(), Arr(a) => !a.is_empty(), Obj(o) => !o.is_empty() } }
 
     /// json.dumps(x, ensure_ascii=False)
@@ -95,7 +95,7 @@ fn quote(s: &str, ascii: bool, o: &mut String) {
     o.push('"');
 }
 
-/// 파이썬 repr(float): 되읽어 같은 가장 짧은 수. 같은 길이의 두 수가 똑같이 가까우면 끝자리가 짝수인 쪽(러스트는 큰 쪽을 고른다 — 야후의 float32 값에서 흔하다). 지수가 −4 보다 작거나 16 이상이면 지수 표기(두 자리 이상).
+/// Python's repr(float): the shortest number that reads back the same. When two of that length are equally near, the one with an even last digit (Rust takes the larger — common with Yahoo's float32 values). Exponents below −4 or from 16 on give exponent notation (two digits or more).
 pub fn repr(x: f64) -> String {
     if x.is_nan() { return "NaN".into() }
     if x.is_infinite() { return if x > 0.0 { "Infinity" } else { "-Infinity" }.into() }
@@ -112,15 +112,15 @@ pub fn repr(x: f64) -> String {
     while d.len() <= whole { d.push('0') }
     format!("{sign}{}.{}", &d[..whole], &d[whole..])
 }
-/// 파이썬 round(x, n): 정확한 값에서 반올림, 꼭 가운데면 짝수로.
+/// Python's round(x, n): rounds the exact value, a precise half goes to even.
 pub fn round(x: f64, n: usize) -> f64 { format!("{x:.n$}").parse().unwrap() }
 
-/// 글 전체가 JSON 하나.
+/// The whole text is one JSON.
 pub fn parse(s: &str) -> Res<J> {
     let (x, i) = prefix(s)?;
     if s.as_bytes()[i..].iter().all(|b| b" \t\n\r".contains(b)) { Ok(x) } else { Err(format!("JSON 뒤에 글이 더 있음(자리 {i})")) }
 }
-/// 앞에서부터 JSON 하나와 끝난 자리(raw_decode).
+/// One JSON from the front and where it ended (raw_decode).
 pub fn prefix(s: &str) -> Res<(J, usize)> {
     let mut p = P { s, b: s.as_bytes(), i: 0 };
     let x = p.value(0)?;
@@ -180,7 +180,7 @@ impl P<'_> {
         let (mut end, mut real) = (self.i, false);
         if self.eat(".") && self.digits() > 0 { (end, real) = (self.i, true) }
         self.i = end;
-        if (self.eat("e") || self.eat("E")) && { let _ = self.eat("+") || self.eat("-"); self.digits() > 0 } { (end, real) = (self.i, true) }      // 지수의 부호는 있어도 없어도 된다
+        if (self.eat("e") || self.eat("E")) && { let _ = self.eat("+") || self.eat("-"); self.digits() > 0 } { (end, real) = (self.i, true) }      // the exponent's sign is optional
         self.i = end;
         let t = &self.s[a..end];
         if real { Ok(Float(t.parse().unwrap())) } else { t.parse().map(Int).or_else(|_| self.bad("너무 큰 정수")) }
@@ -210,7 +210,7 @@ impl P<'_> {
                             let hi = self.hex()?;
                             let at = self.i;
                             let pair = if (0xd800..0xdc00).contains(&hi) && self.eat("\\u") { let lo = self.hex()?; if (0xdc00..0xe000).contains(&lo) { vec![hi, lo] } else { self.i = at; vec![hi] } } else { vec![hi] };
-                            // 짝 없는 반쪽은 글자가 아니다 — 파이썬은 파일에 적다가 죽는다. 여기는 �
+                            // half of a surrogate pair is not a character — Python dies writing it to a file. Here it becomes �
                             o.extend(char::decode_utf16(pair).map(|r| r.unwrap_or('\u{fffd}')));
                         }
                         _ => return self.bad("\\ 뒤 글자"),

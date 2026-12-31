@@ -1,6 +1,6 @@
-//! 화면 점검(옛 render_check·board_live_check): 화면마다 넓은 폭·휴대폰 폭으로 열어 오류와 이상한 글을 찾고 그림을 남긴다. 관제판은 시간차로 — 그림 한 장은 '갱신이 멈춘 화면'과 '종목이 안 바뀌는 화면'을 못 잡는다(12-24 사용자 발견).
-//! 읽기만 한다(주문·정지 버튼은 누르지 않는다). 목록·칸 바꾸기는 버리는 새 프로필 안이라 사용자의 화면은 그대로다.
-//! 크롬과는 `--remote-debugging-pipe`(파일 3 으로 주고 4 로 받는다, 말마다 NUL)로 말한다 — WebSocket 이 필요 없다.
+//! Screen check: opens every screen at a wide width and a phone width, looks for errors and odd text and keeps pictures. The board is looked at twice over time — one picture cannot catch 'a screen that stopped updating' or 'a screen whose symbol does not change' (found by the user, 12-24).
+//! Reads only (it presses no order or stop button). Lists and panels are changed inside a new throwaway profile, so the user's screen stays as it is.
+//! Talks to Chrome over `--remote-debugging-pipe` (given on file 3, received on 4, NUL after each message) — no WebSocket needed.
 use crate::Res;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 const SIZES: [(&str, u32, u32); 2] = [("wide", 1600, 1000), ("phone", 390, 844)];
 pub const PAGES: [&str; 7] = ["/app/", "/app/engines", "/app/chart", "/app/ops", "/app/pine", "/app/assist", "/app/settlement"];
-/// 칸 글자(' · ' 로 나눈 조각)가 이 값과 똑같으면 코드 값이 그대로 나간 것(12-24 failed·stop_loss·UNKNOWN…). 긴 글(판단 이유·로그)은 안 본다.
+/// When a piece of cell text (split at ' · ') is exactly one of these, a code value went out as it is (12-24: failed, stop_loss, UNKNOWN …). Long texts (reasons, logs) are not looked at.
 const RAW: &str = "ok failed partial active paused off none stale bad long short swing signal stop tp trail stop_loss tp_trail time_stop sma_exit rebalance trend revert flat null undefined NaN OK STALE UNKNOWN NOT_MONITORABLE FLOOD";
 
-/// 크롬: 환경 변수 CHROME → playwright 가 받아 둔 가장 새 headless shell → 맥에 깔린 크롬.
+/// Chrome: the environment variable CHROME → the newest headless shell playwright downloaded → the Chrome installed on the Mac.
 pub fn chrome() -> Res<PathBuf> {
     if let Some(p) = std::env::var_os("CHROME") { return Ok(p.into()) }
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?);
@@ -29,9 +29,9 @@ pub fn chrome() -> Res<PathBuf> {
 pub struct Tab { child: Child, tx: ChildStdin, rx: Receiver<Value>, id: u64, session: String, dir: PathBuf, pub errs: Vec<String> }
 impl Drop for Tab {
     fn drop(&mut self) {
-        self.child.kill().ok();      // 이미 끝났을 수 있다
-        self.child.wait().ok();      // 위에서 끝냈다 — 좀비만 거둔다
-        std::fs::remove_dir_all(&self.dir).ok();      // 임시 프로필
+        self.child.kill().ok();      // may have ended already
+        self.child.wait().ok();      // ended above — this only collects the zombie
+        std::fs::remove_dir_all(&self.dir).ok();      // the temp profile
     }
 }
 impl Tab {
@@ -44,7 +44,7 @@ impl Tab {
         let (tx, out) = (child.stdin.take().ok_or("no input to Chrome")?, child.stdout.take().ok_or("no output from Chrome")?);
         let (send, rx) = channel();
         std::thread::spawn(move || for m in std::io::BufReader::new(out).split(0) {
-            let Ok(m) = m else { break };      // 끊김 = 받는 쪽이 '크롬이 끝남'으로 안다
+            let Ok(m) = m else { break };      // a break = the receiver knows it as 'Chrome has ended'
             if send.send(serde_json::from_slice(&m).unwrap_or_else(|e| json!({"broken": e.to_string()}))).is_err() { break }
         });
         let mut t = Tab { child, tx, rx, id: 0, session: String::new(), dir, errs: vec![] };
@@ -88,7 +88,7 @@ impl Tab {
         let r = self.call("Page.navigate", json!({"url": url}))?;
         match r["errorText"].as_str() { Some(e) => Err(format!("{url}: could not be opened ({e})")), None => Ok(()) }
     }
-    /// js 가 참이 될 때까지. 반환 = 됐나(옮겨 가는 중의 오류는 아직으로 본다).
+    /// Until js becomes true. Returns = did it (errors while the page is moving count as not yet).
     pub fn until(&mut self, js: &str, s: f64) -> bool {
         let t = Instant::now();
         while t.elapsed().as_secs_f64() < s && !crate::stopped() {
@@ -116,7 +116,7 @@ pub fn unbase64(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 주소가 고른 전략·종목과 차트 화면이 실제로 연 것(sel = 'mode|strat|coin|…')이 다르면 그 설명. 목록에 없는 전략은 화면이 말없이 다른 전략으로 연다(12-25).
+/// If the strategy and symbol the address chose differ from what the chart screen really opened (sel = 'mode|strat|coin|…'), a description. For a strategy not on the list the screen opens another one without a word (12-25).
 pub fn other(path: &str, sel: Option<&str>) -> Option<String> {
     let got: Vec<&str> = sel?.split('|').collect();
     if got.len() < 3 { return None }
@@ -125,7 +125,7 @@ pub fn other(path: &str, sel: Option<&str>) -> Option<String> {
     (!diff.is_empty()).then(|| format!("something else than the address opened: {}", diff.join(", ")))
 }
 
-/// 화면들을 두 폭으로 열어 본다. 반환 = 문제들.
+/// Opens the screens at two widths. Returns = the problems.
 pub fn pages(base: &str, paths: &[String], out: &Path, wait: f64) -> Res<Vec<String>> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut bad = vec![];
@@ -155,7 +155,7 @@ pub fn pages(base: &str, paths: &[String], out: &Path, wait: f64) -> Res<Vec<Str
     Ok(bad)
 }
 
-/// 관제판을 시간차로. 반환 = (틀린 것, 못 본 것 — 시장이 조용하면 값이 바뀌는지를 알 수 없다: 통과라고 하지 않는다).
+/// The board, twice over time. Returns = (what is wrong, what could not be seen — in a quiet market it cannot be known whether values change: that is not called a pass).
 pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     const READY: &str = "document.querySelector('[data-panel=candles] canvas') && document.querySelector('[data-panel=book] .r.n b') && document.querySelector('[data-panel=tape] tbody tr') && !document.querySelector('[data-panel=candles].wait')";
     let (mut bad, mut unsure) = (vec![], vec![]);
@@ -168,7 +168,7 @@ pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     t.go(&format!("{base}/app/"))?;
     if !t.until(READY, 25.0) { return Err("chart, order book and fills of the board did not come up within 25 s".into()) }
     crate::nap(1.5);
-    // ① 시간차: 값이 응답을 따라 바뀌는가
+    // (1) over time: do the values follow the answers
     let first = look(&mut t)?;
     let mut rows = vec![];
     for _ in 0..secs { crate::nap(1.0); rows.push(look(&mut t)?) }
@@ -178,7 +178,7 @@ pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     let kinds = |l: Vec<&Value>| l.into_iter().map(Value::to_string).collect::<std::collections::BTreeSet<_>>().len();
     let new = b1.get(b0.len()..).unwrap_or_default();
     let (n_book, n_tape, moved) = (new.len(), last["nTape"].as_u64().unwrap_or(0).saturating_sub(first["nTape"].as_u64().unwrap_or(0)), kinds(new.iter().collect()));
-    let prices = new.iter().map(|b| format!("{} {}", b[1], b[2])).collect::<std::collections::BTreeSet<_>>().len();      // 틱이 굵은 종목은 조용한 밤에 1분 동안 한 값에 머문다(12-27 SOL) — 그때도 수량은 바뀐다
+    let prices = new.iter().map(|b| format!("{} {}", b[1], b[2])).collect::<std::collections::BTreeSet<_>>().len();      // a symbol with coarse ticks stays at one value for a minute on a quiet night (12-27, SOL) — even then the quantities change
     let of = |k: &str| kinds(rows.iter().map(|r| &r[k]).collect());
     ok(first["vis"] == "visible", format!("the screen is visible ({}) — a hidden tab stops refreshing", first["vis"]));
     ok(n_book as f64 >= secs as f64 * 0.6, format!("order book answers {n_book} in {secs} s (every 1 s)"));
@@ -190,11 +190,11 @@ pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
         ok(of("px") >= 2, format!("the current price above the chart changes: screen {} / server {prices} different ones", of("px")));
         ok(of("canvas") >= 2, format!("the chart is drawn again: {} different ones", of("canvas")));
     }
-    // ② 종목·주기 → 차트·호가·체결이 같이
+    // (2) symbol and interval → chart, book and trades change together
     let to = if last["coin"] == "XRP" { "ETH" } else { "XRP" };
     let click = |t: &mut Tab, all: &str, has: &str| -> Res<()> { match t.eval(&format!("(() => {{ const e = [...document.querySelectorAll({})].find(e => e.textContent.includes({})); e?.click(); return !!e }})()", json!(all), json!(has)))? { Value::Bool(true) => Ok(()), _ => Err(format!("nothing to press: {all} '{has}'")) } };
     click(&mut t, ".board .watch", to)?;
-    t.until(&format!("['candles', 'book', 'tape'].every(k => (window.__seen[k] ?? []).at(-1)?.[0] === '{to}' && !document.querySelector(`[data-panel=${{k}}].wait`))"), 12.0);      // 안 됐으면 아래 판정이 무엇이 안 바뀌었는지 적는다
+    t.until(&format!("['candles', 'book', 'tape'].every(k => (window.__seen[k] ?? []).at(-1)?.[0] === '{to}' && !document.querySelector(`[data-panel=${{k}}].wait`))"), 12.0);      // if it did not work, the verdict below writes what did not change
     crate::nap(1.2);
     let a = look(&mut t)?;
     let has = |v: &Value, k: &str| v[k].as_str().is_some_and(|s| s.contains(to));
@@ -207,7 +207,7 @@ pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     crate::nap(1.2);
     let a = look(&mut t)?;
     ok(a["tf"] == want && a["candles"][1] == code && a["canvas"] != before, format!("interval changed to {want} (bars received {})", a["candles"]));
-    // ③ 목록 편집이 새로 고침 뒤에도 남는가
+    // (3) do edits of the list stay after a refresh
     const HEAT: &str = "[...document.querySelectorAll('.board section')].find(s => s.querySelector('.heat'))";
     let n0 = a["tiles"].as_i64().unwrap_or(0);
     let tiles = |t: &mut Tab, n: i64| t.until(&format!("document.querySelectorAll('.board .heat > div').length === {n}"), 12.0);
@@ -225,7 +225,7 @@ pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     crate::nap(0.3);
     click(&mut t, ".board section button", "Back to the default list")?;
     ok(tiles(&mut t, n0), format!("back to the default list: {n0} tiles again"));
-    // ④ 칸 숨기기
+    // (4) hiding a panel
     let c0 = look(&mut t)?["cards"].as_i64().unwrap_or(0);
     click(&mut t, "button", "Choose panels")?;
     crate::nap(0.3);

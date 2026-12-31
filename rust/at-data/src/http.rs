@@ -1,17 +1,17 @@
-//! 시세 서비스의 주소들 — 답 모양은 core/marketdata/service.py make_app 과 같다. 읽는 쪽: rust/at-runtime/src/quotes.rs · core/marketdata/client.py · dashboard/board.py.
-//! 하나 더: GET /pass?venue=binance|binance_perp|okx|okx_perp|upbit&kind=klines|ticker24&symbol=<코인>&tf=&limit=&before_ms= — 저장도 등록도 하지 않는 조회(차트용).
+//! Addresses of the quote service — the answers keep the shape of the old Python service. Read by rust/at-runtime/src/quotes.rs, at-web and at-jobs.
+//! One more: GET /pass?venue=binance|binance_perp|okx|okx_perp|upbit&kind=klines|ticker24&symbol=<coin>&tf=&limit=&before_ms= — a query that neither stores nor registers (for charts).
 use crate::{collect::{Key, Svc}, httpd::{Req, Resp}, price::No, query, venue::{by_chart_name, chart_names, has_tf, parse_id}};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// 요청 본문은 받지 않지만(승인도 주소 줄로 온다) 있으면 읽고 버린다
+/// Request bodies are not used (even an approval comes in the address), but one that comes is read and dropped
 pub const BODY_CAP: usize = 64 << 10;
 
 fn refuse(e: No) -> Resp { let (code, what, why) = match e { No::Rejected(w) => (404, "REJECTED", w), No::Upstream(w) => (502, "UPSTREAM", w) }; Resp::json(code, &json!({"error": what, "reason": why})) }
 fn send(r: Result<Value, No>) -> Resp { r.map_or_else(refuse, |v| Resp::json(200, &v)) }
 
-/// 숫자 칸: 없으면 None, 있는데 숫자가 아니거나 범위 밖이면 오류
+/// A number field: absent = None, present but not a number or out of range = error
 fn int(r: &Req, name: &str, lo: i64, hi: i64) -> Result<Option<i64>, Resp> {
     r.arg(name).map(|x| x.parse().ok().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| Resp::error(422, &format!("{name} is from {lo} to {hi}")))).transpose()
 }
@@ -20,13 +20,13 @@ fn need(r: &Req, name: &str) -> Result<String, Resp> { r.arg(name).filter(|x| !x
 pub fn handle(s: &Arc<Svc>, r: &Req) -> Resp { route(s, r).unwrap_or_else(|e| e) }
 
 fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
-    const T: i64 = 4_102_444_800_000;      // 2100년 — 그 밖의 값은 달력 계산이 넘친다
+    const T: i64 = 4_102_444_800_000;      // the year 2100 — beyond it the calendar arithmetic overflows
     let known = ["/health", "/status", "/venues", "/prices", "/fx", "/price", "/book", "/trades", "/funding", "/bars", "/pass", "/approve"];
     if !known.contains(&r.path.as_str()) { return Err(Resp::error(404, "no such address")) }
     if r.method != if r.path == "/approve" { "POST" } else { "GET" } { return Err(Resp::error(405, "a method this address does not take")) }
     let series = || -> Result<Key, Resp> { Ok((need(r, "inst_id")?, need(r, "tf")?)) };
     Ok(match r.path.as_str() {
-        // 수집 고리가 1분 넘게 안 돌면 500 — 프로세스는 살아 있어 도커가 달리 알 길이 없다
+        // 500 when the collecting loop has not gone round for over a minute — the process is alive, so Docker has no other way to know
         "/health" => { let ok = s.idle() <= 60_000; Resp::json(if ok { 200 } else { 500 }, &json!({"ok": ok, "series": s.count()})) }
         "/status" => Resp::json(200, &s.status()),
         "/venues" => Resp::json(200, &s.venues()),
@@ -47,7 +47,7 @@ fn route(s: &Arc<Svc>, r: &Req) -> Result<Resp, Resp> {
             let adjust = Some(r.arg("adjust").unwrap_or("none")).filter(|a| ["none", "split", "split_dividend"].contains(a)).ok_or_else(|| Resp::error(422, "adjust is none, split or split_dividend"))?;
             match s.ensure(&k.0, &k.1) {
                 Err(why) => return Err(Resp::json(404, &json!({"error": "REJECTED", "inst_id": k.0, "tf": k.1, "reason": why}))),
-                // 막 등록해 받는 중 = 봉 없음 + 빈 칸(엔진은 새로 들어가지 않는다)
+                // Just registered and being fetched = no bars + a gap (engines make no new entry)
                 Ok(false) => return Ok(Resp::json(200, &json!({"inst_id": k.0, "tf": k.1, "bars": [], "columns": crate::collect::COLUMNS, "status": "pending", "gaps": [[null, null, "BACKFILLING"]], "last_closed": null, "lag_s": null, "flags": 0, "gate_version": crate::gate::GATE_VERSION}))),
                 Ok(true) => {}
             }

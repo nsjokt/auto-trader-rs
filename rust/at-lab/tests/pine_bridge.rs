@@ -1,4 +1,4 @@
-//! 옮긴 Pine 스크립트 → 후보의 거래(at_lab::pine), at-lab import 가 쓰는 글.
+//! Converted Pine script → trades of a candidate (at_lab::pine), and the texts at-lab import writes.
 #[path = "../../at-pine/tests/gen/orders.rs"]
 mod orders;
 #[path = "../../at-pine/tests/gen/lang6.rs"]
@@ -29,12 +29,12 @@ fn a_strategy_becomes_trades_that_do_not_look_ahead() {
     assert!(g.stop.is_empty() && f.len() > 10 && f.iter().any(|x| x.side < 0), "{} {}", g.stop, f.len());
     assert!(f.windows(2).all(|w| w[0].exit.unwrap().0 <= w[1].entry.0));
     assert_eq!(looks_ahead(orders, &b, &[0.0; 4], 3), (0, None));
-    // 끝 봉의 값을 미리 본 거래는 잡힌다
+    // A trade that saw the last bar's value beforehand is caught
     fn peek(b: &Bars, p: &[f64; 4]) -> Signals { let mut g = orders(b, p); if b.t.len() == 300 { g.fills.as_mut().unwrap()[3].side *= -1 } g }
     assert!(looks_ahead(peek, &b, &[0.0; 4], 3).0 > 0);
 }
 
-/// 나눠 산 것·나눠 판 것은 한 거래, 수익률 = 번 돈 ÷ 가장 컸던 명목.
+/// Bought in parts or sold in parts is one trade; return = money earned ÷ the largest notional.
 #[test]
 fn one_position_is_one_trade() {
     let mut b = Broker::new(Conf { capital: 1e6, size: Size::Fixed, qty: 1.0, pyramid: 5.0, fee: Fee::Percent, fee_value: 0.0, slip: 0.0, on_close: false, margin: [0.0; 2], any: false, v6: true, tick: 0.01, lot: 0.001, point: 1.0 });
@@ -44,12 +44,12 @@ fn one_position_is_one_trade() {
         match k { 0 => b.entry("A", true, 1.0, n, n, "", 0.0), 1 => b.entry("B", true, 2.0, n, n, "", 0.0), 3 => b.entry("S", false, 1.0, n, n, "", 0.0), _ => {} }
         b.after();
     }
-    // 1개@10 + 2개@20 → 40 에 뒤집음: (30 + 40) ÷ 50 = 1.4, 숏 1@40 은 열려 있고 50 에 평가 −0.25
+    // 1@10 + 2@20 → turned around at 40: (30 + 40) ÷ 50 = 1.4; the short 1@40 is open and valued −0.25 at 50
     let f = positions(&b.closed, &b.open, 50.0);
     let r = |f: &Fill, x: f64| f.side as f64 * (x / f.entry.1 - 1.0);
     assert_eq!(f.iter().map(|f| (f.side, f.entry.0, f.exit.map(|x| x.0))).collect::<Vec<_>>(), [(1, 1, Some(4)), (-1, 4, None)]);
     assert!((r(&f[0], f[0].exit.unwrap().1) - 1.4).abs() < 1e-9 && (r(&f[1], 50.0) + 0.25).abs() < 1e-9, "{f:?}");
-    // 판 뒤에 또 사면 산 돈의 합(300)이 아니라 한꺼번에 들고 있던 가장 큰 돈(200)으로 나눈다: 30 ÷ 200
+    // Bought again after a sale, it is divided not by the sum of all buys (300) but by the most held at one time (200): 30 ÷ 200
     let mut b = Broker::new(Conf { capital: 1e6, size: Size::Fixed, qty: 1.0, pyramid: 5.0, fee: Fee::Percent, fee_value: 0.0, slip: 0.0, on_close: false, margin: [0.0; 2], any: false, v6: true, tick: 0.01, lot: 0.001, point: 1.0 });
     for (k, p) in [100.0, 100.0, 100.0, 110.0, 100.0, 110.0].into_iter().enumerate() {
         b.on_bar(Bar { t: k as f64, o: p, h: p, l: p, c: p, v: 1.0 }, k as f64);
@@ -66,27 +66,27 @@ fn indicator_plots_become_trades_by_the_chosen_conditions() {
     let go = |l: &str, s: &str, x: &str, hold: usize| columns(&b, |a, t, f| lang6::Pine::new(a, t, f, lang6::Inputs::default()), l, s, x, hold);
     let f = go("kind>2", "kind<2", "", 0).fills.unwrap();
     assert!(!f.is_empty());
-    // 다음 시가에 들어간다 · hold 봉이 지나면 닫는다
-    let f = go("always>25", "", "", 4).fills.unwrap();      // always = 10·20·30… → 봉 2 에서 처음 참
+    // Enters at the next open · closes after hold bars
+    let f = go("always>25", "", "", 4).fills.unwrap();      // always = 10, 20, 30 … → first true at bar 2
     assert_eq!((f[0].entry, f[0].exit), ((3, b.o[3]), Some((7, b.o[7]))));
     assert_eq!(f[1].entry.0, 7);
-    let f = go("always>25", "", "always>45", 0).fills.unwrap();      // 봉 4 에서 닫으라고 함
+    let f = go("always>25", "", "always>45", 0).fills.unwrap();      // told to close at bar 4
     assert_eq!((f.len(), f[0].exit), (1, Some((5, b.o[5]))));
-    // 반대 신호 = 그 시가에 뒤집는다
+    // The opposite signal = turns around at that open
     let f = go("always<35", "always>35", "", 0).fills.unwrap();
     assert_eq!(f.iter().map(|x| (x.side, x.entry.0, x.exit.map(|e| e.0))).collect::<Vec<_>>(), [(1, 1, Some(4)), (-1, 4, None)]);
     let e = go("nothing_there>1", "", "", 1).stop;
     assert!(e.contains("nothing_there") && e.contains("always"), "{e}");
 }
 
-/// 상위 주기는 봉을 합쳐 주고, 멈춘 스크립트의 까닭은 그대로 올라온다.
+/// The higher interval gets joined bars, and why a script stopped comes up as it is.
 #[test]
 fn higher_timeframes_come_from_the_same_bars() {
     let b = bars(50);
     let g = columns(&b, |a, t, f| higher::Pine::new(a, t, f, higher::Inputs::default()), "c2>0", "", "", 1);
     assert!(g.stop.is_empty(), "{}", g.stop);
-    assert_eq!(g.fills.unwrap()[0].entry.0, 2);      // 2시간봉은 봉 1 에서 처음 닫힌다
-    // 다른 종목을 부르면 이 종목의 봉을 대신 주지 않는다
+    assert_eq!(g.fills.unwrap()[0].entry.0, 2);      // a 2h bar first closes at bar 1
+    // Asked for another symbol, it does not hand out this one's bars instead
     let g = columns(&b, |a, t, f| { assert!(f.bars("LAB:COIN", "120").is_ok_and(|x| x.len() == 25) && f.bars("OTHER:COIN", "120").is_err_and(|e| e.contains("OTHER:COIN"))); higher::Pine::new(a, t, f, higher::Inputs::default()) }, "c2>0", "", "", 1);
     assert!(g.stop.is_empty(), "{}", g.stop);
 }
@@ -109,7 +109,7 @@ fn import_writes_a_candidate_or_says_what_is_missing() {
     assert!(e(ask(), "//@version=6\nstrategy('t')\nx = ta.nothing(close)\n").contains("line 3"));
 }
 
-/// 등록할 자리가 지금 두 mod.rs 에 있고, 같은 이름은 두 번 못 넣는다.
+/// The places for registration are in the two mod.rs of today, and the same name cannot be put in twice.
 #[test]
 fn registration_fits_the_real_files() {
     let read = |p: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(p)).unwrap();
@@ -119,7 +119,7 @@ fn registration_fits_the_real_files() {
     assert!(registered("x_y", &np, &c).is_err() && registered("old", &p, &format!("pub mod old;\n{c}")).is_err() && registered("z", "", &c).is_err());
 }
 
-/// 옮긴 생성물은 실행 바탕만 쓴다(파일·통신·명령을 부를 길이 없다). house_rules 는 candidates/ 만 본다.
+/// A converted file uses only the runtime (it has no way to call files, network or commands). house_rules looks only at candidates/.
 #[test]
 fn imported_code_only_uses_the_runtime() {
     let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pine");
@@ -129,7 +129,7 @@ fn imported_code_only_uses_the_runtime() {
     for p in std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).filter(|p| !p.ends_with("mod.rs") && !p.ends_with("import.rs")) { assert_eq!(clean(&std::fs::read_to_string(&p).unwrap()), Vec::<String>::new(), "{}", p.display()) }
 }
 
-/// TradingView 와의 대조는 순이익과 거래 수를 함께 본다.
+/// The comparison with TradingView looks at net profit and trade count together.
 #[test]
 fn a_match_needs_the_profit_and_the_trades() {
     use at_lab::survey::same;
@@ -140,7 +140,7 @@ fn a_match_needs_the_profit_and_the_trades() {
 
 const FIXED: Conf = Conf { capital: 1e6, size: Size::Fixed, qty: 1.0, pyramid: 1.0, fee: Fee::Percent, fee_value: 0.0, slip: 0.0, on_close: false, margin: [0.0; 2], any: false, v6: true, tick: 0.01, lot: 0.001, point: 1.0 };
 
-/// 들어간 봉에서 절반을 익절해도 한 포지션은 한 거래다: 2개@100 → 105(봉 1) + 120(봉 2) = (5 + 20) ÷ 200.
+/// Half taken as profit on the bar of the entry, one position is still one trade: 2@100 → 105 (bar 1) + 120 (bar 2) = (5 + 20) ÷ 200.
 #[test]
 fn a_part_closed_on_the_entry_bar_stays_in_the_same_trade() {
     let mut b = Broker::new(FIXED);
@@ -155,7 +155,7 @@ fn a_part_closed_on_the_entry_bar_stays_in_the_same_trade() {
     assert!((f[0].exit.unwrap().1 / f[0].entry.1 - 1.125).abs() < 1e-9, "{f:?}");
 }
 
-/// 시가에 닫은 거래의 청산가는 그 시가와 비트까지 같다(눈금에 다시 곱하면 100.07000000000001).
+/// The exit price of a trade closed at the open equals that open to the bit (multiplied by the tick again it would be 100.07000000000001).
 #[test]
 fn a_market_exit_is_priced_at_that_open_to_the_bit() {
     let mut b = Broker::new(FIXED);
@@ -168,7 +168,7 @@ fn a_market_exit_is_priced_at_that_open_to_the_bit() {
     assert_eq!(positions(&b.closed, &b.open, 100.07)[0].exit, Some((2, 100.07)));
 }
 
-/// 첫 봉의 자릿수가 적어도 시장가 체결은 그 봉의 시가다. 봉 안의 선에서 닫은 것만 센다.
+/// Even when the first bar has few decimals, a market order fills at that bar's open. Only what closed on a line inside a bar is counted.
 #[test]
 fn fills_are_not_snapped_to_a_grid_guessed_from_the_first_bar() {
     let mut b = bars(300);
@@ -178,9 +178,9 @@ fn fills_are_not_snapped_to_a_grid_guessed_from_the_first_bar() {
     let g = orders(&b, &[0.0; 4]);
     let f = g.fills.as_ref().unwrap();
     assert!((f[0].entry.1 - b.o[f[0].entry.0]).abs() < 1e-9, "open {} but {}", b.o[f[0].entry.0], f[0].entry.1);
-    assert_eq!(g.inside, 0);      // 값이 작아 손절·익절선(−3·+5)에 닿지 않는다 = 모두 시장가
+    assert_eq!(g.inside, 0);      // the values are small and never touch the stop and take-profit lines (−3, +5) = all are market orders
     let mut b = bars(300);
-    for k in 0..300 { let o = 100.0 + (k % 3) as f64; (b.o[k], b.h[k], b.l[k], b.c[k]) = (o, o + 9.0, o - 9.0, o) }      // 시가는 선 안쪽, 고저는 선 바깥 = 봉 안에서 닿는다
+    for k in 0..300 { let o = 100.0 + (k % 3) as f64; (b.o[k], b.h[k], b.l[k], b.c[k]) = (o, o + 9.0, o - 9.0, o) }      // the open is inside the lines, high and low outside = touched inside the bar
     let g = orders(&b, &[0.0; 4]);
     let f = g.fills.as_ref().unwrap();
     let lines = f.iter().filter_map(|f| f.exit).filter(|(k, x)| (x - b.o[*k]).abs() > 1e-9 && (x - b.c[*k]).abs() > 1e-9).count();

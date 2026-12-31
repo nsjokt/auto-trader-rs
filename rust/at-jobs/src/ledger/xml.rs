@@ -1,11 +1,11 @@
-//! 뉴스 피드(RSS) 읽기 — 엄격한 XML 과 메일 날짜. 옛 장부가 쓰던 xml.etree · email.utils 와 같은 답을 낸다: 깨진 XML 은 그 원천 전체가 실패, 날짜를 못 읽는 항목은 그 항목만 빠진다.
+//! Reading news feeds (RSS) — strict XML and mail dates. Gives the same answers as xml.etree and email.utils of the old ledger: broken XML fails the whole source, an unreadable date drops only that item.
 use crate::Res;
 
-/// <item> 하나의 제목과 날짜 글(그런 태그가 없으면 None). 바로 아래 첫 태그의, 다음 태그 앞까지 글.
+/// Title and date text of one <item> (None when there is no such tag). Of the first such tag directly below, the text up to the next tag.
 #[derive(Debug, Default, PartialEq)]
 pub struct Item { pub title: Option<String>, pub date: Option<String> }
 
-struct Open { name: String, ns: String, text: String, plain: bool, item: Option<usize>, kid: bool }      // ns = 여기서 통하는 기본 이름공간, plain = 이름공간 없는 이름, item = 이 태그가 여는 항목
+struct Open { name: String, ns: String, text: String, plain: bool, item: Option<usize>, kid: bool }      // ns = the default namespace in force here, plain = a name without a namespace, item = the item this tag opens
 
 pub fn items(bytes: &[u8]) -> Res<Vec<Item>> {
     let s = decode(bytes)?;
@@ -38,7 +38,7 @@ pub fn items(bytes: &[u8]) -> Res<Vec<Item>> {
             i = until(i + 2, "?>")? + 2;
         } else if rest.starts_with("<!DOCTYPE") {
             let end = until(i, ">")?;
-            if root || s[i..end].contains('[') { return Err(bad(i, "DOCTYPE")) }      // shortcut: 문서 안에 정의를 담은 DOCTYPE 은 읽지 않는다 — 지금 받는 피드에는 없다
+            if root || s[i..end].contains('[') { return Err(bad(i, "DOCTYPE")) }      // shortcut: a DOCTYPE with definitions inside the document is not read — none of the present feeds has one
             i = end + 1;
         } else if let Some(r) = rest.strip_prefix("</") {
             let end = until(i, ">")?;
@@ -52,7 +52,7 @@ pub fn items(bytes: &[u8]) -> Res<Vec<Item>> {
             let (name, attrs, empty, end) = tag(&s, i)?;
             let ns = attrs.iter().find(|a| a.0 == "xmlns").map(|a| a.1.clone()).or_else(|| open.last().map(|o| o.ns.clone())).unwrap_or_default();
             let plain = ns.is_empty() && !name.contains(':');
-            let item = (plain && name == "item").then(|| { out.push(Item::default()); out.len() - 1 });      // 적힌 순서 = 여는 순서
+            let item = (plain && name == "item").then(|| { out.push(Item::default()); out.len() - 1 });      // order written = order opened
             if let Some(p) = open.last_mut() { p.kid = true }
             let o = Open { name, ns, text: String::new(), plain, item, kid: false };
             if empty { close(o, &mut open, &mut out) } else { open.push(o) }
@@ -68,7 +68,7 @@ fn close(o: Open, open: &mut [Open], out: &mut [Item]) {
     if slot.is_none() { *slot = Some(o.text) }
 }
 fn name_ok(n: &str) -> bool { n.chars().enumerate().all(|(i, c)| c.is_alphabetic() || c == '_' || c == ':' || c as u32 > 0x7f || i > 0 && (c.is_ascii_digit() || c == '-' || c == '.')) && !n.is_empty() }
-/// 여는 태그: (이름, 속성, 빈 태그, 다음 자리).
+/// An opening tag: (name, attributes, empty tag, next position).
 fn tag(s: &str, at: usize) -> Res<(String, Vec<(String, String)>, bool, usize)> {
     let bad = |w: &str| Err(format!("XML 태그 {w}(자리 {at})"));
     let ws = [' ', '\t', '\n'];
@@ -120,7 +120,7 @@ fn decode(b: &[u8]) -> Res<String> {
 }
 
 const MONTHS: [&str; 24] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-/// 메일 날짜(RFC 2822 와 그 흔한 변형) → UTC 초. 시간대가 없으면 UTC 로 읽는다. email.utils.parsedate_to_datetime 과 같은 규칙.
+/// Mail date (RFC 2822 and its common variants) → UTC seconds. Without a zone it is read as UTC. Same rules as email.utils.parsedate_to_datetime.
 pub fn mail_date(s: &str) -> Option<i64> {
     let mut d: Vec<&str> = s.split(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)).filter(|x| !x.is_empty()).collect();
     let first = *d.first()?;
@@ -140,7 +140,7 @@ pub fn mail_date(s: &str) -> Option<i64> {
     if !yy.chars().next()?.is_ascii_digit() { (yy, tz) = (tz, yy) }
     tm = tm.strip_suffix(',').unwrap_or(tm);
     let parts: Vec<&str> = if tm.contains(':') { tm.split(':').collect() } else if tm.contains('.') { tm.split('.').collect() } else { return None };
-    let int = |x: &str| x.parse::<i64>().ok();      // 수가 아니면 날짜가 아니다 — 부르는 쪽이 None 을 본다
+    let int = |x: &str| x.parse::<i64>().ok();      // not a number = not a date — the caller sees None
     let (h, mi, se) = match parts[..] { [h, m] => (int(h)?, int(m)?, 0), [h, m, s] => (int(h)?, int(m)?, int(s)?), _ => return None };
     let (mut y, day) = (int(yy)?, int(dd)?);
     if y < 100 { y += if y > 68 { 1900 } else { 2000 } }
