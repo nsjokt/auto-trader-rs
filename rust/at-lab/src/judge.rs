@@ -322,9 +322,16 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     md.push(format!("- settlement {} (up to {})", settle.display(), ops.iter().map(|o| o.end).min_by(f64::total_cmp).map_or("none — ".into(), |t| date(t - 1.0))));
     let text = md.join("\n") + "\n" + &crate::plugins::mark(&a.name, &at_ops::settle::today(a.now));
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let f = out.join(format!("judge_{}_{market}_{target}_{tf}_{}.md", a.venues[0], set.name));
+    let cell = format!("{}_{market}_{target}_{tf}_{}", a.venues[0], set.name);
+    let f = out.join(format!("judge_{cell}.md"));
     at_ops::replace(&f, &text)?;
     if std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))? != text { return Err(format!("{}: what was written and what was read differ", f.display())) }
+    let show = serde_json::json!({"name": a.name, "what": c.what, "set": set.name, "venue": a.venues[0], "market": market, "target": target, "tf": tf, "day": at_ops::settle::today(a.now), "verdict": v, "seen_to": date(cut), "tried": tried,
+        "axes": l.iter().map(|a| serde_json::json!({"name": a.name, "value": a.value, "rule": a.rule, "result": word(a)})).collect::<Vec<_>>()}).to_string();
+    std::fs::create_dir_all(&book.web).map_err(|e| format!("{}: {e}", book.web.display()))?;
+    let w = book.web.join(format!("{}.{cell}.json", a.name));
+    at_ops::replace(&w, &show)?;
+    if std::fs::read_to_string(&w).map_err(|e| format!("{}: {e}", w.display()))? != show { return Err(format!("{}: what was written and what was read differ", w.display())) }
     print!("{text}");
     Ok((v, format!("{end} → {}", f.display())))
 }

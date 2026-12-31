@@ -138,6 +138,10 @@ button:disabled { opacity: .4; cursor: default; }
 .jbar i { position: absolute; top: 0; height: 8px; border-radius: 4px; }
 .jbar i.pos { left: 50%; background: #26a69a; } .jbar i.neg { right: 50%; background: #ef5350; }
 details > summary { cursor: pointer; }
+.vcard { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; overflow-wrap: anywhere; }
+.vlist { list-style: none; margin: 0; padding: 0; }
+.vcheck { display: grid; grid-template-columns: 1.5em 1fr; padding: 6px 0; }
+.vcheck .warn { color: #e0a030; }
 .ctxgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 8px; } .ctxrow { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; } .ctxrow span { color: var(--muted); } .ctxrow b { overflow-wrap: anywhere; text-align: right; }
 /* A word with a ? that opens a short explanation in place (components/Term) — inline even inside label rows that make spans blocks */
 .term { display: inline !important; }

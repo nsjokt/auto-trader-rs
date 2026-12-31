@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { getPine, getPineList } from '../api';
 import { DetailView } from '../components/BacktestPanel';
+import Verdicts from '../components/Verdicts';
 import { pnlClass, usd } from '../lib/format';
 import { kstFull } from '../lib/time';
 
@@ -17,7 +18,8 @@ export default function PinePage() {
   const d = one.data;
   return (
     <div className="page" style={{ padding: 12 }}>
-      <div className="panel">
+      <Verdicts />
+      <div className="panel" style={{ marginTop: 10 }}>
         <b>{t('My Pine strategies')}</b>
         <div className="muted" style={{ marginTop: 4 }}>
           {t('Run = in the archive branch')} <code>archive/python-20261226</code> {t('the command')} <code>scripts/pine_run.py {t('file.pine')} --coin BTC</code> · {t('supported = market entries and exits only (limit, stop, pyramiding and partial exits are refused)')} ·

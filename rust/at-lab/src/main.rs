@@ -145,7 +145,8 @@ fn go() -> Res<(String, i32)> {
         println!("{}", at_lab::data::table(&l));
         return if bad > 0 { Err(line) } else { Ok((line, 0)) };
     }
-    let book = at_lab::trials::Book { file: (if root.join(".git").exists() { at_lab::llm::main_tree(&root)? } else { root.clone() }).join("results/lab/trials.jsonl") };
+    let main = if root.join(".git").exists() { at_lab::llm::main_tree(&root)? } else { root.clone() };
+    let book = at_lab::trials::Book { file: main.join("results/lab/trials.jsonl"), web: main.join("reports/judge") };
     let mut a = matrix::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venues: need("--venues")?, markets: need("--markets")?, targets: need("--targets")?.iter().map(|x| x.to_uppercase()).collect(), tfs: need("--tfs")?, sets: list("--sets"),
         start: date("--start")?, end: date("--end")?, common, min_trades: num("--min-trades", 20)?, workers: num("--workers", cores)?, now, root, name };
     let out = f.get("--out").map_or(a.root.join("results/lab").join(&a.name).join(at_ops::settle::today(now)), PathBuf::from);

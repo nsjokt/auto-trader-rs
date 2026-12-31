@@ -87,6 +87,7 @@ A `strategy()` uses its own entries and exits and takes none of the last four ke
 Two rules keep luck from looking like skill:
 
 - **The last year is closed.** `at-lab <name>` and `at-lab judge` measure up to one year before today. When everything else has passed, the verdict opens that year, once for an idea, and writes the result down.
+- **On the web:** every verdict also goes to `reports/judge/` and is shown under Tests, check by check. The screen only reads.
 - **Every try counts.** Each parameter set, symbol group, interval and market ever measured for an idea makes the placebo limit stricter. The book is `results/lab/trials.jsonl`; do not delete it. `dip`, `dip2` and `dip_v2` are the same idea, so name a changed version that way.
 
 States in `at-lab plugins`: `refused` (with line numbers and reasons) · `ready` · `judged <verdict> <day>` · `changed since the judgement` (the file was edited after it was judged) · `unknown` (a result file is there and cannot be read). It reads `results/lab/<name>/`, so a judgement written elsewhere with `--out` is not shown.

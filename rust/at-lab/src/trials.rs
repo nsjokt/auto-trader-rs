@@ -51,7 +51,8 @@ pub fn key(c: &Candidate, set: &Set, market: &str, target: &str, tf: &str) -> Re
     Ok(sha256(format!("{:?} {:?} {fills:?} {file} {:?} {:?} {market} {coins:?} {tf}", g.dir, g.exit, set.p, set.rules).as_bytes())[..16].into())
 }
 
-pub struct Book { pub file: PathBuf }
+/// web = the folder the screen reads verdicts from (reports/judge of the main folder; the web server sees reports/ but not results/).
+pub struct Book { pub file: PathBuf, pub web: PathBuf }
 /// The closed year, opened.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opened { pub key: String, pub to: f64, pub said: String, pub ok: bool }

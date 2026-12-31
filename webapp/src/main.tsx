@@ -30,7 +30,7 @@ function App() {
         <NavLink to="/engines" className={on}>{t('Strategies')}</NavLink>
         <NavLink to="/chart" className={on}>{t('Chart')}</NavLink>
         <NavLink to="/ops" className={on}>{t('Checks')}</NavLink>
-        <NavLink to="/pine" className={on}>Pine</NavLink>
+        <NavLink to="/pine" className={on}>{t('Tests')}</NavLink>
         <NavLink to="/assist" className={on}>{t('Assist')}</NavLink>
         <NavLink to="/settlement" className={on}>{t('Settlement')}</NavLink>
         <select className="lang" aria-label={t('Language')} value={lang} onChange={(e) => setLang(e.target.value)}>
