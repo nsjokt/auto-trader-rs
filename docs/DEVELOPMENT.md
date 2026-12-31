@@ -90,6 +90,8 @@ A `strategy()` uses its own entries and exits and takes none of the last four ke
 Two rules keep luck from looking like skill:
 
 - **The last year is closed.** `at-lab <name>` and `at-lab judge` measure up to one year before today. When everything else has passed, the verdict opens that year, once for an idea, and writes the result down.
+- **Two numbers to read beside the verdict**, no part of it: how sure the result is better than the luckiest of that many tries (deflated Sharpe ratio, 95% is the usual bar), and how often the best parameter set of one half of the time is among the worse ones in the other (probability of backtest overfitting, 50% = coin toss).
+- **A bundle (`BTC+ETH+SOL`) has a purse for each symbol.** The table below the cells shows the same trades out of one capital, with equal shares and with equal swings. It is for reading: the verdict keeps the purses.
 - **On the web:** every verdict also goes to `reports/judge/` and is shown under Tests, check by check. The screen only reads.
 - **Every try counts.** Each parameter set, symbol group, interval and market ever measured for an idea makes the placebo limit stricter. The book is `results/lab/trials.jsonl`; do not delete it. `dip`, `dip2` and `dip_v2` are the same idea, so name a changed version that way.
 

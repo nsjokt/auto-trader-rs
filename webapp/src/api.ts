@@ -114,7 +114,7 @@ export interface PineWatch { script: string; coin: string; interval: string; mar
 export interface PineAlertLog { key: string; bar_ms: number; lines: string[]; at: string }
 export interface Axis { name: string; value: string; rule: string; result: 'pass' | 'caution' | 'fail' | 'unknown' }
 /** One judgement of `at-lab judge`; a file the server could not read has only its name and the reason. */
-export type Verdict = { name: string; error: string } | { name: string; what: string; set: string; venue: string; market: string; target: string; tf: string; day: string; verdict: Axis['result']; seen_to: string; tried: number; axes: Axis[] };
+export type Verdict = { name: string; error: string } | { name: string; what: string; set: string; venue: string; market: string; target: string; tf: string; day: string; verdict: Axis['result']; seen_to: string; tried: number; axes: Axis[]; notes?: { name: string; value: string; rule: string }[] };
 export const getVerdicts = () => get<{ verdicts: Verdict[] }>('/api/v2/verdicts');
 export const getPineList = () => get<{ results: PineRow[]; watch: PineWatch[]; alert_log: PineAlertLog[] }>('/api/v2/pine');
 export const getPine = (s: string, t: string) => get<PineDoc>(`/api/v2/pine/${encodeURIComponent(s)}/${encodeURIComponent(t)}`);

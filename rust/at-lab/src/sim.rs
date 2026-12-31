@@ -34,9 +34,9 @@ pub struct Signals { pub dir: Vec<i8>, pub exit: Vec<bool>, pub fills: Option<Ve
 /// ret = return after costs and funding, mae = worst move against it while held (negative), bars = number of fill bars held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trade { pub side: i8, pub entry_t: f64, pub exit_t: f64, pub entry: f64, pub exit: f64, pub reason: &'static str, pub ret: f64, pub bars: usize, pub mae: f64 }
-/// equity = value at every bar while holding + exits, realized = exits only. (seconds, capital)
+/// equity = value at every bar while holding + exits, realized = exits only. (seconds, capital) ends[k] = how many points of equity there are once trade k is closed (empty for several symbols together).
 #[derive(Clone, Debug)]
-pub struct Run { pub trades: Vec<Trade>, pub equity: Vec<(f64, f64)>, pub realized: Vec<(f64, f64)>, pub years: f64, pub exposure: f64 }
+pub struct Run { pub trades: Vec<Trade>, pub equity: Vec<(f64, f64)>, pub realized: Vec<(f64, f64)>, pub ends: Vec<usize>, pub years: f64, pub exposure: f64 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats { pub apr: f64, pub total: f64, pub mdd_realized: f64, pub mdd_mtm: f64, pub calmar: f64, pub sharpe: f64, pub sortino: f64, pub win: f64, pub trades: usize, pub avg: f64, pub exposure: f64 }
 
@@ -92,7 +92,7 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
     let from = b.t.partition_point(|t| *t < start);
     if n - from < 2 { return Err(format!("only {} bars after the start", n - from)) }
     let mut cap = INIT;
-    let mut run = Run { trades: vec![], equity: vec![(b.t[from], cap)], realized: vec![(b.t[from], cap)], years: ((b.t[n - 1] - b.t[from]) / YEAR).max(1e-6), exposure: 0.0 };
+    let mut run = Run { trades: vec![], equity: vec![(b.t[from], cap)], realized: vec![(b.t[from], cap)], ends: vec![], years: ((b.t[n - 1] - b.t[from]) / YEAR).max(1e-6), exposure: 0.0 };
     let mut held = 0usize;
     // One trade into the book: (side, entry index, entry price) → (exit index, exit price, reason, worst move against it). Returns the capital left.
     let mut book = |run: &mut Run, cap: f64, (side, i, p): (i8, usize, f64), (j, x, reason, mae): (usize, f64, &'static str, f64)| {
@@ -105,6 +105,7 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         let cap = (cap * (1.0 + ret)).max(0.0);
         run.trades.push(Trade { side, entry_t: b.t[i], exit_t: b.t[j], entry: p, exit: x, reason, ret, bars: j - i, mae });
         run.equity.push((b.t[j], cap));
+        run.ends.push(run.equity.len());
         run.realized.push((b.t[j], cap));
         cap
     };
@@ -158,7 +159,59 @@ pub fn pool(runs: &[Run]) -> Run {
     let (equity, realized) = (sum(|r| &r.equity), sum(|r| &r.realized));
     let mut trades: Vec<Trade> = runs.iter().flat_map(|r| r.trades.clone()).collect();
     trades.sort_by(|a, b| a.exit_t.total_cmp(&b.exit_t));
-    Run { trades, equity, realized, years: runs.iter().map(|r| r.years).fold(0.0, f64::max), exposure: runs.iter().map(|r| r.exposure).sum::<f64>() / runs.len() as f64 }
+    Run { trades, equity, realized, ends: vec![], years: runs.iter().map(|r| r.years).fold(0.0, f64::max), exposure: runs.iter().map(|r| r.exposure).sum::<f64>() / runs.len() as f64 }
+}
+
+/// The same trades out of one capital: each takes weight(symbol, time) of what the whole account is worth when it opens, never more than is free (nothing is borrowed). Every run must come from `simulate`.
+pub fn shared(runs: &[Run], weight: impl Fn(usize, f64) -> f64) -> Run {
+    struct Leg { k: usize, money: f64, worth: f64, at: usize }
+    let mut times: Vec<f64> = runs.iter().flat_map(|r| r.equity.iter().map(|x| x.0)).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    let (mut cash, mut open, mut next) = (INIT, runs.iter().map(|_| None).collect::<Vec<Option<Leg>>>(), vec![0; runs.len()]);
+    let mut out = Run { trades: vec![], equity: vec![], realized: vec![], ends: vec![], years: runs.iter().map(|r| r.years).fold(0.0, f64::max), exposure: 0.0 };
+    for (at, t) in times.iter().copied().enumerate() {
+        let mut paid = out.realized.is_empty();
+        for (o, r) in open.iter_mut().zip(runs) { if let Some(l) = o.take_if(|l| r.trades[l.k].exit_t <= t) { cash += l.money * r.trades[l.k].ret; paid = true } }
+        let gain = |open: &[Option<Leg>]| open.iter().flatten().map(|l| l.money * (l.worth - 1.0)).sum::<f64>();
+        let all = cash + gain(&open);                                             // before any of this moment's entries, so that their order does not matter
+        for (i, r) in runs.iter().enumerate() {
+            while let Some(x) = r.trades.get(next[i]).filter(|x| x.entry_t <= t) {
+                let k = next[i];
+                next[i] += 1;
+                let free = cash - open.iter().flatten().map(|l| l.money).sum::<f64>();
+                let money = (weight(i, t) * all).min(free).max(0.0);
+                if money == 0.0 { continue }
+                out.trades.push(x.clone());
+                if x.exit_t <= t { cash += money * x.ret; paid = true } else { open[i] = Some(Leg { k, money, worth: 1.0, at: if k == 0 { 1 } else { r.ends[k - 1] } }) }
+            }
+        }
+        for (o, r) in open.iter_mut().zip(runs) {
+            let Some(l) = o else { continue };
+            let base = r.equity[if l.k == 0 { 0 } else { r.ends[l.k - 1] - 1 }].1;
+            while l.at < r.ends[l.k] && r.equity[l.at].0 <= t { (l.worth, l.at) = (r.equity[l.at].1 / base, l.at + 1) }
+        }
+        let now = cash + gain(&open);
+        out.equity.push((t, now));
+        if paid { out.realized.push((t, cash)) }
+        // there are points only while something is held, so each counts for the time up to the next
+        if let (true, Some(next)) = (now > 0.0, times.get(at + 1)) { out.exposure += open.iter().flatten().map(|l| l.money * l.worth).sum::<f64>() / now * (next - t) }
+    }
+    out.exposure /= out.years * YEAR;
+    out
+}
+/// Shares for `shared` that let every symbol swing the account about equally: 1 ÷ the spread of its last 60 bar returns finished before the entry, as a part of all symbols. One with too short a history gets nothing yet.
+pub fn calm<'a>(syms: &'a [&'a Sym]) -> impl Fn(usize, f64) -> f64 + 'a {
+    const N: usize = 60;
+    let inverse = |s: &Sym, t: f64| {
+        let n = s.sig.t.partition_point(|x| x + s.sig.tf <= t);
+        if n <= N { return 0.0 }
+        let r: Vec<f64> = s.sig.c[n - N - 1..n].windows(2).map(|w| w[1] / w[0] - 1.0).collect();
+        let mean = r.iter().sum::<f64>() / N as f64;
+        let sd = (r.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (N - 1) as f64).sqrt();
+        if sd > 0.0 { 1.0 / sd } else { 0.0 }
+    };
+    move |i, t| { let all: Vec<f64> = syms.iter().map(|s| inverse(s, t)).collect(); if all[i] > 0.0 { all[i] / all.iter().sum::<f64>() } else { 0.0 } }
 }
 
 fn drawdown(v: &[(f64, f64)]) -> f64 {

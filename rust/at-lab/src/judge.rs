@@ -134,7 +134,7 @@ pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64, times: usize) ->
 }
 
 /// Curve → the last value of each day of [a, z] (empty days take the one before, days before the start the first).
-fn daily(c: &[(f64, f64)], a: i64, z: i64) -> Vec<f64> { (a..=z).map(|d| c[c.partition_point(|x| x.0 < (d + 1) as f64 * DAY).max(1) - 1].1).collect() }
+pub(crate) fn daily(c: &[(f64, f64)], a: i64, z: i64) -> Vec<f64> { (a..=z).map(|d| c[c.partition_point(|x| x.0 < (d + 1) as f64 * DAY).max(1) - 1].1).collect() }
 /// Correlation of the daily returns of two curves. Unknown with fewer than 30 common days or when one side does not move.
 pub fn corr(x: &[(f64, f64)], y: &[(f64, f64)], end: f64) -> Option<f64> {
     let day = |t: f64| (t / DAY).floor() as i64;
@@ -307,6 +307,7 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     let tried = book.tried(&a.name, &[(key.clone(), format!("{} {market} {target} {tf}", set.name))], a.now)?;
     let fee = fee(&a.venues[0], market);
     let mut l = axes(c, set, &seen, fee, &venues, &ops, limit, tried, a.workers)?;
+    let notes = crate::overfit::notes(c, set, tf, &seen, 2.0 * fee + SLIP[0], tried)?;
     l.extend(crate::plugins::axis(&a.name, &cfg[&a.name], &syms));
     let sound = l.iter().all(|a| ["pass", "caution"].contains(&word(a)));
     let (value, ok) = book.last_year(&a.name, &key, a.now, sound, &|from| trials::since(c, set, &syms, 2.0 * fee + SLIP[1], from))?;
@@ -316,7 +317,9 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     let end = format!("verdict: {v} · fail [{}] · unknown [{}] · caution [{}]", list("fail"), list("unknown"), list("caution"));
     let mut md = vec![format!("# Promotion verdict {} {} — {} {}/{}/{}", a.name, set.name, target, a.venues[0], market, tf), String::new(), "| axis | value | condition to pass | written in | result |".into(), "|---|---|---|---|---|".into()];
     md.extend(l.iter().map(|a| format!("| {} | {} | {} | {} | {} |", a.name, a.value, a.rule, a.from, word(a))));
-    md.extend([String::new(), end.clone(), String::new(), format!("- Everything but the last row was measured on data up to {}. Neither the matrix nor this verdict shows a result from the year after it.", date(cut)), "- It passes only when every axis passes. Unknown is no pass. Caution = only the concentration (20 trades) is missed — a person looks and decides.".into(),
+    md.extend([String::new(), end.clone(), String::new(), "For reading only, no part of the verdict:".into()]);
+    md.extend(notes.iter().map(|n| format!("- {}: {} — {}", n.name, n.value, n.rule)));
+    md.extend([String::new(), format!("- Everything but the last row was measured on data up to {}. Neither the matrix nor this verdict shows a result from the year after it.", date(cut)), "- It passes only when every axis passes. Unknown is no pass. Caution = only the concentration (20 trades) is missed — a person looks and decides.".into(),
         "- Not measured here: that the live input is the same (skill ⑦ — after moving it to the operating engine), the assumption that a take-profit fills as soon as it is touched. Registration and sizing are decided by a person.".into(), String::new(), "## Data".into(), String::new()]);
     md.extend(syms.iter().map(|(_, s)| format!("- {}", s.print)));
     md.push(format!("- settlement {} (up to {})", settle.display(), ops.iter().map(|o| o.end).min_by(f64::total_cmp).map_or("none — ".into(), |t| date(t - 1.0))));
@@ -327,6 +330,7 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     at_ops::replace(&f, &text)?;
     if std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))? != text { return Err(format!("{}: what was written and what was read differ", f.display())) }
     let show = serde_json::json!({"name": a.name, "what": c.what, "set": set.name, "venue": a.venues[0], "market": market, "target": target, "tf": tf, "day": at_ops::settle::today(a.now), "verdict": v, "seen_to": date(cut), "tried": tried,
+        "notes": notes.iter().map(|n| serde_json::json!({"name": n.name, "value": n.value, "rule": n.rule})).collect::<Vec<_>>(),
         "axes": l.iter().map(|a| serde_json::json!({"name": a.name, "value": a.value, "rule": a.rule, "result": word(a)})).collect::<Vec<_>>()}).to_string();
     std::fs::create_dir_all(&book.web).map_err(|e| format!("{}: {e}", book.web.display()))?;
     let w = book.web.join(format!("{}.{cell}.json", a.name));

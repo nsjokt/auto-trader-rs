@@ -8,6 +8,7 @@ pub mod judge;
 pub mod llm;
 pub mod ledger;
 pub mod matrix;
+pub mod overfit;
 pub mod sim;
 pub mod pine;
 pub mod plugins;

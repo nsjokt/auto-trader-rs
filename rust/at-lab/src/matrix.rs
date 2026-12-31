@@ -36,9 +36,9 @@ impl State { pub fn word(self) -> &'static str { match self { State::NotFor => "
 /// One trade. gain = share of the whole cell's capital, ret = return of that trade, mae = worst move against it while held (NaN when unknown).
 #[derive(Clone, Debug)]
 pub struct Done { pub symbol: String, pub side: i8, pub opened: f64, pub closed: f64, pub entry: f64, pub exit: f64, pub reason: String, pub ret: f64, pub gain: f64, pub mae: f64 }
-/// Result for one cost. mdd = for candidates with open holdings valued, for operating strategies as the settlement defines it (realized). late = yearly return entered one bar late. An unknown value = NaN (written as an empty cell).
+/// Result for one cost. mdd = for candidates with open holdings valued, for operating strategies as the settlement defines it (realized). late = yearly return entered one bar late. An unknown value = NaN (written as an empty cell). shared = the same trades out of one capital (bundles of a candidate at the highest cost only).
 #[derive(Clone, Debug)]
-pub struct Score { pub cost: f64, pub trades: Vec<Done>, pub curve: Vec<(f64, f64)>, pub cagr: f64, pub mdd: f64, pub mdd_realized: f64, pub calmar: f64, pub sharpe: f64, pub sortino: f64, pub exposure: f64, pub late: f64 }
+pub struct Score { pub cost: f64, pub trades: Vec<Done>, pub curve: Vec<(f64, f64)>, pub cagr: f64, pub mdd: f64, pub mdd_realized: f64, pub calmar: f64, pub sharpe: f64, pub sortino: f64, pub exposure: f64, pub late: f64, pub shared: Vec<(&'static str, sim::Stats, f64)> }
 pub struct Row { pub at: [String; 4], pub set: String, pub state: State, pub why: String, pub pass: bool, pub span: (f64, f64), pub scores: Vec<Score>, pub hold: f64, pub print: Vec<String> }
 
 enum Work { Lab(&'static Candidate, &'static Set, Vec<(String, Sym)>), Live(engine::Plan) }
@@ -139,11 +139,16 @@ pub fn lab(c: &Candidate, set: &Set, l: &[(String, Sym)], costs: [f64; 3], (star
     let play = |cost: f64, late: usize| cut.iter().zip(&sigs).map(|((b, s), g)| sim::simulate(s, g, &set.rules, cost, late, start).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<_>>>();
     let scores = costs.iter().map(|cost| {
         let runs = play(*cost, 0)?;
+        let one = |r: sim::Run| (sim::stats(&r), r.exposure);
+        let shared = if runs.len() < 2 || *cost != costs[2] { vec![] } else {
+            let own: Vec<&Sym> = cut.iter().map(|x| &x.1).collect();
+            [("a purse for each symbol", one(sim::pool(&runs))), ("one capital, equal shares", one(sim::shared(&runs, |_, _| 1.0 / runs.len() as f64))), ("one capital, equal swings", one(sim::shared(&runs, sim::calm(&own))))].map(|(k, (s, x))| (k, s, x)).into()
+        };
         let (all, late) = (sim::pool(&runs), sim::stats(&sim::pool(&play(*cost, 1)?)));
         let s = sim::stats(&all);
         let mut trades: Vec<Done> = cut.iter().zip(&runs).flat_map(|((b, _), r)| r.trades.iter().map(|t| Done { symbol: b.to_string(), side: t.side, opened: t.entry_t, closed: t.exit_t, entry: t.entry, exit: t.exit, reason: t.reason.into(), ret: t.ret, gain: t.ret / runs.len() as f64, mae: t.mae })).collect();
         trades.sort_by(|x, y| x.closed.total_cmp(&y.closed));
-        Ok(Score { cost: *cost, trades, curve: all.realized, cagr: s.apr, mdd: s.mdd_mtm, mdd_realized: s.mdd_realized, calmar: s.calmar, sharpe: s.sharpe, sortino: s.sortino, exposure: s.exposure, late: late.apr })
+        Ok(Score { cost: *cost, trades, curve: all.realized, cagr: s.apr, mdd: s.mdd_mtm, mdd_realized: s.mdd_realized, calmar: s.calmar, sharpe: s.sharpe, sortino: s.sortino, exposure: s.exposure, late: late.apr, shared })
     }).collect::<Res<Vec<_>>>()?;
     Ok((scores, hold(cut.iter().map(|x| &x.1), start, end), String::new()))
 }
@@ -191,7 +196,7 @@ pub fn live_score(cost: f64, rows: &[Value], cap: f64, paths: &BTreeMap<String, 
     let daily: Vec<(i64, f64)> = ((start / DAY) as i64..=(end / DAY) as i64).map(|d| (d, curve[curve.partition_point(|x| x.0 < (d + 1) as f64 * DAY).max(1) - 1].1)).collect();
     let s = curve_stats(&daily, 365.0, &curve.iter().map(|x| ((x.0 * 1e6) as i64, x.1)).collect::<Vec<_>>());
     let f = |k: &str| s[k].as_f64().unwrap_or(f64::NAN);                         // what cannot be computed (Calmar with a drawdown of 0 …) = unknown
-    Ok(Score { cost, trades, curve, cagr: f("cagr_pct"), mdd: f("mdd_pct"), mdd_realized: f("mdd_pct"), calmar: f("calmar"), sharpe: f("sharpe"), sortino: f64::NAN, exposure: f64::NAN, late: f64::NAN })
+    Ok(Score { cost, trades, curve, cagr: f("cagr_pct"), mdd: f("mdd_pct"), mdd_realized: f("mdd_pct"), calmar: f("calmar"), sharpe: f("sharpe"), sortino: f64::NAN, exposure: f64::NAN, late: f64::NAN, shared: vec![] })
 }
 
 /// Yearly return (%) of just holding the symbols with equal money over the same period.
@@ -306,6 +311,12 @@ pub fn summary(a: &Ask, rows: &[Row]) -> String {
                 pc(quantile(s.trades.iter().map(|t| t.mae * 100.0).collect(), 0.0)), pc(r.hold)),
             _ => format!("| {} | {}: {} | | | | | | | |", name(r), r.state.word(), r.why.replace(['|', '\n'], " ")),
         })
+    }
+    let split: Vec<(&&Row, &Score)> = ran.iter().filter_map(|r| Some((r, r.scores.last().filter(|s| !s.shared.is_empty())?))).collect();
+    if !split.is_empty() {
+        l.extend([String::new(), format!("## One capital for all symbols of a bundle (round-trip cost {top:.2}%{more})"), String::new(), "For reading only: the verdict of a cell and `at-lab judge` use a purse for each symbol. Equal swings = shares by 1 ÷ the spread of the last 60 bar returns. Picking the best of the three lines is one more thing tried.".into(), String::new(),
+            "| cell | money | per year | max drawdown | Sharpe | in use on average |".into(), "|---|---|---|---|---|---|".into()]);
+        for (r, s) in split { for (k, x, used) in &s.shared { l.push(format!("| {} | {k} | {} | {} | {:.2} | {:.0}% |", name(r), pc(x.apr), pc(x.mdd_mtm), x.sharpe, used * 100.0)) } }
     }
     for (title, n, only) in [("## By year, % (closed trades, on the capital at the start of that year)", 4, false), ("## By month, % (cells that passed)", 7, true)] {
         let t: Vec<(String, &Row, BTreeMap<String, f64>)> = ran.iter().filter(|r| !only || r.pass).filter_map(|r| Some((name(r), *r, by_period(&r.scores.last()?.curve, n)))).collect();

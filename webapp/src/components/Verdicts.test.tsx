@@ -36,6 +36,16 @@ it('an unreadable file is named and is no verdict; a check this screen does not 
   expect(h).toContain('brand new check');
   expect(of([{ name: 'half', error: 'could not read the verdict file' }])).not.toMatch(/Did not pass|Not refuted|Nothing has been tested yet/);
 });
+it('the numbers about luck stand below the checks, count as none of them, and an old verdict has none', () => {
+  const notes = [{ name: 'the best parameter set is luck', value: '37% (3 parameter sets)', rule: 'r' }], h = of([{ ...one, notes }]);
+  expect(h.indexOf('Was the best setting only luck')).toBeGreaterThan(h.indexOf('Show the 1 checks it passed'));
+  expect(h).toContain('37% (3 parameter sets)');
+  expect(h).toContain('1 of 3 checks passed');
+  expect(of([one])).not.toContain('For reading only');
+  setLang('ko');
+  expect(of([{ ...one, notes }])).toContain('37%(설정 3개)');
+});
+it('a stock is not called spot', () => expect(of([{ ...one, market: 'equity' }])).toMatch(/> stock ·/));
 it('speaks Korean', () => {
   setLang('ko');
   const h = of([one]);

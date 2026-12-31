@@ -31,6 +31,11 @@ const ASKED: Record<string, [string, string]> = {
   'same as the paper engine': [msg('Paper trading would do the same'), msg('The program that trades on paper is run over the same history and must hold the same positions.')],
   'the closed last year': [msg('Earns in a year nobody had looked at'), msg('The last year of prices is kept closed and opened once, only when everything else has passed.')],
 };
+/** Numbers beside the verdict (rust/at-lab/src/overfit.rs): they decide nothing. */
+const NOTED: Record<string, [string, string]> = {
+  'better than luck after that many tries': [msg('Better than the luckiest of that many tries'), msg('Try enough useless rules and one of them looks good. This says how sure it is that the rule is better than that one. 95% is the usual bar.')],
+  'the best parameter set is luck': [msg('Was the best setting only luck'), msg('The setting that was best in one half of the time is looked at in the other half. This is how often it is then among the worse ones: 50% is a coin toss.')],
+};
 const MARK = { fail: ['✗', 'down', msg('failed')], unknown: ['?', 'muted', msg('could not be told')], caution: ['!', 'warn', msg('a person decides')], pass: ['✓', 'up', msg('passed')] } as const;
 const SAID = { fail: msg('Did not pass'), unknown: msg('Not decided'), caution: msg('A person decides'), pass: msg('Not refuted') } as const;
 const ORDER = ['fail', 'unknown', 'caution', 'pass'] as const;
@@ -50,12 +55,14 @@ function Card({ v }: { v: Verdict }) {
   return (
     <details className="vcard">
       <summary><b translate="no">{v.name}</b> <span className={`badge ${v.verdict === 'fail' ? 'bad' : ''}`}>{t(SAID[v.verdict])}</span>
-        <div className="muted"><span translate="no">{v.target.split('+').join(' ')} · {v.tf} · {v.venue}{v.set !== 'base' && ` · ${v.set}`}</span> {v.market === 'perp' ? t('perpetual') : t('spot')} · {v.day}</div>
+        <div className="muted"><span translate="no">{v.target.split('+').join(' ')} · {v.tf} · {v.venue}{v.set !== 'base' && ` · ${v.set}`}</span> {t(v.market === 'perp' ? 'perpetual' : v.market === 'equity' ? 'stock' : 'spot')} · {v.day}</div>
         <div>{t('{n} of {all} checks passed', { n: good.length, all: v.axes.length })}{of('fail').length > 0 && ` · ${t('{n} failed', { n: of('fail').length })}`}</div></summary>
       <div style={{ marginTop: 8 }} translate="no">{v.what}</div>
       <div className="muted" style={{ margin: '8px 0' }}>{t('Prices up to {day} were used', { day: v.seen_to })} · {t('versions tried for this idea so far: {n}', { n: v.tried })}</div>
       <ul className="vlist">{ORDER.filter(r => r !== 'pass').flatMap(of).map(a => <Check key={a.name} a={a} />)}</ul>
       {good.length > 0 && <details><summary className="muted">{t('Show the {n} checks it passed', { n: good.length })}</summary><ul className="vlist">{good.map(a => <Check key={a.name} a={a} />)}</ul></details>}
+      {!!v.notes?.length && <><div className="muted" style={{ marginTop: 8 }}>{t('For reading only — these do not decide')}</div>
+        <ul className="vlist">{v.notes.map(n => { const [name, why] = NOTED[n.name] ?? [n.name, '']; return <li key={n.name} className="vcheck"><span className="muted" aria-hidden>·</span><div><b>{t(name)}</b>{why && <div className="muted">{t(why)}</div>}<div>{srv(n.value)}</div></div></li>; })}</ul></>}
     </details>);
 }
 export default function Verdicts() {
