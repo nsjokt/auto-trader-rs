@@ -1429,6 +1429,8 @@ const ko: Locale = {
     'could not save a fill — starting again from the ledger': '체결을 저장하지 못함 — 원장에서 다시 시작',
     '{1}: cross liquidation {2} — settled at once': '{1}: 교차 청산 {2} — 바로 정산',
     'DD guard: recovered': 'DD guard: 회복',
+    'new entries blocked': '신규 진입 차단',
+    'new entries blocked, open positions keep their own exits': '신규 진입 차단, 보유분은 원래 청산 규칙대로',
     '{1}: did not change to WAL ({2})': '{1}: WAL 로 바뀌지 않음({2})',
     '{1} · direct failed too: {2}': '{1} · 직접도 실패: {2}',
     '{1}: direction {2}': '{1}: 방향 {2}',
@@ -1551,7 +1553,6 @@ const ko: Locale = {
     'Python only covers the watch over exits': 'Python 이 청산 감시만 대신하는 중',
     'rebalancing': '재조정',
     'recording the block failed: {1}': '막힘 기록 실패: {1}',
-    'reduce the size': '비중 축소',
     'releasing the seat failed (it will expire): {1}': '자리 반납 실패(만료를 기다림): {1}',
     'restarted — not applied to the wallet': '재시작 — 지갑에 반영되지 않음',
     'Rust engine error — {1}': 'Rust 엔진 오류 — {1}',
@@ -1634,7 +1635,7 @@ const ko: Locale = {
     '⚠️ {1} entries blocked for {2} hours ({3} times, 0 entries meanwhile): [{4}] {5} — check the sizing and limit settings': '⚠️ {1} 진입이 {2}시간째 차단 중({3}회, 그동안 진입 0건): [{4}] {5} — 사이징·한도 설정 확인',
     '⚠️ {1} {2}% to liquidation ({3}) — effective leverage {4}': '⚠️ {1} 청산까지 {2}% ({3}) — 실효레버리지 {4}',
     '🚨 Circuit Breaker — Engine `{1}` stopped automatically.\nReason: {2}\nFix it, then Resume on the dashboard.': '🚨 Circuit Breaker — Engine `{1}` 자동 정지.\nReason: {2}\nDashboard에서 fix 후 Resume 필요.',
-    '🚨 Drawdown circuit breaker — the whole portfolio is stopped (HALTED).\n{1}\nCheck on the dashboard or in Discord, then !unhalt.': '🚨 Drawdown 서킷브레이커 — 포트폴리오 전량 정지(HALTED).\n{1}\nDashboard/Discord에서 점검 후 !unhalt 필요.',
+    '🚨 Drawdown circuit breaker — the whole portfolio takes no new entries (HALTED).\n{1}\nCheck on the dashboard or in Discord, then !unhalt.': '🚨 Drawdown 서킷브레이커 — 포트폴리오 전체가 새 진입을 멈춤(HALTED).\n{1}\nDashboard/Discord에서 점검 후 !unhalt 필요.',
     // the settlement page (rust/at-ops/src/settle/page.html, render.rs)
     'Settlement of the operating engines': '운영 엔진 결산',
     '← To the main screen': '← 메인으로',
@@ -1901,7 +1902,6 @@ const ko: Locale = {
     // titles of config/market_events.yaml
     'Bank of Korea base rate decision': '한국은행 기준금리 결정',
     'Bitcoin halving (estimate)': '비트코인 반감기 (추정)',
-    'BTC halving (expected)': 'BTC 반감기 (예상)',
     'FOMC rate decision': 'FOMC 금리 결정',
     'Quad witching day': '네 마녀의 날(quad witching)',
     'Quarterly crypto expiry (CME, Deribit)': '크립토 분기 만기(CME·Deribit)',

@@ -140,11 +140,6 @@ events:
     title: "US midterm election (cycle year 2)"
     importance: high
     detail: "Cycle year 2 (midterm) = historically the weakest for stocks (1929+, mean +3.6%), often a low late in the year → rally in year 3. Crypto 2026 YTD -32% (overlaps with the cooling after the halving). Observation only"
-  - date: "2028-04-01"
-    category: coin
-    title: "BTC halving (expected)"
-    importance: high
-    detail: "The real driver of the 4-year pattern in crypto (not the election). About 2028-04 by block height. Observation only, not wired to trading"
   - date: "2028-11-07"
     category: macro
     title: "US presidential election (cycle year 4)"

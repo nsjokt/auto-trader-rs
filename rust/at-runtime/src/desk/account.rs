@@ -164,9 +164,9 @@ pub fn judge(s: &mut Dd, state: &str, equity: f64, known: bool) -> Act {
     let dd = (equity - peak) / peak;
     let why = |lim: f64, what: &str| format!("__portfolio__ DD {:.1}% ≤ -{:.0}% → {what}", dd * 100.0, lim * 100.0);
     if s.stage.as_deref() == Some("HALTED") { return Act::Hold }      // only a person lifts the full stop
-    if known && dd <= -FLAT { s.stage = Some("HALTED".into()); return Act::Halt(why(FLAT, "all flat + m14")) }
+    if known && dd <= -FLAT { s.stage = Some("HALTED".into()); return Act::Halt(why(FLAT, "new entries blocked, open positions keep their own exits")) }
     if dd <= -REDUCE {
-        if s.stage.is_none() && state == "ACTIVE" { s.stage = Some("REDUCING".into()); return Act::Reduce(why(REDUCE, "reduce the size")) }      // a stop a person set first is not taken over — it would be lifted by itself on recovery
+        if s.stage.is_none() && state == "ACTIVE" { s.stage = Some("REDUCING".into()); return Act::Reduce(why(REDUCE, "new entries blocked")) }      // a stop a person set first is not taken over — it would be lifted by itself on recovery
         return Act::Hold;
     }
     if known && s.stage.is_some() && state == "REDUCING" { s.stage = None; return Act::Recover }
@@ -207,7 +207,7 @@ fn drawdown(cx: &Cx, dark: &mut Option<f64>) -> Res<()> {
     }));
     if let Err(e) = done { return if cx.l.trading_state()?.0 != state { Ok(()) } else { Err(e) } }
     match act {
-        Act::Halt(w) => say(cx.state, cx.now, "emergency", &format!("🚨 Drawdown circuit breaker — the whole portfolio is stopped (HALTED).\n{w}\nCheck on the dashboard or in Discord, then !unhalt.")),
+        Act::Halt(w) => say(cx.state, cx.now, "emergency", &format!("🚨 Drawdown circuit breaker — the whole portfolio takes no new entries (HALTED).\n{w}\nCheck on the dashboard or in Discord, then !unhalt.")),
         Act::Reduce(w) => say(cx.state, cx.now, "warning", &format!("⚠️ Drawdown warning — new entries blocked (REDUCING).\n{w}")),
         _ => {}
     }
