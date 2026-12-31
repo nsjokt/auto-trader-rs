@@ -1,4 +1,4 @@
-//! Pine 원문 → 토큰. 들여쓰기(4칸 또는 탭)는 In·Out, 줄 끝은 Nl. 4의 배수가 아닌 들여쓰기와 괄호 안은 앞줄에 이어진다.
+//! Pine source → tokens. Indentation (4 spaces or a tab) is In and Out, the end of a line Nl. An indentation that is not a multiple of 4, and anything inside brackets, goes on from the line before.
 use super::Fail;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,7 +8,7 @@ pub struct Tok { pub t: T, pub line: u32 }
 
 const OPS: [&str; 29] = [":=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "=>", "+", "-", "*", "/", "%", "<", ">", "=", "?", ":", ".", ",", "(", ")", "[", "]", "{", "}"];
 
-/// (판, 토큰). 판 = `//@version=`.
+/// (version, tokens). Version = `//@version=`.
 pub fn lex(src: &str) -> Result<(u32, Vec<Tok>), Fail> {
     let src = src.trim_start_matches('\u{feff}');      // otherwise a `//@version` on the first line is not seen
     let version = src.lines().find_map(|l| { let l = l.trim().strip_prefix("//")?.trim_start().strip_prefix("@version")?.trim_start().strip_prefix('=')?; l.trim().parse().ok() }).unwrap_or(1);
@@ -28,7 +28,7 @@ pub fn lex(src: &str) -> Result<(u32, Vec<Tok>), Fail> {
                 while depth < d { out.push(Tok { t: T::In, line }); depth += 1 }
                 while depth > d { out.push(Tok { t: T::Out, line }); depth -= 1 }
             }
-        } else { while i < c.len() && c[i].is_whitespace() { i += 1 } }      // 줄을 넘긴 글: 이어지는 줄의 들여쓰기는 글이 아니다
+        } else { while i < c.len() && c[i].is_whitespace() { i += 1 } }      // text that runs over a line: the indentation of the next line is not part of it
         while i < c.len() || open_str.is_some() {
             if let Some((q, mut s, l0)) = open_str.take() {
                 let mut done = false;

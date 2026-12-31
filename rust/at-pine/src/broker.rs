@@ -1,6 +1,6 @@
-//! TradingView 모의 체결기(strategy.*)를 봉 하나씩 흉내 낸다. 시장가 = 다음 봉 시가(process_orders_on_close 면 그 봉 종가),
-//! 지정가·손절 = 봉 안의 길(시가에 가까운 극값부터: 시→고→저→종 또는 시→저→고→종)을 따라 닿는 차례로.
-//! 뜻은 TradingView 결과(거래 목록·순이익)와 견줬다 — 어긋나는 곳은 results/lab/pine/.
+//! Imitates the TradingView paper broker (strategy.*) bar by bar. Market orders = the next bar's open (with process_orders_on_close that bar's close),
+//! limits and stops = in the order they are touched on the path inside the bar (first the extreme nearer to the open: open→high→low→close or open→low→high→close).
+//! The meaning was compared with TradingView results (trade lists, net profit) — where they differ is in results/lab/pine/.
 use crate::rt::{eq, intern, na, Bar, NA_S, S};
 
 const N: f64 = f64::NAN;
@@ -19,20 +19,20 @@ pub struct Conf {
     pub capital: f64, pub size: Size, pub qty: f64, pub pyramid: f64, pub fee: Fee, pub fee_value: f64, pub slip: f64, pub on_close: bool,
     pub margin: [f64; 2], pub any: bool, pub v6: bool, pub tick: f64, pub lot: f64, pub point: f64,
 }
-/// strategy.entry·order·close 가 낸 주문. qty NaN = 기본 크기. flip = 값을 정한 진입이 낼 때 뒤집어야 했던 양(낼 때 굳는다),
-/// held = 낼 때 같은 쪽으로 들고 있던 양의 증거금, add = 낼 때 같은 쪽에 더하는 주문, site = 닫기를 적은 자리.
+/// An order made by strategy.entry, order or close. qty NaN = the default size. flip = the amount a priced entry had to reverse when it was placed (fixed then),
+/// held = margin of what was held on the same side when it was placed, add = an order that added to the same side when placed, site = the place in the script where the close is written.
 #[derive(Clone, Debug)]
 struct Order { seq: u64, kind: Kind, id: S, dir: f64, qty: f64, limit: f64, stop: f64, hit: bool, oca: S, oca_type: f64, equity: f64, bar: f64, flip: f64, held: f64, add: bool, site: usize }
 #[derive(Clone, Copy, Debug, PartialEq)] enum Kind { Entry, Raw, Close { pct: f64 }, All }
-/// strategy.exit 한 자리(id × from_entry).
+/// One strategy.exit (id × from_entry).
 #[derive(Clone, Debug)]
 struct Exit { seq: u64, id: S, from: S, qty: f64, pct: f64, limit: f64, stop: f64, profit: f64, loss: f64, trail: f64, points: f64, offset: f64, wait: Vec<u64>, lots: Vec<u64>, off: bool }
-/// 진입 하나와 거기 걸린 청산의 상태. left = 이 진입 몫으로 남은 양(닫히는 차례는 trades 가 정한다).
+/// One entry and the state of the exits placed on it. left = what is left of this entry's share (trades decides the order of closing).
 #[derive(Clone, Debug)]
 struct Lot { seq: u64, id: S, price: f64, qty: f64, left: f64, done: Vec<(S, S)>, trail: Vec<((S, S), f64)> }
 #[derive(Clone, Debug)]
-pub struct Trade { pub id: S, pub dir: f64, pub qty: f64, pub entry: f64, pub entry_bar: f64, pub entry_t: f64, pub fee: f64, pub exit: f64, pub exit_bar: f64, pub exit_t: f64, pub exit_id: S, pub profit: f64, pub best: f64, pub worst: f64, pub entry_at: At, pub exit_at: At, lot: u64, /** 0 에서 0 까지 한 포지션의 번호 */ pub pos: u64 }
-/// 봉 시가에 한꺼번에 채우는 시장가 주문들: 채우기 앞의 양·평가액, 그 사이 닫은 주문이 있었나, 그 사이 연 쪽.
+pub struct Trade { pub id: S, pub dir: f64, pub qty: f64, pub entry: f64, pub entry_bar: f64, pub entry_t: f64, pub fee: f64, pub exit: f64, pub exit_bar: f64, pub exit_t: f64, pub exit_id: S, pub profit: f64, pub best: f64, pub worst: f64, pub entry_at: At, pub exit_at: At, lot: u64, /** number of the position from 0 to 0 */ pub pos: u64 }
+/// The market orders filled together at a bar's open: size and equity before filling, whether an order closed something meanwhile, the side opened meanwhile.
 #[derive(Clone, Copy, Debug)] struct Batch { size: f64, equity: f64, closed: bool, opened: f64 }
 #[derive(Clone, Copy, PartialEq, Debug)] enum Who { Order(u64), Exit(u64, u64) }
 #[derive(Clone, Copy, PartialEq, Debug)] enum How { Limit, Stop, Arm }
@@ -48,27 +48,27 @@ impl Broker {
     pub fn size(&self) -> f64 { let q: f64 = self.open.iter().map(|t| t.qty).sum(); if self.open.is_empty() { 0.0 } else { self.grid(q) * self.open[0].dir } }
     pub fn avg(&self) -> f64 { if self.open.is_empty() { return N } self.open.iter().map(|t| t.qty * t.entry).sum::<f64>() / self.open.iter().map(|t| t.qty).sum::<f64>() }
     pub fn open_profit(&self) -> f64 { self.open.iter().map(|t| (self.now - t.entry) * t.qty * t.dir * self.c.point).sum() }
-    /// 열린 거래가 들어갈 때 낸 수수료(net 에서는 이미 뺐다).
+    /// Fees paid when the open trades were entered (already taken off net).
     pub fn paid(&self) -> f64 { self.open.iter().map(|t| t.fee).sum() }
     pub fn equity(&self) -> f64 { self.c.capital + self.net + self.open_profit() }
     pub fn entry_name(&self) -> S { self.open.last().map_or("", |t| t.id) }
     pub fn one(&self, open: bool, k: f64) -> Option<&Trade> { let v = if open { &self.open } else { &self.closed }; if k >= 0.0 { v.get(k as usize) } else { None } }
     pub fn trade(&self, open: bool, k: f64, f: impl FnOnce(&Trade) -> f64) -> f64 { self.one(open, k).map_or(N, f) }
     pub fn trade_s(&self, open: bool, k: f64, f: impl FnOnce(&Trade) -> S) -> S { self.one(open, k).map_or(NA_S, f) }
-    /// 열린 거래의 손익 — 지금 닫을 때 낼 수수료까지 뺀다.
+    /// P&L of an open trade — with the fee of closing it now taken off as well.
     pub fn profit_open(&self, t: &Trade) -> f64 { (self.now - t.entry) * t.qty * t.dir * self.c.point - t.fee - self.fee(t.qty, self.now) }
 
     fn grid(&self, q: f64) -> f64 { (q / self.c.lot).round() * self.c.lot }
     fn floor(&self, q: f64) -> f64 { let n = q / self.c.lot; let r = n.round(); (if (n - r).abs() < 1e-6 { r } else { n.floor() }) * self.c.lot }
     fn slip(&self, dir: f64) -> f64 { dir * self.c.slip * self.c.tick }
-    /// 사는 지정가·파는 손절 = 내림, 파는 지정가·사는 손절 = 올림(눈금의 1e-4 안이면 그 눈금).
-    /// 눈금에 맞춘 값. 이미 눈금 위면 그 값 그대로(다시 곱하면 마지막 비트가 달라져 시가 체결이 시가와 다르다).
+    /// The value on the tick grid. One that is on it already stays as it is (multiplying again changes the last bit, and a fill at the open would differ from the open).
     fn snap(&self, p: f64) -> f64 { let q = (p / self.c.tick).round() * self.c.tick; if (q - p).abs() <= p.abs() * 1e-12 { p } else { q } }
+    /// A limit to buy or a stop to sell rounds down, a limit to sell or a stop to buy rounds up (within 1e-4 of a tick it is that tick).
     fn tick(&self, p: f64, up: bool) -> f64 { if na(p) { return N } let n = p / self.c.tick; (if up { (n - 1e-4).ceil() } else { (n + 1e-4).floor() }) * self.c.tick }
     fn unit(&self, p: f64) -> f64 { let p = p * self.c.point; match self.c.fee { Fee::Percent => p * (1.0 + self.c.fee_value / 100.0), Fee::Contract => p + self.c.fee_value, Fee::Order => p } }
-    /// 기본 크기의 돈은 유효숫자 열 자리로 맞춘 뒤 나눈다.
+    /// The money of the default size is rounded to ten significant digits before dividing.
     fn ten(x: f64) -> f64 { if !(x > 0.0) { return x } let s = 10f64.powf(9.0 - x.log10().floor()); (x * s + 0.5).floor() / s }
-    /// 기본 크기로 이 값에 살 때의 양.
+    /// The quantity when buying at this price with the default size.
     fn default_qty(&self, p: f64, equity: f64) -> f64 {
         let money = match self.c.size { Size::Fixed => return self.floor(self.c.qty), Size::Cash => return self.floor_money(Self::ten(self.c.qty) / (p * self.c.point)), Size::Equity => equity * self.c.qty / 100.0 };
         self.floor_money(Self::ten(if self.c.fee == Fee::Order { money - self.c.fee_value } else { money }).max(0.0) / self.unit(p))
@@ -103,9 +103,9 @@ impl Broker {
         Ok(out.unwrap_or((N, N)))
     }
 
-    // ── 스크립트가 부르는 것 ──
+    // ── What the script calls ──
     fn drop_order(&mut self, id: S) { self.orders.retain(|o| !(matches!(o.kind, Kind::Entry | Kind::Raw) && o.id == id)) }
-    /// 이미 낸 시장가 주문이 다 채워진 뒤의 (포지션, 남는 진입 몫의 수) — 새 진입이 더하는 것인지 뒤집는 것인지는 이것으로 본다.
+    /// (position, number of entries with a share left) once all market orders placed so far are filled — this tells whether a new entry adds or reverses.
     fn ahead(&self) -> (f64, usize) {
         let mut size = self.size();
         let mut left: Vec<(S, f64)> = self.lots.iter().map(|l| (l.id, l.left)).collect();
@@ -133,18 +133,18 @@ impl Broker {
         let pos = self.size();
         let (ahead, count) = self.ahead();
         if kind == Kind::Entry && ahead * dir > 0.0 && count as f64 >= self.c.pyramid.max(1.0) { return }
-        // 지금 체결된다면의 값 — 시장가는 이 값으로 크기를 정한다
+        // the price if it filled now — a market order takes its size from this
         let p = if market { self.now + self.slip(dir) } else if !na(stop) { if (self.now - stop) * dir >= 0.0 { self.now + self.slip(dir) } else { stop + self.slip(dir) } } else if (limit - self.now) * dir >= 0.0 { self.now } else { limit };
         let q = if plain { self.default_qty(p, equity) } else { self.floor(qty) };
         let m = self.margin_of(dir);
         let held = if pos * dir > 0.0 { pos.abs() } else { 0.0 };
         let mut q = q;
-        if m > 0.0 && (q * p + held * self.now) * self.c.point * m > equity * (1.0 + 1e-11) && q > 0.0 {      // 증거금이 모자라면 새로 열지 못한다. 반대 포지션은 닫는다
+        if m > 0.0 && (q * p + held * self.now) * self.c.point * m > equity * (1.0 + 1e-11) && q > 0.0 {      // with too little margin nothing new is opened. An opposite position is closed
             if pos * dir >= 0.0 || !market { return }
             q = 0.0;
         }
         if q == 0.0 && pos * dir >= 0.0 { return }
-        // 이 봉에 같은 이름으로 낸 주문을 고쳐 쓰는 것이면 뒤집을 양은 이미 앞 주문이 썼다
+        // when it rewrites an order placed under the same name on this bar, the earlier order has used up the amount to reverse
         let again = old.is_some_and(|o| o.1 == self.bar);
         let flip = if kind == Kind::Entry && !market && ahead * dir < 0.0 && !again { ahead.abs() } else { 0.0 };
         let (held, add, bar) = (held * self.now * self.c.point * m, ahead * dir > 0.0, self.bar);
@@ -158,7 +158,7 @@ impl Broker {
         let left: f64 = self.lots.iter().filter(|l| l.id == id).map(|l| l.left).sum();
         if left <= 0.0 { return }
         let q = if !na(qty) { self.floor(qty.min(left)) } else if !na(pct) { let q = self.floor(left * pct / 100.0); if q == 0.0 { self.c.lot.min(left) } else { q } } else { N };
-        // v5 는 이름마다 한 자리: 이 봉에 먼저 낸 닫기가 남길 양까지만 닫고, 그 주문은 이것으로 바뀐다
+        // v5 has one place per name: it closes only up to what the close placed earlier on this bar would leave, and replaces that order
         let first = self.orders.iter().chain(&self.soon).find_map(|o| match o.kind { Kind::Close { pct } if !self.c.v6 && o.id == id && o.bar == self.bar => Some(if na(pct) { left } else { pct }), _ => None });
         let q = match first { Some(x) => { let room = self.grid(left - x); if room <= 0.0 { return } if na(q) { room } else { q.min(room) } } None => q };
         self.market_close(Kind::Close { pct: q }, id, now, site);
@@ -166,7 +166,7 @@ impl Broker {
     pub fn close_all(&mut self, now: bool, site: usize) { if !self.open.is_empty() { self.market_close(Kind::All, "", now, site) } }
     fn market_close(&mut self, kind: Kind, id: S, now: bool, site: usize) {
         let dir = -self.size().signum();
-        // v6 는 적은 자리마다 하나씩 쌓인다
+        // v6 piles up one for each place in the script
         let site = if self.c.v6 { site } else { 0 };
         self.orders.retain(|o| !(o.id == id && o.site == site && matches!((o.kind, kind), (Kind::Close { .. }, Kind::Close { .. }) | (Kind::All, Kind::All))));
         let seq = self.next();
@@ -183,13 +183,13 @@ impl Broker {
         let old = old.map(|k| self.exits.remove(k));
         if let Some(e) = &old { seq = Some(e.seq) }
         if wait.is_empty() && lots.is_empty() { return }
-        // 값이 모두 na 면 채워질 일은 없지만 제 몫은 붙잡고 있는다. 폭을 안 적은 따라가는 손절은 폭 0, 틱 수의 소수점 아래는 버린다
+        // with all values na it can never fill, but it still holds on to its share. A trailing stop without an offset has offset 0, and fractions of a tick are dropped
         let offset = if na(offset) { 0.0 } else { offset.trunc().max(0.0) };
         let (mut profit, mut loss, mut points) = (profit, loss, points);
         if !self.c.v6 { if !na(limit) { profit = N } if !na(stop) { loss = N } if !na(trail) { points = N } }
         let seq = match seq { Some(s) => s, None => self.next() };
         self.exits.push(Exit { seq, id, from, qty, pct: if na(pct) { 100.0 } else { pct }, limit, stop, profit, loss, trail, points, offset, wait, lots, off: false });
-        // 따라가는 손절의 상태는 켜지는 값을 그대로 다시 냈을 때만 이어진다. 바뀌었거나 처음이면 이 봉 종가에서 새로 본다
+        // the state of a trailing stop goes on only when the same activation is placed again. Changed or new, it starts from the close of this bar
         let same = old.is_some_and(|o| if na(points) { na(o.points) && o.trail == trail } else { o.points == points });
         let (e, d) = (self.exits.last().expect("just put in").clone(), pos.signum());
         for k in 0..self.lots.len() {
@@ -205,9 +205,9 @@ impl Broker {
     pub fn cancel(&mut self, id: S) { self.drop_order(id); self.exits.retain(|e| e.id != id); self.orders.retain(|o| !(matches!(o.kind, Kind::Close { .. }) && o.id == id)) }
     pub fn cancel_all(&mut self) { self.orders.clear(); self.exits.clear() }
 
-    // ── 체결 ──
+    // ── Fills ──
     fn fee(&self, q: f64, p: f64) -> f64 { match self.c.fee { Fee::Percent => q * p * self.c.point * self.c.fee_value / 100.0, Fee::Contract => q * self.c.fee_value, Fee::Order => self.c.fee_value } }
-    /// 먼저 연 거래부터(또는 고른 진입의 거래만) q 만큼 닫는다.
+    /// Closes q, from the trade opened first (or only the trades of the chosen entry).
     fn reduce(&mut self, mut q: f64, p: f64, id: S, only: Option<u64>) {
         let whole = q;
         let mut k = 0;
@@ -222,7 +222,7 @@ impl Broker {
             t.fee = share + fee;
             t.profit = (p - t.entry) * t.qty * t.dir * self.c.point - t.fee;
             (t.exit, t.exit_bar, t.exit_t, t.exit_id, t.exit_at) = (p, self.bar, self.b.t, id, self.at);
-            self.net += t.profit + share;      // 들어갈 때의 수수료는 연 날 이미 뺐다
+            self.net += t.profit + share;      // the fee of entering was taken off on the day it opened
             self.gross[usize::from(t.profit < 0.0)] += t.profit.abs();
             self.count[if t.profit > 0.0 { 0 } else if t.profit < 0.0 { 1 } else { 2 }] += 1.0;
             self.closed.push(t);
@@ -231,7 +231,7 @@ impl Broker {
         }
         if !self.open.is_empty() { self.note(PART) }
     }
-    /// 진입 몫의 장부에서 q 를 앞에서부터 뺀다.
+    /// Takes q off the shares of the entries, from the front.
     fn spend(&mut self, mut q: f64, pick: impl Fn(&Lot) -> bool) { for l in self.lots.iter_mut().filter(|l| pick(l)) { let x = q.min(l.left); l.left -= x; q -= x } }
     fn begin(&mut self, o: &Order, q: f64, p: f64) {
         if q < self.c.lot * 0.5 { return }
@@ -248,7 +248,7 @@ impl Broker {
         self.orders.retain(|x| x.seq != o.seq);
         let pos = self.size();
         let old = std::mem::replace(&mut self.now, p);
-        // 닫으라고 낸 뒤 앞 주문이 이미 뒤집었으면 닫을 것이 없다
+        // when an earlier order has reversed the position since this close was placed, there is nothing to close
         if matches!(o.kind, Kind::All | Kind::Close { .. }) && pos * o.dir >= 0.0 { self.now = old; return }
         match o.kind {
             Kind::All => { if let Some(b) = &mut self.batch { b.closed = true } self.reduce(pos.abs(), p, "Close all", None); self.lots.clear() }
@@ -265,7 +265,7 @@ impl Broker {
                 let mut q = if o.qty.is_nan() { self.default_qty(p, o.equity) } else { o.qty };
                 let market = na(o.limit) && na(o.stop);
                 let flip = pos * o.dir < 0.0;
-                // 시장가 진입은 채울 때의 반대 포지션을 모두 닫고 q 를 연다. 나머지는 낸 양에서 닫은 만큼을 뺀 것만 연다
+                // a market entry closes all of the opposite position there is at the fill and opens q. The others open only what they were placed for less what they closed
                 let net = o.kind == Kind::Raw || o.add || !market;
                 if !market { q = self.grid(q + o.flip) }
                 let back = if !flip { 0.0 } else if net { q.min(pos.abs()) } else { pos.abs() };
@@ -274,7 +274,7 @@ impl Broker {
                     if market { self.now = old }
                     let room = self.room(o, pos, q, p);
                     self.now = p;
-                    if !room {      // 낼 때는 됐지만 채울 값에서 모자라면 통째로 거절 — 반대 포지션도 그대로 남고 그 청산은 다시 낼 때까지 쉰다
+                    if !room {      // fine when placed but short of money at the fill price: refused as a whole — the opposite position stays too, and its exits rest until they are placed again
                         if flip && market {
                             self.orders.retain(|x| !(matches!(x.kind, Kind::Close { .. } | Kind::All) && x.dir == o.dir));
                             for e in &mut self.exits { e.off |= !e.lots.is_empty() }
@@ -292,14 +292,14 @@ impl Broker {
             if t == 1.0 { self.orders.retain(|x| x.oca != g) } else { for x in self.orders.iter_mut().filter(|x| x.oca == g) { x.qty -= q } self.orders.retain(|x| x.oca != g || x.qty > 0.0 || x.qty.is_nan()) }
         }
     }
-    /// 채운 뒤의 포지션을 이 값에서 증거금으로 받칠 수 있나. q = 새로 여는 양.
+    /// Can the position after the fill be carried on margin at this price. q = the amount newly opened.
     fn room(&self, o: &Order, pos: f64, q: f64, p: f64) -> bool {
         let m = self.margin_of(o.dir) * self.c.point;
         if m == 0.0 { return true }
         let over = |need: f64, equity: f64| need - equity > equity.abs() * 1e-11;
         let held = if pos * o.dir > 0.0 { pos.abs() } else { 0.0 };
         let equity = self.equity();
-        // 같은 봉에 막 연 것을 뒤집을 때는 두 쪽의 증거금이 함께 든다
+        // reversing what was opened on this very bar takes the margin of both sides
         if let Some(b) = self.batch { if o.kind == Kind::Entry && b.opened * o.dir < 0.0 && pos * o.dir < 0.0 { return !over((pos.abs() + q) * p * m, equity) } }
         let ok = if held > 0.0 && o.add && eq(held * o.held.signum(), pos.abs()) && self.batch.is_some_and(|b| b.size == pos) { !over(o.held + q * p * m, o.equity) } else { !over((held + q) * p * m, equity) };
         ok || self.batch.is_some_and(|b| {
@@ -315,7 +315,7 @@ impl Broker {
         self.reduce(q, p, x.id, if self.c.any { Some(lot) } else { None });
         if let Some(l) = self.lots.iter_mut().find(|l| l.seq == lot) { l.left -= q; l.done.push((x.id, x.from)) }
     }
-    /// 이 청산이 이 진입에서 닫을 양. 먼저 낸 청산이 잡아 둔 몫은 뺀다.
+    /// What this exit closes of this entry. The share held by exits placed earlier is taken off.
     fn share(&self, e: u64, lot: u64) -> Option<f64> {
         let l = self.lots.iter().find(|l| l.seq == lot)?;
         let mut left = l.left;
@@ -336,7 +336,7 @@ impl Broker {
         let flat = self.open.is_empty();
         self.orders.retain(|o| !(flat && matches!(o.kind, Kind::Close { .. } | Kind::All)));
     }
-    /// 청산 하나가 진입 하나에 거는 선: (지정가, 손절, 따라가는 손절이 켜지는 값, 따라가는 폭).
+    /// The lines one exit puts on one entry: (limit, stop, price where the trailing stop comes on, trailing distance).
     fn lines(&self, e: &Exit, l: &Lot, d: f64) -> (f64, f64, f64, f64) {
         let t = self.c.tick;
         let near = |a: f64, b: f64, hi: bool| if na(a) { b } else if na(b) { a } else if hi == (d > 0.0) { a.max(b) } else { a.min(b) };
@@ -345,11 +345,11 @@ impl Broker {
         let arm = near(e.trail, if na(e.points) { N } else { l.price + d * e.points * t }, false);
         (self.tick(limit, d > 0.0), self.tick(stop, d < 0.0), self.tick(arm, d > 0.0), e.offset * t)
     }
-    /// p 에서 q 로 가는 동안(p = q 면 그 자리에서) 닿는 주문을 차례로 채운다. at = 이 값에 이미 넘어선 선은 p 에 채운다.
+    /// Fills in turn the orders touched on the way from p to q (p = q: right there). at = lines already passed at this price fill at p.
     fn leg(&mut self, mut p: f64, q: f64) {
         for _ in 0..10_000 {
-            let mut best: Option<(f64, f64, u64, Who, How)> = None;      // (거리, 이미 넘은 선은 선까지의 거리, 차례, 누구, 어떻게)
-            // d = 주문의 방향, v = 선. 손절은 값이 그쪽으로 넘으면, 지정가는 반대쪽으로 넘으면.
+            let mut best: Option<(f64, f64, u64, Who, How)> = None;      // (distance, for a line already passed the distance to it, sequence, who, how)
+            // d = side of the order, v = the line. A stop when price passes to that side, a limit when it passes to the other.
             let mut see = |v: f64, d: f64, how: How, seq: u64, who: Who| {
                 if na(v) { return }
                 let side = if how == How::Stop { d } else { -d };
@@ -405,7 +405,7 @@ impl Broker {
         }
         self.batch = None;
     }
-    /// 증거금이 모자라면 모자란 양의 네 배를 그 자리에서 닫는다.
+    /// When the margin is short, closes four times the missing amount right there.
     fn margin_call(&mut self, p: f64) {
         let pos = self.size();
         let m = self.margin_of(pos);
@@ -423,15 +423,15 @@ impl Broker {
         for e in &mut self.exits { e.off = false }
         self.tidy();
     }
-    /// 새 봉이 끝났다 — 쌓인 주문을 이 봉의 길을 따라 채운다. 스크립트는 그 뒤에 돈다.
+    /// A new bar has ended — fills the orders waiting along the path of this bar. The script runs after that.
     pub fn on_bar(&mut self, b: Bar, bar: f64) {
         (self.b, self.bar, self.at) = (b, bar, At::Open);
         if self.open.is_empty() && self.orders.is_empty() { self.now = b.c; return }
-        self.market(b.o);      // 받칠 수 있는지는 앞 봉 종가로 평가한 돈으로 본다 — 시가까지 벌어진 이익은 아직 없다
+        self.market(b.o);      // whether it can be carried is judged on the equity at the close of the bar before — the gain up to the open does not count yet
         (self.now, self.at) = (b.o, At::Line);
         self.leg(b.o, b.o);
         self.margin_call(b.o);
-        let up = b.h - b.o < b.o - b.l;      // 시가에 가까운 극값부터
+        let up = b.h - b.o < b.o - b.l;      // the extreme nearer to the open first
         let (x, y) = if up || eq(b.h - b.o, b.o - b.l) && b.c < b.o { (b.h, b.l) } else { (b.l, b.h) };
         for (k, (p, q)) in [(b.o, x), (x, y), (y, b.c)].into_iter().enumerate() {
             self.leg(p, q);
@@ -442,10 +442,10 @@ impl Broker {
         self.margin_call(b.c);
         self.now = b.c;
     }
-    /// 스크립트가 끝난 뒤. process_orders_on_close 면 종가에 한 번 더.
+    /// After the script has run. With process_orders_on_close once more at the close.
     pub fn after(&mut self) {
         self.at = At::Close;
-        // immediately = true 는 스크립트가 끝난 뒤 이 봉 종가에 — 그 봉의 position_size 는 닫기 전 값이다
+        // immediately = true fills after the script has run, at this bar's close — position_size on that bar is the value before the close
         for o in std::mem::take(&mut self.soon) { self.fill(&o, self.b.c + self.slip(o.dir)); self.tidy() }
         if self.c.on_close { let c = self.b.c; self.market(c); self.leg(c, c); self.now = c; }
     }

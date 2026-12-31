@@ -1,6 +1,6 @@
-//! `at-pine convert` 가 만든 코드의 실행 바탕: 시리즈 과거 · 차트 · 상위 주기 · 배열 · 글 · 시각.
-//! 수 = f64(na = NaN), bool 의 na = false, 글은 한 번 만든 것을 계속 쓴다(같은 글 = 같은 자리). 파일·통신·명령을 부르는 것은 여기 없다.
-//! 실행 중 오류(배열 밖·na 객체)는 Pine 처럼 멈춘다(panic) — run 이 잡아 Err 로 돌려준다.
+//! What the code made by `at-pine convert` runs on: past of a series, chart, higher timeframes, arrays, text, time.
+//! Numbers = f64 (na = NaN), na of a bool = false, a text once made is used for good (same text = same place). Nothing here touches files, network or commands.
+//! An error while running (outside an array, an na object) stops as in Pine (panic) — run catches it and returns an Err.
 pub use crate::{eq, ge, gt, le, lt, max, min, ne, pine_range, sqrt, Bar};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -9,7 +9,7 @@ use std::rc::Rc;
 pub type S = &'static str;
 pub const NA_S: S = "\u{0}na";
 pub const NAN: f64 = f64::NAN;
-/// na(x): 무한대도 na(Pine). 비교에서는 무한대가 살아 있다.
+/// na(x): infinity is na too (Pine). In comparisons infinity stays infinity.
 #[inline] pub fn na(x: f64) -> bool { !x.is_finite() }
 #[inline] pub fn nz(x: f64, y: f64) -> f64 { if na(x) { y } else { x } }
 
@@ -18,16 +18,16 @@ pub fn intern(s: &str) -> S {
     T.with(|t| { let mut t = t.borrow_mut(); if let Some(x) = t.get(s) { return *x } let x: S = Box::leak(s.to_string().into_boxed_str()); t.insert(x); x })
 }
 
-/// 형마다의 na.
+/// The na of each type.
 pub trait Na: Clone { fn na() -> Self; fn is_na(&self) -> bool; fn same(&self, o: &Self) -> bool; }
 impl Na for f64 { fn na() -> f64 { NAN } fn is_na(&self) -> bool { na(*self) } fn same(&self, o: &f64) -> bool { eq(*self, *o) } }
 impl Na for bool { fn na() -> bool { false } fn is_na(&self) -> bool { false } fn same(&self, o: &bool) -> bool { self == o } }
 impl Na for S { fn na() -> S { NA_S } fn is_na(&self) -> bool { *self == NA_S } fn same(&self, o: &S) -> bool { self == o } }
 impl Na for Bar { fn na() -> Bar { Bar { t: NAN, o: NAN, h: NAN, l: NAN, c: NAN, v: NAN } } fn is_na(&self) -> bool { self.t.is_nan() } fn same(&self, o: &Bar) -> bool { self == o } }
 
-/// 과거로 갈 수 있는 가장 먼 봉. 넘으면 멈춘다(조용히 na 를 주지 않는다).
+/// The farthest bar back one can go. Beyond it, it stops (does not silently give na).
 pub const DEEP: usize = 20_000;
-/// 시리즈의 과거 — 봉마다 한 칸. 부르지 않은 봉은 칸이 없다(조건 안의 함수), 같은 봉에서 다시 넣으면 그 칸을 고친다.
+/// The past of a series — one cell per bar. A bar on which it was not called has no cell (a function inside a condition); putting again on the same bar corrects that cell.
 pub struct Ser<A> { v: Vec<A>, bar: f64, cut: bool }
 impl<A> Default for Ser<A> { fn default() -> Self { Ser { v: vec![], bar: -1.0, cut: false } } }
 impl<A: Na> Ser<A> {
@@ -37,7 +37,7 @@ impl<A: Na> Ser<A> {
         self.v.push(x);
         self.bar = bar;
     }
-    /// k 봉 전의 값. now = 지금 값(k = 0).
+    /// The value k bars ago. now = the present value (k = 0).
     pub fn at(&self, bar: f64, now: impl FnOnce() -> A, k: f64) -> A {
         if k.is_infinite() { return A::na() }
         let k = if k.is_nan() { 0.0 } else { k.trunc() };       // TV: x[na] = x[0]
@@ -48,15 +48,15 @@ impl<A: Na> Ser<A> {
         assert!(!self.cut, "history reference beyond {DEEP} bars");
         A::na()
     }
-    /// 값을 쌓으며 k 봉 전을 본다(식의 과거).
+    /// Stores the value and looks k bars back (the past of an expression).
     pub fn step(&mut self, bar: f64, x: A, k: f64) -> A { let r = self.at(bar, || x.clone(), k); self.put(bar, x); r }
 }
-/// 부르는 자리 하나의 함수가 불린 봉들. 함수 안에서 보는 바깥 var 의 [k] 는 차트의 k 봉 전이 아니라 이 자리가 k 번 전에 불린 봉이다.
+/// The bars on which the function of one call site was called. Inside a function, [k] of an outer var is not k bars ago on the chart but the bar on which this site was called k times ago.
 #[derive(Default)]
 pub struct Seen { bars: Ser<f64>, pub all: bool }
 impl Seen {
     pub fn enter(&mut self, bar: f64) { if !self.all { self.bars.put(bar, bar) } }
-    /// k 번 전에 불린 봉이 지금부터 몇 봉 전인가(그만큼 불린 적이 없으면 끝없이 먼 봉 = na).
+    /// How many bars back is the bar of the call k times ago (when there were not that many calls, an endlessly far bar = na).
     pub fn back(&self, bar: f64, k: f64) -> f64 { if self.all { return k } let b = self.bars.at(bar, || bar, k); if b.is_nan() { f64::INFINITY } else { bar - b } }
 }
 macro_rules! tuples { ($($($t:ident $i:tt)+;)+) => { $(impl<$($t: Na),+> Na for ($($t,)+) { fn na() -> Self { ($($t::na(),)+) } fn is_na(&self) -> bool { false } fn same(&self, o: &Self) -> bool { $(self.$i.same(&o.$i))&&+ } })+ } }
@@ -72,14 +72,14 @@ impl Sym {
     }
     pub fn id(&self) -> S { if self.prefix.is_empty() { self.ticker } else { intern(&format!("{}:{}", self.prefix, self.ticker)) } }
 }
-/// 다른 주기·종목의 봉을 주는 쪽. 시작 시각 순서, 다 있는 만큼. 못 주면 까닭.
+/// Whoever gives the bars of another interval or symbol. In order of their start times, all there are. If it cannot, the reason.
 pub trait Feed {
     fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String>;
     /// A chart that grows while the script is kept: the bars that start at `from` or later, as they are now. seen = the caller's note of how much it knows. None = nothing new since.
     fn later(&self, _tf: &str, _from: f64, _seen: &mut usize) -> Option<Vec<Bar>> { None }
 }
 
-/// 지금까지의 봉과 차트 정보.
+/// The bars so far and the information about the chart.
 pub struct Cx { pub b: Bar, pub bar_index: f64, pub tf: S, pub sym: Sym, past: Ser<Bar>, pub feed: Rc<dyn Feed> }
 impl Cx {
     pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>) -> Cx { Cx { b: Bar::na(), bar_index: -1.0, tf: intern(&norm_tf(tf)), sym, past: Ser::default(), feed } }
@@ -95,7 +95,7 @@ impl Bar {
     pub fn hlcc4(&self) -> f64 { (self.h + self.l + self.c + self.c) / 4.0 }
 }
 
-/// request.security(lookahead_off): 차트 봉이 닫힐 때까지 닫힌 봉만 차례로 계산하고 마지막 값을 준다.
+/// request.security (lookahead_off): computes the bars closed by the time the chart bar closes, one after the other, and gives the last value.
 pub struct Sec<U, A> { u: Option<Box<U>>, key: (S, S), bars: Vec<(Bar, f64)>, next: usize, seen: usize, last: Option<A> }
 impl<U, A> Default for Sec<U, A> { fn default() -> Self { Sec { u: None, key: ("", ""), bars: vec![], next: 0, seen: 0, last: None } } }
 impl<U, A: Clone> Sec<U, A> {
@@ -124,7 +124,7 @@ impl<U, A: Clone> Sec<U, A> {
     }
 }
 
-// ── 배열·객체·맵: 값이 아니라 자리를 나눠 가진다(Pine) ──
+// ── Arrays, objects, maps: they share a place, not a value (Pine) ──
 pub struct Arr<A>(Option<Rc<RefCell<Vec<A>>>>);
 impl<A> Clone for Arr<A> { fn clone(&self) -> Self { Arr(self.0.clone()) } }
 impl<A: Na> Na for Arr<A> { fn na() -> Self { Arr(None) } fn is_na(&self) -> bool { self.0.is_none() } fn same(&self, o: &Self) -> bool { matches!((&self.0, &o.0), (Some(a), Some(b)) if Rc::ptr_eq(a, b)) } }
@@ -185,7 +185,7 @@ impl Arr<f64> {
     pub fn percentile_linear(&self, p: f64) -> f64 { pct_linear(&self.sorted(), p) }
     pub fn percentile_nearest(&self, p: f64) -> f64 { pct_nearest(&self.sorted(), p) }
 }
-/// 차례대로 놓인 값의 p% 자리 — 두 값 사이는 곧은 선(자리 = p/100 × n − 0.5).
+/// The value at p% of the sorted values — a straight line between two of them (place = p/100 × n − 0.5).
 pub fn pct_linear(v: &[f64], p: f64) -> f64 {
     if v.is_empty() { return NAN }
     let k = (p / 100.0 * v.len() as f64 - 0.5).clamp(0.0, (v.len() - 1) as f64);
@@ -194,7 +194,7 @@ pub fn pct_linear(v: &[f64], p: f64) -> f64 {
 }
 pub fn pct_nearest(v: &[f64], p: f64) -> f64 { if v.is_empty() { NAN } else { v[((p * v.len() as f64 / 100.0).ceil().max(1.0) as usize - 1).min(v.len() - 1)] } }
 
-/// 사용자 형의 값 하나(자리를 나눠 가진다).
+/// One value of a user type (shares its place).
 pub struct Obj<A>(Option<Rc<RefCell<A>>>);
 impl<A> Clone for Obj<A> { fn clone(&self) -> Self { Obj(self.0.clone()) } }
 impl<A> Na for Obj<A> { fn na() -> Self { Obj(None) } fn is_na(&self) -> bool { self.0.is_none() } fn same(&self, o: &Self) -> bool { matches!((&self.0, &o.0), (Some(a), Some(b)) if Rc::ptr_eq(a, b)) } }
@@ -204,7 +204,7 @@ impl<A> Obj<A> {
     pub fn set(&self, f: impl FnOnce(&mut A)) { f(&mut self.0.as_ref().expect("a na object is used").borrow_mut()) }
     pub fn copy(&self) -> Self where A: Clone { Obj::new(self.get(A::clone)) }
 }
-/// 맵 — 넣은 차례를 지킨다. shortcut: 찾기가 차례로 훑기(열쇠 수천 개까지), 더 크면 색인을 붙인다.
+/// A map — keeps the order things were put in. shortcut: looking up goes through all of them in turn (fine up to some thousand keys), add an index when larger.
 pub struct Map<K, A>(Option<Rc<RefCell<Vec<(K, A)>>>>);
 impl<K, A> Clone for Map<K, A> { fn clone(&self) -> Self { Map(self.0.clone()) } }
 impl<K: Na, A: Na> Na for Map<K, A> { fn na() -> Self { Map(None) } fn is_na(&self) -> bool { self.0.is_none() } fn same(&self, o: &Self) -> bool { matches!((&self.0, &o.0), (Some(a), Some(b)) if Rc::ptr_eq(a, b)) } }
@@ -221,7 +221,7 @@ impl<K: Na, A: Na> Map<K, A> {
     pub fn values(&self) -> Arr<A> { Arr::from(self.c().borrow().iter().map(|e| e.1.clone()).collect()) }
 }
 
-/// v6 의 `for i = a to b`: 끝값을 돌 때마다 다시 본다. 방향은 처음에 정한다.
+/// `for i = a to b` of v6: looks at the end value anew on every round. The direction is fixed at the beginning.
 pub struct For { i: f64, step: f64, first: bool, dead: bool }
 impl For {
     pub fn new(a: f64, b: f64, by: f64) -> For { let s = by.trunc().abs().max(1.0); For { i: a.trunc(), step: if a <= b { s } else { -s }, first: true, dead: a.is_nan() || b.is_nan() } }
@@ -232,8 +232,8 @@ impl For {
     }
 }
 
-// ── 수 ──
-/// 반은 0 에서 먼 쪽으로.
+// ── Numbers ──
+/// A half goes away from 0.
 pub fn round(x: f64) -> f64 { if na(x) { NAN } else { x.round() } }
 pub fn round_to(x: f64, p: f64) -> f64 { if na(x) || p.is_nan() { return NAN } if p <= 0.0 { return x.round() } let (i, m) = (x.trunc(), 10f64.powf(p.min(16.0))); i + ((x - i) * m).round() / m }
 pub fn to_tick(x: f64, tick: f64) -> f64 { if na(x) || !(tick > 0.0) { return NAN } (x / tick).round() * tick }
@@ -244,11 +244,11 @@ pub fn log10(x: f64) -> f64 { if x > 0.0 { x.log10() } else { NAN } }
 pub fn trunc(x: f64) -> f64 { if na(x) { NAN } else { x.trunc() } }
 pub fn truthy(x: f64) -> bool { !x.is_nan() && x.abs() > crate::EPS }
 
-// ── 글 ──
+// ── Text ──
 pub fn cat(a: S, b: S) -> S { if a == NA_S || b == NA_S { NA_S } else { intern(&format!("{a}{b}")) } }
-/// str.tostring(수): 소수 열 자리까지, 끝의 0 은 뺀다.
+/// str.tostring(number): up to ten decimals, without zeros at the end.
 pub fn num_str(x: f64) -> S { if na(x) { return "NaN" } let s = format!("{x:.10}"); let s = s.trim_end_matches('0').trim_end_matches('.'); intern(if s == "-0" { "0" } else { s }) }
-/// "#.##"·"0.00" 꼴. 다른 꼴은 변환기가 막는다.
+/// Shapes like "#.##" and "0.00". The converter refuses others.
 pub fn num_fmt(x: f64, f: &str) -> S {
     if na(x) { return "NaN" }
     let (_, d) = f.split_once('.').unwrap_or((f, ""));
@@ -259,16 +259,16 @@ pub fn num_fmt(x: f64, f: &str) -> S {
     while n > zeros && frac.as_bytes()[n - 1] == b'0' { n -= 1 }
     intern(&if n == 0 { i.to_string() } else { format!("{i}.{}", &frac[..n]) })
 }
-pub fn to_num(s: S) -> f64 { s.trim().parse().unwrap_or(NAN) }      // Pine: 수가 아닌 글 = na
+pub fn to_num(s: S) -> f64 { s.trim().parse().unwrap_or(NAN) }      // Pine: text that is not a number = na
 pub fn substring(s: S, a: f64, b: f64) -> S { let c: Vec<char> = s.chars().collect(); let b = if b.is_nan() { c.len() } else { (b as usize).min(c.len()) }; intern(&c[(a as usize).min(b)..b].iter().collect::<String>()) }
 pub fn split(s: S, d: S) -> Arr<S> { Arr::from(if d.is_empty() { s.chars().map(|c| intern(&c.to_string())).collect() } else { s.split(d).map(intern).collect() }) }
 
-// ── 시각 (UTC ms) ──
-/// 1970-01-01 부터의 날 수 ↔ 날짜.
+// ── Time (UTC ms) ──
+/// Days since 1970-01-01 ↔ date.
 pub fn days(y: i64, m: i64, d: i64) -> i64 { let (y, m) = (y + (m - 1).div_euclid(12), (m - 1).rem_euclid(12) + 1); let y = if m <= 2 { y - 1 } else { y }; let e = y.div_euclid(400); let yo = y - e * 400; let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1; e * 146_097 + yo * 365 + yo / 4 - yo / 100 + doy - 719_468 }
 pub fn civil(n: i64) -> (i64, i64, i64) { let z = n + 719_468; let e = z.div_euclid(146_097); let d = z - e * 146_097; let y = (d - d / 1460 + d / 36_524 - d / 146_096) / 365; let doy = d - (365 * y + y / 4 - y / 100); let mp = (5 * doy + 2) / 153; let m = if mp < 10 { mp + 3 } else { mp - 9 }; (y + e * 400 + i64::from(m <= 2), m, doy - (153 * mp + 2) / 5 + 1) }
 const DAY: f64 = 86_400_000.0;
-/// 그 순간의 시간대 차이(ms). 모르는 시간대는 멈춘다.
+/// Offset of the time zone at that moment (ms). An unknown time zone stops it.
 pub fn offset(tz: &str, t: f64) -> f64 {
     const H: f64 = 3_600_000.0;
     let fixed = match tz { "" | "UTC" | "GMT" | "Etc/UTC" => Some(0.0), "Asia/Seoul" | "Asia/Tokyo" => Some(9.0), "Asia/Shanghai" | "Asia/Hong_Kong" | "Asia/Singapore" => Some(8.0), "Asia/Kolkata" => Some(5.5), "Asia/Dubai" => Some(4.0), "Europe/Moscow" | "Europe/Istanbul" => Some(3.0), _ => None };
@@ -278,15 +278,15 @@ pub fn offset(tz: &str, t: f64) -> f64 {
         let (h, m) = if let Some((h, m)) = r.split_once(':') { (h, m) } else if r.len() == 4 { r.split_at(2) } else { (r, "0") };
         if let (Ok(h), Ok(m)) = (h.parse::<f64>(), m.parse::<f64>()) { return s * (h + m / 60.0) * H }
     }
-    // 서머타임: (평소, 시작 시각 UTC, 끝 시각 UTC)
+    // daylight saving: (normal, start in UTC, end in UTC)
     let (y, _, _) = civil((t / DAY).floor() as i64);
-    let sunday = |m: i64, nth: i64| { let f = days(y, m, 1); let first = f + (3 - f).rem_euclid(7); if nth > 0 { first + 7 * (nth - 1) } else { let e = days(y, m + 1, 1) - 1; e - (e - 3).rem_euclid(7) } };      // 1970-01-01 = 목요일 → 일요일 = 3 (mod 7)
+    let sunday = |m: i64, nth: i64| { let f = days(y, m, 1); let first = f + (3 - f).rem_euclid(7); if nth > 0 { first + 7 * (nth - 1) } else { let e = days(y, m + 1, 1) - 1; e - (e - 3).rem_euclid(7) } };      // 1970-01-01 = Thursday → Sunday = 3 (mod 7)
     let us = |std: f64| (std, sunday(3, 2) as f64 * DAY + (2.0 - std) * H, sunday(11, 1) as f64 * DAY + (1.0 - std) * H);
     let eu = |std: f64| (std, sunday(3, 0) as f64 * DAY + H, sunday(10, 0) as f64 * DAY + H);
     let (std, a, b) = match tz { "America/New_York" | "US/Eastern" | "EST5EDT" => us(-5.0), "America/Chicago" => us(-6.0), "America/Los_Angeles" => us(-8.0), "Europe/London" => eu(0.0), "Europe/Berlin" | "Europe/Paris" | "Europe/Madrid" | "Europe/Rome" | "Europe/Zurich" | "Europe/Amsterdam" => eu(1.0), _ => panic!("unknown time zone {tz}") };
     (std + if t >= a && t < b { 1.0 } else { 0.0 }) * H
 }
-/// (해, 달, 날, 시, 분, 초, 요일 1 = 일요일).
+/// (year, month, day, hour, minute, second, weekday 1 = Sunday).
 pub fn parts(t: f64, tz: &str) -> [f64; 7] {
     if na(t) { return [NAN; 7] }
     let l = t + offset(tz, t);
@@ -299,7 +299,7 @@ pub fn timestamp(tz: &str, y: f64, mo: f64, d: f64, h: f64, mi: f64, s: f64) -> 
     let l = days(y as i64, mo as i64, 1) as f64 * DAY + (d.trunc() - 1.0) * DAY + h.trunc() * 3.6e6 + mi.trunc() * 6e4 + s.trunc() * 1e3;
     l - offset(tz, l - offset(tz, l))
 }
-/// timestamp("글"): "2020-01-31", "2020-01-31T13:00:00", "31 Jan 2020 13:00 +0000", "Jan 31 2020 …".
+/// timestamp("text"): "2020-01-31", "2020-01-31T13:00:00", "31 Jan 2020 13:00 +0000", "Jan 31 2020 …".
 pub fn date_text(s: &str) -> Option<f64> {
     let (mut y, mut m, mut d, mut tod, mut off, mut plain) = (None, None, None, 0.0, 0.0, vec![]);
     let t: String = s.char_indices().map(|(i, c)| if c == ',' || c == 'T' && s[..i].ends_with(|c: char| c.is_ascii_digit()) { ' ' } else { c }).collect();
@@ -317,9 +317,9 @@ pub fn date_text(s: &str) -> Option<f64> {
     Some(timestamp("UTC", y?, m?, d.unwrap_or(1.0), 0.0, 0.0, 0.0) + tod - off)
 }
 
-/// 주기 이름을 한 꼴로: "240", "1D"·"D" → "1D".
+/// One spelling for interval names: "240", "1D"·"D" → "1D".
 pub fn norm_tf(tf: &str) -> String { if tf.len() == 1 && tf.starts_with(['D', 'W', 'M', 'S']) { format!("1{tf}") } else { tf.to_string() } }
-/// 주기의 (수, 단위: 분 m·일 D·주 W·달 M·초 S).
+/// (number, unit: minute m, day D, week W, month M, second S) of an interval.
 pub fn tf_split(tf: &str) -> (f64, char) {
     let tf = norm_tf(tf);
     let u = tf.chars().last().filter(|c| c.is_ascii_alphabetic());
@@ -327,13 +327,13 @@ pub fn tf_split(tf: &str) -> (f64, char) {
     match u { None => (n, 'm'), Some(c @ ('D' | 'W' | 'M' | 'S')) => (n, c), _ => panic!("unknown timeframe {tf:?}") }
 }
 pub fn tf_secs(tf: &str) -> f64 { let (n, u) = tf_split(tf); n * match u { 'm' => 60.0, 'D' => 86400.0, 'W' => 604_800.0, 'M' => 2_628_003.0, _ => 1.0 } }
-/// 그 시각이 든 봉의 시작(UTC 차트).
+/// Start of the bar that holds this time (UTC chart).
 pub fn tf_start(t: f64, tf: &str) -> f64 {
     let (n, u) = tf_split(tf);
     match u {
         'M' => { let (y, m, _) = civil((t / DAY).floor() as i64); let k = (y * 12 + m - 1).div_euclid(n as i64) * n as i64; days(k.div_euclid(12), k.rem_euclid(12) + 1, 1) as f64 * DAY }
-        'W' => { let w = 7.0 * DAY * n; ((t - 4.0 * DAY) / w).floor() * w + 4.0 * DAY }      // 월요일
-        'D' if n > 1.0 => { let (y, _, _) = civil((t / DAY).floor() as i64); let y0 = days(y, 1, 1) as f64 * DAY; y0 + ((t - y0) / (n * DAY)).floor() * n * DAY }      // 해마다 1월 1일부터 센다
+        'W' => { let w = 7.0 * DAY * n; ((t - 4.0 * DAY) / w).floor() * w + 4.0 * DAY }      // Monday
+        'D' if n > 1.0 => { let (y, _, _) = civil((t / DAY).floor() as i64); let y0 = days(y, 1, 1) as f64 * DAY; y0 + ((t - y0) / (n * DAY)).floor() * n * DAY }      // counted from January 1 of each year
         'm' if n < 1440.0 => { let d = (t / DAY).floor() * DAY; d + ((t - d) / (n * 6e4)).floor() * n * 6e4 }
         _ => { let w = tf_secs(tf) * 1000.0; (t / w).floor() * w }
     }
@@ -347,7 +347,7 @@ pub fn tf_end(t: f64, tf: &str) -> f64 {
         _ => t + tf_secs(tf) * 1000.0,
     }
 }
-/// 이어진 봉을 더 긴 주기로 합친다(첫 묶음이 덜 찼어도 넣는다 — 차트 봉에서 만드는 TradingView 와 같다).
+/// Merges consecutive bars into a longer interval (the first bundle goes in even when not full — as TradingView does when it builds them from chart bars).
 pub fn resample(b: &[Bar], tf: &str) -> Vec<Bar> {
     let mut out: Vec<Bar> = vec![];
     for x in b {
@@ -356,7 +356,7 @@ pub fn resample(b: &[Bar], tf: &str) -> Vec<Bar> {
     }
     out
 }
-/// "0930-1600:23456" 안이면 참. 요일을 안 적으면 매일. 여러 개는 쉼표.
+/// True inside "0930-1600:23456". Every day when no weekdays are given. Several are separated by commas.
 pub fn in_session(t: f64, s: &str, tz: &str) -> bool {
     if s.is_empty() || s == "24x7" { return true }
     let p = parts(t, tz);
@@ -365,28 +365,28 @@ pub fn in_session(t: f64, s: &str, tz: &str) -> bool {
     span.split(',').any(|x| {
         let (a, b) = x.trim().split_once('-').unwrap_or_else(|| panic!("unknown session {s:?}"));
         let m = |x: &str| { let v: f64 = x.trim().parse().unwrap_or_else(|_| panic!("unknown session {s:?}")); (v / 100.0).floor() * 60.0 + v % 100.0 };
-        let (a, b) = (m(a), match m(b) { 0.0 => 1440.0, b => b });      // 자정에 끝나면 마지막 분은 시작한 날이다("0000-0000:6" = 금요일 하루)
+        let (a, b) = (m(a), match m(b) { 0.0 => 1440.0, b => b });      // when it ends at midnight the last minute belongs to the day it began ("0000-0000:6" = Friday only)
         let on = |d: f64| day.contains(char::from(b'0' + (d as u8 - 1) % 7 + 1));
         let next = p[6] % 7.0 + 1.0;
-        if a < b { now >= a && now < b && on(p[6]) } else { now >= a && on(next) || now < b && on(p[6]) }      // 자정을 넘는 세션의 요일 = 끝나는 날
+        if a < b { now >= a && now < b && on(p[6]) } else { now >= a && on(next) || now < b && on(p[6]) }      // weekday of a session across midnight = the day it ends
     })
 }
-/// time(주기, 세션, 시간대): 그 주기 봉의 시작. 세션 밖이면 na.
+/// time(interval, session, time zone): start of the bar of that interval. na outside the session.
 pub fn time_in(cx: &Cx, tf: S, sess: S, tz: S) -> f64 { let tf = if tf.is_empty() { cx.tf } else { tf }; if in_session(cx.b.t, sess, if tz.is_empty() { cx.sym.tz } else { tz }) { tf_start(cx.b.t, tf) } else { NAN } }
 pub fn time_close_in(cx: &Cx, tf: S, sess: S, tz: S) -> f64 { let t = time_in(cx, tf, sess, tz); if t.is_nan() { t } else { tf_end(t, if tf.is_empty() { cx.tf } else { tf }) } }
-/// timeframe.change(주기): 그 주기의 새 봉이 시작됐나.
+/// timeframe.change(interval): has a new bar of that interval begun.
 pub fn tf_change(cx: &Cx, tf: S) -> bool { let p = cx.at(1.0).t; !p.is_nan() && tf_start(p, tf) != tf_start(cx.b.t, tf) }
 
-// ── 입력 ──
+// ── Inputs ──
 #[allow(non_snake_case)] pub fn parse_S(_: &str, v: &str) -> Result<S, String> { Ok(intern(v)) }
 pub fn parse_f64(k: &str, v: &str) -> Result<f64, String> { v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(format!("input {k} got {v:?}, not a number")) }
 pub fn parse_bool(k: &str, v: &str) -> Result<bool, String> { match v { "true" => Ok(true), "false" => Ok(false), _ => Err(format!("input {k} is true or false: {v:?}")) } }
 
-// ── 실행 ──
-/// 변환된 스크립트 하나.
+// ── Running ──
+/// One converted script.
 pub trait Script {
     fn plots(&self) -> &'static [S];
-    /// 닫힌 봉 하나 → plots 순서의 값.
+    /// One closed bar → values in the order of plots.
     fn bar(&mut self, b: Bar, out: &mut Vec<f64>);
     fn broker(&self) -> &crate::broker::Broker;
 }
@@ -417,7 +417,7 @@ pub fn go<A: Script>(s: &mut A, done: usize, bars: &[Bar], out: &mut Vec<f64>) -
     out.reserve(bars.len() * s.plots().len());
     caught(&at, || { for b in bars { s.bar(*b, out); at.set(at.get() + 1) } Ok(()) })
 }
-/// 봉을 다 돌린다. 스크립트가 멈추면(배열 밖 등) 그 까닭.
+/// Runs all the bars. When the script stops (outside an array and the like), the reason.
 pub fn run<A: Script>(make: impl FnOnce() -> Result<A, String>, bars: &[Bar]) -> Result<(A, Vec<f64>), String> {
     sound(bars)?;
     let (mut s, mut out) = (start(make)?, vec![]);

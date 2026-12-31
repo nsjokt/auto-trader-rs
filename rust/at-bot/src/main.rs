@@ -1,14 +1,14 @@
-//! at-bot — 실행 파일(M89). 실거래소 주문 경로는 없다(paper 만).
-//!   at-bot replay --spec 명세.json --data 데이터루트 --start 초 --end 초 --out 거래.jsonl [--state 폴더]
-//!     --state = 폴더의 trades.db·paper_state.db 에서 이어받고 거기에 쓴다(Python 리플레이 작업 폴더의 data/ 와 같은 파일)
-//!     주식 전략 = 늘 새 지갑으로, --out = 지갑 파일(JSON). 명세에 pay_dividends 가 있어야 한다
-//! 출력 = 원장 거래 행(JSON 한 줄씩, 청산·진입·엔진·종목 순) + 마지막 줄 미청산 — scripts/m89/golden 과 같은 모양.
-//!   at-bot run --specs a.spec.json,b.spec.json …   (엔진 여럿 — 나머지 인자는 아래와 같음, --status 없음)
-//!   at-bot run --spec 명세.json --state 폴더 --owner 소유자 --store 시세저장소 --md http://marketdata:8090 [--status 파일]   (paper 상시 실행)
-//!     --direct true = 시세 서비스가 끊기면 거래소에서 직접(curl) · --cover 45 = 둘째 프로그램: 본 프로그램의 자리가 45초 비면 청산만 대신, 돌아오면 돌려준다(--owner 를 다르게)
-//!   at-bot desk --specs a.spec.json,… --state 폴더 --logs 폴더 --owner desk --md http://marketdata:8090 --duties tell,account,alive [--config config.yaml]   (알림·계좌 감시·생존 줄, at_runtime::desk. config = 뜰 때와 날마다 00:30 UTC 에 엔진 명세도 만든다)
-//!   at-bot spec --config config.yaml --data 데이터루트 --out 폴더 [--specs-only true]   (운영: 켜진 엔진마다 <엔진>.spec.json + 첫 지갑·꺼진 엔진 거두기·정지 표·배치 목록. true = 명세 파일만 — 지금 것과 견줄 때)
-//!   at-bot spec --config config.yaml --data 데이터루트 --strategy <id> --start 초 --end 초 --out 명세.json   (재생 명세 — 엔진이 여럿이면 배열)
+//! at-bot — the executable (M89). There is no path to a real order: paper only.
+//!   at-bot replay --spec spec.json --data <data root> --start <s> --end <s> --out trades.jsonl [--state <folder>]
+//!     --state = go on from the folder's trades.db and paper_state.db, and write to them
+//!     stock strategy = always a new wallet, --out = the wallet file (JSON). The spec must hold pay_dividends
+//! Output = the trade rows of the ledger (one JSON per line, ordered by close, entry, engine, symbol) + a last line with what is still open — the shape of tests/golden/m89/*.jsonl.
+//!   at-bot run --specs a.spec.json,b.spec.json …   (several engines — the other arguments as below, without --status)
+//!   at-bot run --spec spec.json --state <folder> --owner <owner> --store <price store> --md http://marketdata:8090 [--status <file>]   (runs all the time, paper)
+//!     --direct true = straight from the exchange (curl) while the market data service is away · --cover 45 = the second program: when a seat of the main one is empty for 45 seconds it only closes positions in its place, and gives the seat back when the main one returns (needs another --owner)
+//!   at-bot desk --specs a.spec.json,… --state <folder> --logs <folder> --owner desk --md http://marketdata:8090 --duties tell,account,alive [--config config.yaml]   (alerts, account watch, the line that says we are alive: at_runtime::desk. config = also makes the engine specs, at start and every day at 00:30 UTC)
+//!   at-bot spec --config config.yaml --data <data root> --out <folder> [--specs-only true]   (operation: <engine>.spec.json for every engine that is on + first wallets, clearing up engines that are off, pause table, roster. true = only the spec files, to compare with the present ones)
+//!   at-bot spec --config config.yaml --data <data root> --strategy <id> --start <s> --end <s> --out spec.json   (replay spec — an array when there are several engines)
 use at_engines::{build_live, build_replay, go_live, Daily};
 use at_runtime::desk::{self, Desk};
 use at_runtime::ledger::Ledger;
@@ -72,7 +72,7 @@ type OpenDaily = fn(&Value, &Path, Option<PathBuf>, bool) -> Result<Box<dyn Dail
 fn daily(v: &Value) -> Option<OpenDaily> { v["strategy"].as_str().and_then(at_engines::registry::find).and_then(|s| s.daily) }
 fn is_equity(v: &Value) -> bool { daily(v).is_some() }
 
-/// 주식 재생: 첫날 하루로 시작점을 찍고 끝까지. 하루 계산이라 이어 돌리기 없이 늘 처음부터.
+/// Stock replay: one first day sets the starting point, then to the end. It is one calculation a day, so there is no resuming: always from the beginning.
 fn replay_equity(a: &HashMap<String, String>, v: &Value, start: f64, end: f64) -> Result<(), String> {
     let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     if a.contains_key("state") { return Err("a stock replay always starts from the beginning, without --state".into()) }
@@ -88,8 +88,8 @@ fn replay_equity(a: &HashMap<String, String>, v: &Value, start: f64, end: f64) -
 
 fn ledger(dir: &str) -> Result<Ledger, String> { let d = PathBuf::from(dir); Ledger::open(&d.join("trades.db"), &d.join("paper_state.db")) }
 
-/// 상시 실행(live.rs). --specs a,b,… = 엔진마다 스레드 하나(하나가 죽으면 그 엔진만 1초 뒤 명세부터 다시), 상태 파일 = 명세 옆 <엔진>.status.json. --spec = 하나만.
-/// 엔진 하나: 가상 시계 = --sim-start·--sim-end(시세 = --data 과거 자료, 시험용), 아니면 --store·--md 로 라이브(paper).
+/// Runs all the time (live.rs). --specs a,b,… = one thread per engine (when one dies only that engine starts again, 1 second later, from its spec), status file = <engine>.status.json next to the spec. --spec = just one.
+/// One engine: a virtual clock with --sim-start and --sim-end (prices = past data under --data, for tests), else live (paper) with --store and --md.
 fn run(a: &HashMap<String, String>) -> Result<(), String> {
     live::catch_signals();
     let shared: OnceLock<Arc<Mutex<Limits>>> = OnceLock::new();
@@ -104,8 +104,8 @@ fn run(a: &HashMap<String, String>) -> Result<(), String> {
                 while !live::STOP.load(Ordering::SeqCst) {
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(&a, shared, &back))).unwrap_or_else(|_| Err("panic".into()));
                     if r.as_ref().is_err_and(|e| e == NO_COVER) { return }
-                    let Err(e) = r else { if a.contains_key("cover") { continue } return };      // 종료 신호 = 정상 · 둘째 프로그램은 자리를 돌려준 것이라 다시 기다린다
-                    let wait = if e.contains(UNSAVED) || e.contains(live::HANDOVER) { 90 } else { 1 };   // 저장이 안 되는 원장으로 되풀이하지 않는다. 그동안은 둘째 프로그램이 대신 감시(상태 "저장 실패" → 몇 초 안)
+                    let Err(e) = r else { if a.contains_key("cover") { continue } return };      // a stop signal is a normal end · the second program has given the seat back, so it waits again
+                    let wait = if e.contains(UNSAVED) || e.contains(live::HANDOVER) { 90 } else { 1 };   // do not keep retrying a ledger that cannot be saved to. Meanwhile the second program covers (status "save failed" → within seconds)
                     if e != last { eprintln!("error: {spec}: {e} — restarting this engine only"); last = e }
                     for _ in 0..wait { if !live::STOP.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_secs(1)) } }
                 }
@@ -118,33 +118,33 @@ fn run(a: &HashMap<String, String>) -> Result<(), String> {
 /// A stock strategy decides once a day, so there is no stop to cover — the second program skips its spec.
 const NO_COVER: &str = "engine with nothing to cover";
 
-/// 먼저 뜬 엔진의 한도를 모두가 같이 쓴다.
+/// Everyone shares the limits of the engine that started first.
 fn share(mine: &mut Arc<Mutex<Limits>>, all: &OnceLock<Arc<Mutex<Limits>>>) { *mine = all.get_or_init(|| mine.clone()).clone() }
 
-/// 주식 엔진: 봇이 일봉을 다 받고 "이 날까지"(<엔진>.ready.json)를 적으면 그 날까지 진행해 지갑 파일에 저장한다. 하루 한 번이라 그때만 자리(리스)를 쥔다 — 두 프로세스가 같은 날을 두 번 진행하지 않게.
+/// A stock engine: when the data service has all daily bars it writes "up to this day" (<engine>.ready.json); the engine goes on to that day and saves its wallet file. It runs once a day and takes the seat (lease) only then — so two processes never do the same day twice.
 fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), String> {
     let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     let open = daily(v).ok_or("not a once-a-day (stock) strategy")?;
     let (spec, dir, owner, name) = (PathBuf::from(get("spec")?), PathBuf::from(get("state")?), get("owner")?, str_of(v, "name")?);
     let (ready, status) = (PathBuf::from(spec.to_string_lossy().replace(".spec.json", ".ready.json")), a.get("status").map(PathBuf::from));
     let (mine, l) = (v["runtime"] == "rust", ledger(&get("state")?)?);
-    // 앞 상태 파일의 판단 시각만 잇는다 — 없거나 깨졌으면 '모름'(다음 판단 때 새로 적힌다)
+    // only the time of the last decision is taken from the old status file — missing or broken means unknown (the next decision writes it anew)
     let mut judged = a.get("status").and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["judged_at"].as_f64());
-    let (mut fault, mut said, mut retry, mut late) = (None::<String>, 0.0, 0.0, (String::new(), 10.0));      // late = (기다리는 날, 다음 간격 초)
-    let mut blind = None::<String>;      // 신호 파일을 못 읽는 동안의 까닭 — 읽히면 저절로 풀린다
-    let (mut done, mut brief, mut signal) = (String::new(), Value::Null, String::new());      // brief 가 비어 있음 = 지갑을 아직 못 읽음
+    let (mut fault, mut said, mut retry, mut late) = (None::<String>, 0.0, 0.0, (String::new(), 10.0));      // late = (the day waited for, the next pause in seconds)
+    let mut blind = None::<String>;      // why the signal file cannot be read at present — clears itself once it can
+    let (mut done, mut brief, mut signal) = (String::new(), Value::Null, String::new());      // an empty brief = the wallet has not been read yet
     while !live::STOP.load(Ordering::SeqCst) {
         if std::fs::read_to_string(&spec).map_err(|e| format!("spec {}: {e}", spec.display()))? != text { return Err("spec changed — starting again".into()) }
         let now = at_runtime::ledger::now_s();
-        if brief.is_null() && now - said >= 10.0 {      // 못 읽는 지갑을 다음 장 마감까지 '운영·$0' 으로 적지 않는다. 고쳐지면 저절로 풀린다
+        if brief.is_null() && now - said >= 10.0 {      // a wallet that cannot be read must not stand as "running, $0" until the next close. Clears itself once it is mended
             match open(v, &dir, None, false) {
                 Ok(e) => (done, fault, brief) = (e.last_done().unwrap_or("").to_string(), None, e.brief()),
                 Err(e) => { if fault.as_ref() != Some(&e) { eprintln!("error: {name}: {e}") } fault = Some(e) }
             }
         }
         let (sig, until) = match ready_until(&ready) { Ok(x) => { blind = None; x } Err(e) => { if blind.as_ref() != Some(&e) { eprintln!("error: {name}: {e}") } blind = Some(e); (signal.clone(), String::new()) } };
-        if sig != signal { (signal, retry, late.1) = (sig.clone(), 0.0, 10.0) }      // 봇이 일봉을 새로 받았다 — 늘어난 간격을 버리고 바로(봇은 90초만 기다린다)
-        let got = if mine && until > done && now >= retry { l.lease_acquire(&name, &owner, now, 600.0) } else { Ok(false) };          // 만료를 넉넉히: 여기서 도는 일은 1초도 안 걸린다
+        if sig != signal { (signal, retry, late.1) = (sig.clone(), 0.0, 10.0) }      // new daily bars are in — drop the longer pause and go at once (the sender waits only 90 seconds)
+        let got = if mine && until > done && now >= retry { l.lease_acquire(&name, &owner, now, 600.0) } else { Ok(false) };          // a generous expiry: the work here takes less than a second
         if let Err(e) = &got { fault = Some(format!("could not take the seat: {e}")); retry = now + 10.0; said = 0.0 }
         if got == Ok(true) {
             let r = open(v, &dir, None, false).and_then(|mut e| { let n = e.advance(&until)?; Ok((e, n)) });
@@ -152,9 +152,9 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
             match r {
                 Ok((e, n)) => {
                     for m in e.notes() { if let Err(x) = desk::alert(&dir, now, "error", m) { eprintln!("error: {x}") } }
-                    let (end, b) = (e.last_done().unwrap_or("").to_string(), e.brief());      // 자리를 내놓은 뒤에 — 일봉을 다시 읽는 동안 쥐고 있으면 이어받는 쪽이 그날을 놓친다
+                    let (end, b) = (e.last_done().unwrap_or("").to_string(), e.brief());      // after giving up the seat — holding it while the daily bars are read again would make the one taking over miss the day
                     if n > 0 { judged = Some(now); eprintln!("{name}: {n} days forward → {end}, total {}", b["value"]) }
-                    if end < until {                                                  // 밤·주말을 넘길 수 있다 → 로그는 날마다 한 번, 간격은 10초에서 5분까지 늘린다
+                    if end < until {                                                  // this can last over a night or a weekend → one log line a day, the pause grows from 10 seconds to 5 minutes
                         if late.0 != until { eprintln!("{name}: no daily bar up to {until} (record ends {end}) — looking again"); late = (until.clone(), 10.0) }
                         retry = now + late.1;
                         late.1 = f64::min(late.1 * 2.0, 300.0);
@@ -169,7 +169,7 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
             said = now;
             let s = json!({"engine": name, "owner": owner, "state": if mine { "running" } else { "resting" }, "now": now, "fault": fault.as_ref().or(blind.as_ref()), "entry_block": at_engines::drained(v).then_some(live::CLOSED), "engine_capital": brief["value"], "open": brief["holdings"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
                            "margin": null, "end": done, "until": until, "equity": true,
-                           "why": if mine { brief["why"].clone() } else { Value::Null }, "judged_at": if mine { judged } else { None }});      // 쉬는 엔진은 옛 판단을 새 시각으로 다시 내보내지 않는다
+                           "why": if mine { brief["why"].clone() } else { Value::Null }, "judged_at": if mine { judged } else { None }});      // a resting engine does not send out an old decision under a new time
             let tmp = p.with_extension("tmp");
             if let Err(e) = std::fs::write(&tmp, format!("{s}\n")).and_then(|_| std::fs::rename(&tmp, p)) { eprintln!("state file: {e}") }
         }
@@ -178,7 +178,7 @@ fn run_equity(a: &HashMap<String, String>, text: &str, v: &Value) -> Result<(), 
     Ok(())
 }
 
-/// 봇이 적은 '이 날까지'(원문, 날짜). 파일이 없으면 아직 신호가 없는 것(빈 글자), 못 읽거나 날짜가 없으면 오류 — 조용히 '할 일 없음'이 되면 그날을 거른다.
+/// The "up to this day" that was written (raw text, day). No file = no signal yet (empty text); unreadable or without a day = an error — taking it for "nothing to do" would skip the day.
 fn ready_until(p: &Path) -> Result<(String, String), String> {
     let sig = match std::fs::read_to_string(p) { Ok(s) => s, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()), Err(e) => return Err(format!("{}: {e}", p.display())) };
     let v: Value = serde_json::from_str(&sig).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -186,7 +186,7 @@ fn ready_until(p: &Path) -> Result<(String, String), String> {
     Ok((sig, until))
 }
 
-/// 엔진 하나를 끝날 때까지. shared = 같은 프로세스 엔진들이 나누는 계좌 한도.
+/// One engine until it ends. shared = the account limits the engines of one process share.
 fn run_one(a: &HashMap<String, String>, shared: &OnceLock<Arc<Mutex<Limits>>>, back: &Arc<AtomicU64>) -> Result<(), String> {
     let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     let num = |k: &str, d: f64| -> Result<f64, String> { a.get(k).map_or(Ok(d), |x| x.parse().map_err(|_| format!("--{k} is a number"))) };
@@ -198,7 +198,7 @@ fn run_one(a: &HashMap<String, String>, shared: &OnceLock<Arc<Mutex<Limits>>>, b
     }
     let str = |k: &str| spec[k].as_str().map(String::from).ok_or_else(|| format!("spec has no {k}"));
     let (dir, sim) = (get("state")?, a.contains_key("sim-start"));
-    let own = spec["state_dir"].as_str();                                    // 수동 모의 주문: 원장·지갑 파일이 따로(전략 자본·한도·성적과 안 섞인다)
+    let own = spec["state_dir"].as_str();                                    // manual paper orders: their own ledger and wallet files (kept apart from the strategies' capital, limits and results)
     let dir = own.map_or(dir.clone(), |d| PathBuf::from(&dir).join(d).to_string_lossy().into_owned());
     let db = PathBuf::from(&dir).join("trades.db");
     let (mut eng, mut cx) = if sim {
@@ -223,10 +223,10 @@ fn run_one(a: &HashMap<String, String>, shared: &OnceLock<Arc<Mutex<Limits>>>, b
     })
 }
 
-/// 엔진 명세를 만들 다음 때: 잘 됐으면 다음 00:30 UTC(새로 상장된 코인·바뀐 주문 규칙. 봉이 닫히는 정각을 피한다), 아니면 10분 뒤.
+/// When to make the engine specs next: after a success the next 00:30 UTC (new listings, changed order rules; keeps clear of the full hour, when bars close), else in 10 minutes.
 fn next_spec(now: f64, ok: bool) -> f64 { if ok { ((now - 1800.0) / 86400.0).floor() * 86400.0 + 86400.0 + 1800.0 } else { now + 600.0 } }
 
-/// 뜰 때와 날마다 명세를 다시 만든다 — 내용이 같으면 파일을 건드리지 않아 엔진이 다시 뜨지 않는다. 같은 오류는 한 번만 알린다.
+/// Makes the specs again at start and every day — the same content leaves the file alone, so the engine does not restart. The same error is told only once.
 fn keep_specs(config: String, state: String) {
     let a: HashMap<String, String> = [("out", format!("{state}/rust")), ("data", state.clone()), ("config", config)].map(|(k, v)| (k.to_string(), v)).into();
     let (mut at, mut last) = (0.0, String::new());
@@ -243,13 +243,13 @@ fn keep_specs(config: String, state: String) {
     }
 }
 
-/// 새로 더한 엔진의 명세는 keep_specs 가 이제 쓴다 — 기다리지 않으면 첫 읽기가 오류를 남기고 배포가 그것을 실패로 읽는다(12-27 Triple RSI). 시간이 지나도 없으면 그대로 가서 오류로 알린다.
+/// The spec of an engine just added is only now being written by keep_specs — without this wait the first read leaves an error and the deploy counts it as a failure (seen on 12-27). If it still is not there in time, go on and let the error be told.
 fn wait_files(l: &[PathBuf], s: f64) {
     let t = std::time::Instant::now();
     while !live::STOP.load(Ordering::SeqCst) && t.elapsed().as_secs_f64() < s && l.iter().any(|p| !p.exists()) { std::thread::sleep(std::time::Duration::from_millis(100)) }
 }
 
-/// 데스크(at_runtime::desk): 매매 밖의 일.
+/// The desk (at_runtime::desk): the work around trading.
 fn desk(a: &HashMap<String, String>) -> Result<(), String> {
     let get = |k: &str| a.get(k).cloned().ok_or_else(|| format!("--{k} is needed"));
     let list = |k: &str| -> Result<Vec<String>, String> { Ok(get(k)?.split(',').filter(|x| !x.is_empty()).map(String::from).collect()) };

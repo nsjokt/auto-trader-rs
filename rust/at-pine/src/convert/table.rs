@@ -1,6 +1,6 @@
-//! 내장 함수·변수 표: 이름 | 인자 | 결과 형 | Rust 식.
-//! 인자 = 이름[:형][=없을 때 식]. 형 = f 수(기본) · b · s · k(글자·수 상수) · a 배열 · A 수 배열. 식의 {이름} 자리에 인자가 들어가고 @T 는 부르는 자리마다 가지는 상태(ta::T).
-//! $c = &g.cx · $b = 봉 번호. 같은 이름이 여러 줄이면 인자가 맞는 첫 줄. 결과 형 e = 배열의 원소, a = 받은 배열의 형, 튜플은 fff.
+//! Table of built-in functions and variables: name | arguments | result type | Rust expression.
+//! Argument = name[:type][=expression when missing]. Type = f number (default) · b · s · k (text or number constant) · a array · A array of numbers. In the expression the argument goes to {name}, and @T is state each call site has of its own (ta::T).
+//! $c = &g.cx · $b = bar number. With several lines of the same name, the first whose arguments fit. Result type e = element of the array, a = type of the array received, a tuple is fff.
 pub const FNS: &str = "
 math.abs|number|f|({number}).abs()
 math.sign|number|i|sign({number})
@@ -182,7 +182,7 @@ strategy.opentrades.profit|trade_num|f|g.bk.trade(true, {trade_num}, |t| g.bk.pr
 strategy.default_entry_qty|fill_price|f|g.bk.default_entry_qty({fill_price})
 ";
 
-/// 주문 — 판단의 끝. 설명·알림 인자는 버린다(COMMENT). when 은 v5 까지.
+/// Orders — where decisions end. Description and alert arguments are dropped (COMMENT). `when` only up to v5.
 pub const ORDERS: &str = "
 strategy.entry|id:s direction:b qty=NAN limit=NAN stop=NAN oca_name:s=\"\" oca_type=0.0 comment:c alert_message:c disable_alert:c|entry({id}, {direction}, {qty}, {limit}, {stop}, {oca_name}, {oca_type})
 strategy.order|id:s direction:b qty=NAN limit=NAN stop=NAN oca_name:s=\"\" oca_type=0.0 comment:c alert_message:c disable_alert:c|order({id}, {direction}, {qty}, {limit}, {stop}, {oca_name}, {oca_type})
@@ -195,7 +195,7 @@ strategy.risk.allow_entry_in|value:s|allow_only({value})
 ";
 pub const COMMENT: [&str; 13] = ["comment", "alert_message", "disable_alert", "comment_profit", "comment_loss", "comment_trailing", "alert_profit", "alert_loss", "alert_trailing", "oca_name", "when", "alert", "freq"];
 
-/// 이름 = 형 | Rust 식 | k 봉 전의 식(없으면 봉마다 값을 쌓아 둔다).
+/// name = type | Rust expression | expression for k bars ago (without one, the value is stored bar by bar).
 pub const VARS: &str = "
 open=f|g.cx.b.o|g.cx.at({k}).o
 high=f|g.cx.b.h|g.cx.at({k}).h
@@ -292,12 +292,12 @@ ta.vwap=f|@Vwap.day(&g.cx, g.cx.b.hlc3())|
 ta.obv=f|@Obv.f(&g.cx)|
 ";
 
-/// 화면에만 쓰는 이름 — 버린다. 값이 판단으로 흘러들면 변환을 거부한다.
+/// Names used for the screen only — dropped. When their value flows into a decision, the conversion is refused.
 pub const DRAW_NS: [&str; 24] = ["label", "line", "box", "table", "linefill", "polyline", "color", "plot", "shape", "size", "location", "text", "xloc", "yloc", "extend", "position", "format", "font", "hline", "display", "scale", "log", "chart", "alert"];
 pub const DRAW_FN: [&str; 16] = ["plotcandle", "plotbar", "hline", "fill", "bgcolor", "barcolor", "alert", "color", "label", "line", "box", "table", "linefill", "polyline", "plotarrow", "max_bars_back"];
 pub const PLOTS: [&str; 4] = ["plot", "plotshape", "plotchar", "alertcondition"];
 pub const SCALARS: [&str; 5] = ["int", "float", "bool", "string", "color"];
-/// 있는 줄은 알지만 옮기지 않는 것과 까닭.
+/// What is known to exist but is not converted, with the reason.
 pub fn known_unsupported(n: &str) -> Option<&'static str> {
     Some(match n {
         "barstate.islast" | "barstate.islastconfirmedhistory" | "last_bar_index" | "last_bar_time" | "timenow" => "a value that knows the last bar or the present time in advance",

@@ -1,6 +1,6 @@
-//! paper 체결 — `exchanges/slippage.py` 이식. 운영 조립(`exchanges/paper.paper_wrappers`) =
+//! Paper fills — port of the old Python `exchanges/slippage.py`. As operation puts it together (`exchanges/paper.paper_wrappers`) =
 //! LatencyAwareSlippage(TimeBasedLiquidityModel(OrderBookSlippage(impact_extra_pct=0.0005))).
-//! 시각 = epoch 마이크로초(naive UTC — 리플레이 SimClock.utcnow). 지연 페널티 시드 = CRC32("심볼|시각 문자열|OrderSide.BUY").
+//! Time = epoch microseconds (naive UTC, the clock of the replay). Seed of the latency penalty = CRC32("symbol|time text|OrderSide.BUY").
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
@@ -26,7 +26,7 @@ pub struct FillResult {
 
 const EMPTY: FillResult = FillResult { avg_price: 0.0, filled_quote: 0.0, filled_base: 0.0, slippage_pct: 0.0, levels_consumed: 0, is_full_fill: false };
 
-/// 호가 중간값 — 첫 단 가격 기준(가격 ≤0 단이어도 그대로, Python OrderBook.mid).
+/// Mid price from the first level of each side (even when that price is ≤ 0, as in the Python OrderBook.mid).
 pub fn mid(bids: &[Level], asks: &[Level]) -> f64 {
     match (bids.first(), asks.first()) {
         (Some(b), Some(a)) => (b.price + a.price) / 2.0,
@@ -34,7 +34,7 @@ pub fn mid(bids: &[Level], asks: &[Level]) -> f64 {
     }
 }
 
-/// OrderBookSlippage.estimate_fill — 매수는 asks, 매도는 bids 를 앞에서부터 먹는다. 부족하면 levels[consumed-1] 가격 ± 안전 여유.
+/// OrderBookSlippage.estimate_fill — a buy eats the asks, a sell the bids, from the front. When they run out: price of levels[consumed-1] ± a safety buffer.
 pub fn orderbook_fill(bids: &[Level], asks: &[Level], side: Side, target: f64, impact_extra_pct: f64, max_safety_buffer_pct: f64) -> FillResult {
     if target <= 0.0 {
         return EMPTY;
@@ -60,7 +60,7 @@ pub fn orderbook_fill(bids: &[Level], asks: &[Level], side: Side, target: f64, i
     }
     let is_full = remaining <= 1e-9;
     if !is_full && consumed > 0 {
-        let last = levels[consumed - 1].price;           // Python 그대로: 건너뛴 단이 있으면 실제 마지막 체결 단이 아닐 수 있다
+        let last = levels[consumed - 1].price;           // as in Python: when levels were skipped this may not be the level really filled last
         let synth = if side == Side::Buy { last * (1.0 + max_safety_buffer_pct) } else { last * (1.0 - max_safety_buffer_pct) };
         tq += remaining;
         tb += if synth > 0.0 { remaining / synth } else { 0.0 };
@@ -79,15 +79,15 @@ pub fn orderbook_fill(bids: &[Level], asks: &[Level], side: Side, target: f64, i
 const KST_HOURLY: [f64; 24] = [0.6, 0.55, 0.55, 0.6, 0.55, 0.55, 0.6, 0.7, 0.85, 1.0, 1.05, 1.0, 0.9, 0.85, 0.9, 1.0, 1.1, 1.15, 1.15, 1.2, 1.25, 1.3, 1.3, 1.2];
 const WEEKEND: f64 = 0.7;
 
-/// 시간대 유동성 배수(KST 시각·주말). ts_us = naive UTC epoch 마이크로초.
+/// How much liquidity there is at this time (hour in KST, weekend). ts_us = naive UTC epoch microseconds.
 pub fn kst_liquidity_multiplier(ts_us: i64) -> f64 {
     let s = ts_us.div_euclid(1_000_000) + 9 * 3600;
     let (days, sec) = (s.div_euclid(86400), s.rem_euclid(86400));
     let base = KST_HOURLY[(sec / 3600) as usize];
-    if (days + 3).rem_euclid(7) >= 5 { base * WEEKEND } else { base }   // 1970-01-01 = 목요일(월=0)
+    if (days + 3).rem_euclid(7) >= 5 { base * WEEKEND } else { base }   // 1970-01-01 was a Thursday (Monday = 0)
 }
 
-/// TimeBasedLiquidityModel — 호가 수량에 배수를 곱한 뒤 base(OrderBookSlippage) 체결.
+/// TimeBasedLiquidityModel — sizes of the order book times the multiplier, then the base fill (OrderBookSlippage).
 pub fn time_based_fill(bids: &[Level], asks: &[Level], ts_us: i64, side: Side, target: f64, impact_extra_pct: f64, max_safety_buffer_pct: f64) -> FillResult {
     let k = kst_liquidity_multiplier(ts_us);
     let sc = |v: &[Level]| v.iter().map(|l| Level { price: l.price, size: l.size * k }).collect::<Vec<_>>();
@@ -105,11 +105,11 @@ fn crc32(b: &[u8]) -> u32 {
     !c
 }
 
-/// Python str(naive datetime): "YYYY-MM-DD HH:MM:SS" + 마이크로초가 있으면 ".ffffff".
+/// Python str(naive datetime): "YYYY-MM-DD HH:MM:SS", plus ".ffffff" when there are microseconds.
 pub fn py_naive_str(ts_us: i64) -> String {
     let (s, us) = (ts_us.div_euclid(1_000_000), ts_us.rem_euclid(1_000_000));
     let (days, sec) = (s.div_euclid(86400), s.rem_euclid(86400));
-    // 날짜 = Howard Hinnant civil_from_days
+    // date = Howard Hinnant's civil_from_days
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -123,14 +123,14 @@ pub fn py_naive_str(ts_us: i64) -> String {
     if us != 0 { format!("{base}.{us:06}") } else { base }
 }
 
-/// LatencyAwareSlippage 페널티(비율). 같은 (심볼, 시각, 방향) = 같은 값.
+/// Penalty of LatencyAwareSlippage (a ratio). Same (symbol, time, side) = same value.
 pub fn latency_penalty(symbol: &str, ts_us: i64, side: Side, mean_bps: f64, jitter_bps: f64) -> f64 {
     let key = format!("{symbol}|{}|{}", py_naive_str(ts_us), if side == Side::Buy { "OrderSide.BUY" } else { "OrderSide.SELL" });
     let h = crc32(key.as_bytes()) as f64 / 4_294_967_296.0;
     (mean_bps + (h * 2.0 - 1.0) * jitter_bps).max(0.0) / 10000.0
 }
 
-/// 운영 paper 체결 = 지연(시간대(호가, 충격 0.0005)).
+/// The paper fill of operation = latency(time of day(order book, impact 0.0005)).
 pub fn paper_fill(symbol: &str, bids: &[Level], asks: &[Level], ts_us: i64, side: Side, target: f64, mean_bps: f64, jitter_bps: f64) -> FillResult {
     let f = time_based_fill(bids, asks, ts_us, side, target, 0.0005, 0.005);
     if f.avg_price <= 0.0 || mean_bps <= 0.0 {

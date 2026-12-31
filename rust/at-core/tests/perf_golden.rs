@@ -1,5 +1,5 @@
-//! 함수 골든: Python core/perf_metrics.from_run 이 낸 사례(tests/golden/m89/fn/perf.json)와 같은 지표.
-//! 같음 = 정수·None·오류는 정확히, 실수는 |차| ≤ 1e-10 × max(1, |기댓값|)(연환산이 수만 % 가 되는 짧은 기간 사례 때문에 상대).
+//! Function golden: the same metrics as the cases made by Python core/perf_metrics.from_run (tests/golden/m89/fn/perf.json).
+//! Same = integers, None and errors exactly, floats |difference| ≤ 1e-10 × max(1, |expected|) (relative because of the short periods that annualise to tens of thousands of %).
 use at_core::perf::{from_run, PerfError};
 use serde_json::Value;
 

@@ -1,5 +1,5 @@
-//! 나무 → 형이 붙은 문장. 식마다 Rust 글과 함께 읽는 변수·과거·부르는 함수·바꾸는 것을 모아 emit 이 판단에 닿는 것만 고른다.
-//! 모르는 이름은 여기서 바로 거부한다. 아는데 못 옮기는 것은 bad 로 표시해 두고, 판단에 닿을 때만 거부가 된다.
+//! Tree → typed statements. For each expression it collects the Rust text together with the variables read, the past, the functions called and what is changed, so that emit picks only what reaches a decision.
+//! An unknown name is refused right here. What is known but cannot be converted is marked in bad, and becomes a refusal only when it reaches a decision.
 use super::parse::{Ex, Mode, Param, Sk, St, Tr, X};
 use super::{table, Fail};
 use std::collections::{HashMap, HashSet};
@@ -8,14 +8,14 @@ use std::sync::LazyLock;
 type R<A> = Result<A, Fail>;
 const NO_BOOL_NA: &str = "a bool of v6 has no na";
 #[derive(Clone, Debug, PartialEq)]
-pub enum Ty { Na, Bool, Int, Float, Str, Enum(String), Arr(Box<Ty>), Map(Box<Ty>, Box<Ty>), Obj(usize), Tup(Vec<Ty>), Void, /** 그림·못 옮긴 것 — 까닭은 bad 에 */ No }
+pub enum Ty { Na, Bool, Int, Float, Str, Enum(String), Arr(Box<Ty>), Map(Box<Ty>, Box<Ty>), Obj(usize), Tup(Vec<Ty>), Void, /** a drawing, or something not converted — the reason is in bad */ No }
 use Ty::*;
 impl Ty {
     pub fn num(&self) -> bool { matches!(self, Int | Float | Na) }
     fn shared(&self) -> bool { matches!(self, Arr(_) | Map(..) | Obj(_)) }
     fn has_no(&self) -> bool { match self { No => true, Arr(a) => a.has_no(), Map(k, a) => k.has_no() || a.has_no(), Tup(v) => v.iter().any(Ty::has_no), _ => false } }
 }
-/// 식이나 문이 기대는 것.
+/// What an expression or statement depends on.
 #[derive(Clone, Debug, Default)]
 pub struct Deps { pub reads: Vec<usize>, pub hist: Vec<usize>, pub calls: Vec<usize>, pub secs: Vec<usize>, pub writes: Vec<usize>, pub muts: Vec<usize>, pub state: Vec<(String, String)>, pub bad: Option<Fail> }
 impl Deps {
@@ -26,11 +26,11 @@ impl Deps {
     }
 }
 #[derive(Clone, Debug)]
-pub struct Exp { pub ty: Ty, pub code: String, pub d: Deps, /** 배열·맵이 나눠 가진 변수 */ pub refs: Vec<usize>, pub konst: bool, slice: bool }
-/// 코드 안에서 함수 부르기·객체 만들기가 들어갈 자리(필요한 인자만 emit 이 채운다).
+pub struct Exp { pub ty: Ty, pub code: String, pub d: Deps, /** variables that share the array or map */ pub refs: Vec<usize>, pub konst: bool, slice: bool }
+/// The place in the code where a function call or a new object goes (emit fills in only the arguments needed).
 pub fn hole(k: usize) -> String { format!("\u{1}{k}\u{2}") }
 
-pub struct Var { pub name: String, pub ty: Ty, pub place: String, pub h: String, pub root: usize, pub konst: Option<Exp>, in_loop: bool, pub why: Option<Fail>, pub owner: usize, /** 인자·필드면 그 대상 */ pub param: Option<usize>, pub field: bool, /** var 로 선언 */ kept: bool }
+pub struct Var { pub name: String, pub ty: Ty, pub place: String, pub h: String, pub root: usize, pub konst: Option<Exp>, in_loop: bool, pub why: Option<Fail>, pub owner: usize, /** for an argument or field, what it belongs to */ pub param: Option<usize>, pub field: bool, /** declared with var */ kept: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum First { No, Let, Keep }
 #[derive(Debug)]
@@ -39,9 +39,9 @@ pub enum Kind { Set(usize, Exp, First), Pull(Vec<Option<usize>>, Exp, bool), Do(
 pub struct Stm { pub id: usize, pub k: Kind }
 #[derive(Clone, Debug, Default)]
 pub struct Info { pub line: u32, pub d: Deps, pub writes: Vec<usize>, pub parent: Option<usize>, pub owner: usize, pub of_loop: Option<usize> }
-/// 함수 한 벌(인자 형마다) 또는 사용자 형. 0 = 본문.
-pub struct Fun { pub name: String, pub obj: bool, pub params: Vec<usize>, pub body: Vec<Stm>, pub ret: Option<usize>, key: Vec<Ty>, stateful: bool, /** 바깥 var 의 과거를 본다 */ pub looks: bool }
-pub struct Call { pub fun: usize, pub args: Vec<Option<Exp>>, pub stm: usize, pub used: bool, pub within: Option<(usize, usize)>, pub lost: bool, /** 삼항·and 의 갈래에 적은 부름 */ pub lazy: bool, /** 함수 안에서 늘 지나는 자리의 부름 */ pub plain: bool }
+/// One version of a function (per argument types) or a user type. 0 = the body.
+pub struct Fun { pub name: String, pub obj: bool, pub params: Vec<usize>, pub body: Vec<Stm>, pub ret: Option<usize>, key: Vec<Ty>, stateful: bool, /** looks at the past of an outer var */ pub looks: bool }
+pub struct Call { pub fun: usize, pub args: Vec<Option<Exp>>, pub stm: usize, pub used: bool, pub within: Option<(usize, usize)>, pub lost: bool, /** a call written in a branch of ?: or and */ pub lazy: bool, /** a call at a place the function always passes */ pub plain: bool }
 pub struct Input { pub name: String, pub ty: &'static str, pub def: String }
 pub struct Low {
     pub version: u32, pub strategy: bool, pub conf: Vec<(String, String)>, pub vars: Vec<Var>, pub infos: Vec<Info>, pub funs: Vec<Fun>, pub calls: Vec<Call>, pub inputs: Vec<Input>,
@@ -72,7 +72,7 @@ static VARS: LazyLock<HashMap<&'static str, (char, &'static str, &'static str)>>
 const DRAWN: &str = "the value of a dropped drawing, color or alert is used in the decision";
 const STRATEGY: [&str; 33] = ["title", "shorttitle", "overlay", "format", "precision", "scale", "pyramiding", "calc_on_order_fills", "calc_on_every_tick", "max_bars_back", "backtest_fill_limits_assumption", "default_qty_type", "default_qty_value", "initial_capital", "currency", "slippage", "commission_type", "commission_value", "process_orders_on_close", "close_entries_rule", "margin_long", "margin_short", "explicit_plot_zorder", "max_lines_count", "max_labels_count", "max_boxes_count", "calc_bars_count", "risk_free_rate", "use_bar_magnifier", "fill_orders_on_standard_ohlc", "max_polylines_count", "dynamic_requests", "behind_chart"];
 
-// ── 나무 훑기 ──
+// ── Walking the tree ──
 fn each<'a>(b: &'a [St], f: &mut dyn FnMut(&'a X), s: &mut dyn FnMut(&'a St)) {
     for t in b {
         s(t);
@@ -112,7 +112,7 @@ pub fn lower(tree: Vec<St>, version: u32) -> R<Low> {
         defs: HashMap::new(), enums: HashMap::new(), types: HashMap::new(), fields: vec![vec![]], scopes: vec![HashMap::new()], outs: vec![vec![]], parents: vec![], loops: vec![], cur: 0, owner: 0, n: 0, lazy: false, assigned: HashSet::new(), heavy: HashSet::new(), hint: None, line: 0, base_loop: 0, depth0: 1, series: HashMap::new(), busy: vec![], declared: false };
     l.var("broker", Void, 0);
     each(&tree, &mut |_| {}, &mut |s| if let Sk::Assign { to, .. } = &s.k { if let Ex::Name(n) = &to.e { l.assigned.insert(n.clone()); } });
-    // request.security 를 품은 함수는 부르는 자리에 풀어 쓴다
+    // a function with request.security in it is written out at the place of the call
     loop {
         let mut more = vec![];
         for s in &tree {
@@ -142,14 +142,14 @@ pub fn lower(tree: Vec<St>, version: u32) -> R<Low> {
         }
     }
     if !l.declared { return Err(Fail::new(1, "no indicator() or strategy() (libraries are not converted)")) }
-    // 안 부른 함수 안의 모르는 이름도 막는다
+    // an unknown name inside a function that is never called is refused too
     for (name, v) in l.defs.clone() { for (k, params, body, _) in v { if l.funs.iter().all(|f| f.name != format!("{name}_{k}")) && !l.heavy.contains(&name) { l.names(&name, &params, &body)? } } }
     let b = l.outs.pop().expect("body");
     l.funs[0].body.extend(b);
     Ok(l)
 }
 
-/// 글 상수의 Rust 표기({:?}) → 원래 글.
+/// The Rust spelling ({:?}) of a text constant → the original text.
 fn text(code: &str) -> String {
     let (mut out, mut c) = (String::new(), code.trim_start_matches('"').strip_suffix('"').unwrap_or(code).chars());
     while let Some(x) = c.next() {
@@ -158,18 +158,18 @@ fn text(code: &str) -> String {
     }
     out
 }
-/// 과거를 볼 봉 수를 구하다 함수를 부르면 먼저 구해 둔다(g 를 두 번 빌리지 않게).
+/// When finding how many bars to look back calls a function, it is found first (so that g is not borrowed twice).
 fn early(k: &str, f: impl Fn(&str) -> String) -> String { if k.contains('\u{1}') || k.contains("self.") { format!("{{ let k_ = {k}; {} }}", f("k_")) } else { f(k) } }
 
 impl Low {
-    // ── 이름·변수 ──
+    // ── Names and variables ──
     fn id(&mut self) -> usize { self.n += 1; self.n }
     fn var(&mut self, name: &str, ty: Ty, owner: usize) -> usize {
         let k = self.vars.len();
         self.vars.push(Var { name: name.into(), ty, place: format!("{name}_{k}"), h: String::new(), root: k, konst: None, in_loop: self.loops.len() > self.base_loop, why: None, owner, param: None, field: false, kept: false });
         k
     }
-    /// 지금 자리에 이름을 선언한다.
+    /// Declares a name at the present place.
     fn declare(&mut self, name: &str, ty: Ty, first: First) -> usize {
         let top = self.owner == 0 && self.outs.len() == self.depth0;
         let k = self.var(name, ty, self.owner);
@@ -195,7 +195,7 @@ impl Low {
         })
     }
 
-    // ── 식 만들기 ──
+    // ── Making expressions ──
     fn e(&self, ty: Ty, code: impl Into<String>) -> Exp { Exp { ty, code: code.into(), d: Deps::default(), refs: vec![], konst: false, slice: false } }
     fn k(&self, ty: Ty, code: impl Into<String>) -> Exp { Exp { konst: true, ..self.e(ty, code) } }
     fn bad(&self, why: impl Into<String>) -> Exp { let mut e = self.e(No, "()"); e.d.bad = Some(Fail::new(self.line, why)); e }
@@ -207,7 +207,7 @@ impl Low {
         if e.ty == No && e.d.bad.is_none() { e.d.bad = Some(Fail::new(self.line, "the types do not fit")) }
         e
     }
-    /// 못 옮긴 것: 인자의 효과는 잃어버린다고 적는다.
+    /// Something that could not be converted: notes that the effects of the arguments are lost.
     fn lose(&mut self, of: &[Exp], why: &str) -> Exp { for e in of { for c in e.d.calls.clone() { self.calls[c].lost = true } } let mut b = self.bad(why); for e in of { b.d.muts.extend(&e.d.muts); b.d.writes.extend(&e.d.writes) } b }
     fn cast(&self, e: Exp, to: &Ty) -> Exp {
         if e.ty == *to || e.ty == No { return e }
@@ -222,7 +222,7 @@ impl Low {
             _ => { let why = format!("the types do not fit: {:?} expected, found {:?}", to, e.ty); let e = self.mark(e, why); Exp { ty: No, ..e } }
         }
     }
-    /// 두 갈래의 형을 하나로.
+    /// One type for two branches.
     fn both(a: &Ty, b: &Ty) -> Ty {
         match (a, b) {
             (Na, x) | (x, Na) => x.clone(), (No, _) | (_, No) => No, (Float, Int) | (Int, Float) => Float,
@@ -246,7 +246,7 @@ impl Low {
         e
     }
 
-    // ── 문 ──
+    // ── Statements ──
     fn open(&mut self, line: u32) -> usize {
         self.line = line;
         self.infos.push(Info { line, parent: self.parents.last().copied(), owner: self.owner, ..Info::default() });
@@ -266,7 +266,7 @@ impl Low {
         for m in i.d.muts.clone() { self.muts.push((m, id)) }
         self.outs.last_mut().expect("slot").push(Stm { id, k });
     }
-    /// 갈래 하나: 새 범위에서 문들을 낮춘다.
+    /// One branch: lowers its statements in a new scope.
     fn block(&mut self, parent: usize, b: &[St], to: Option<usize>, pre: impl FnOnce(&mut Self) -> R<()>) -> R<Vec<Stm>> {
         self.parents.push(parent);
         self.scopes.push(HashMap::new());
@@ -277,7 +277,7 @@ impl Low {
         self.parents.pop();
         Ok(self.outs.pop().expect("slot"))
     }
-    /// 마지막 문의 값을 to 에 넣으며.
+    /// Puts the value of the last statement into `to`.
     fn body(&mut self, b: &[St], to: Option<usize>) -> R<()> {
         let Some((last, rest)) = b.split_last() else { return Ok(()) };
         for s in rest { self.stmt(s)? }
@@ -292,7 +292,7 @@ impl Low {
         Ok(())
     }
     fn give(&mut self, line: u32, name: &str, t: usize) { let id = self.open(line); let v = self.find(name).expect("just declared"); let e = self.read(v); self.set(id, t, e, First::No) }
-    /// t ← e. t 의 형이 아직 없으면 여기서 정한다.
+    /// t ← e. If t has no type yet it gets one here.
     fn set(&mut self, id: usize, t: usize, mut e: Exp, first: First) {
         if e.ty == Void { let code = std::mem::take(&mut e.code); if self.vars[t].ty == Na { self.vars[t].ty = Void } return self.act(id, Exp { code, ..e }) }
         let now = self.vars[t].ty.clone();
@@ -305,11 +305,11 @@ impl Low {
         let e = if e.slice { self.mark(e, "the result of array.slice is kept in a variable (it shares its elements with the original)") } else { e };
         self.close(id, Kind::Set(t, e, first));
     }
-    /// 값을 안 쓰는 문.
+    /// A statement whose value is not used.
     fn act(&mut self, id: usize, mut e: Exp) {
          if let Some(k) = e.code.strip_prefix('\u{1}').and_then(|c| c.strip_suffix('\u{2}')).and_then(|c| c.parse::<usize>().ok()) {
             self.calls[k].used = false;
-            // 그림을 돌려주는 함수라도 안에서 하는 일은 옮길 수 있다 — 돌려준 값만 버린다
+            // a function that returns a drawing can still be converted for what it does inside — only the value it returns is dropped
             let f = &self.funs[self.calls[k].fun];
             if e.ty == No && !(f.stateful && self.loops.len() > self.base_loop) { e.d.bad = None }
         }
@@ -324,7 +324,7 @@ impl Low {
                 if let Ex::Block(b) = &val.e {
                     if first == First::Keep { return Err(Fail::new(s.line, "the first value of a var is an if, switch or for")) }
                     let id = self.open(s.line);
-                    // 갈래 안에서는 아직 안 보이는 이름이다
+                    // inside the branches this name cannot be seen yet
                     let t = self.declare(name, ty, First::Let);
                     let hid = self.scopes.last_mut().expect("scope").remove(name);
                     let e = self.k(Na, "Na::na()");
@@ -487,7 +487,7 @@ impl Low {
         Ok(())
     }
 
-    // ── 식 ──
+    // ── Expressions ──
     fn expr(&mut self, x: &X) -> R<Exp> {
         let old = std::mem::replace(&mut self.line, x.line);
         let r = self.expr_(x);
@@ -546,7 +546,7 @@ impl Low {
             Ex::Block(_) => return Err(Fail::new(x.line, "the value of an if, switch or for in this place")),
         })
     }
-    /// 늘 계산되지는 않는 자리의 식.
+    /// An expression at a place that is not always computed.
     fn later(&mut self, x: &X) -> R<Exp> { let was = std::mem::replace(&mut self.lazy, true); let e = self.expr(x); self.lazy = was; e }
     fn binary(&mut self, op: &str, a: Exp, b: Exp) -> Exp {
         if a.ty == No || b.ty == No { let e = self.mix(No, "()".into(), &[&a, &b]); return self.mark(e, DRAWN) }
@@ -555,7 +555,7 @@ impl Low {
         match op {
             "and" | "or" => {
                 let (a, b) = (self.cast(a, &Bool), self.cast(b, &Bool));
-                // v5 는 양쪽을 늘 계산하고 v6 는 왼쪽에서 정해지면 오른쪽을 안 부른다
+                // v5 always computes both sides, v6 does not call the right one when the left one settles it
                 let o = match (op, self.version) { ("and", 6) => "&&", ("or", 6) => "||", ("and", _) => "&", _ => "|" };
                 self.mix(if a.ty == No || b.ty == No { No } else { Bool }, format!("({} {o} {})", a.code, b.code), &[&a, &b])
             }
@@ -585,20 +585,20 @@ impl Low {
     }
     fn field(&self, t: usize, f: &str) -> Option<usize> { self.funs[t].params.iter().copied().find(|v| self.vars[*v].name == f) }
 
-    /// 함수 안에서 보는 바깥 var 의 [k] = 이 자리의 함수가 k 번 전에 불린 봉의 값(TV 순이익 두 개로 확인). 지금 봉에서 몇 봉 전인지로 바꾼다.
-    /// close[k] 나 var 가 아닌 바깥 값은 차트의 k 봉 전이다(Pine 설명서의 f2() => close[1]).
+    /// Inside a function, [k] of an outer var = the value on the bar where the function of this site was called k times ago (confirmed by two TV net profits). Turned into how many bars back that is.
+    /// close[k], or an outer value that is not a var, is k bars back on the chart (f2() => close[1] in the Pine manual).
     fn back(&mut self, e: &mut Exp, k: &str) -> String {
         if self.owner == 0 { return k.into() }
         self.funs[self.owner].looks = true;
         e.d.state.push(("seen".into(), "Seen".into()));
         format!("self.seen.back(g.cx.bar_index, {k})")
     }
-    /// 상수도 과거가 없는 봉에서는 na 다.
+    /// A constant is na too on bars that have no past.
     fn past_of_const(&self, x: Exp, k: &Exp) -> Exp {
         if !matches!(x.ty, Int | Float) || k.konst && k.code.parse() == Ok(0.0) { return x }
         self.mix(x.ty.clone(), format!("(if lt(g.cx.bar_index, {}) {{ NAN }} else {{ {} }})", num(k), num(&x)), &[&x, k])
     }
-    /// 이름 붙은 값의 k 봉 전.
+    /// The value of a name k bars ago.
     fn past_of(&mut self, v: usize, k: &Exp) -> R<Exp> {
         let kc = num(k);
         if self.vars[v].konst.is_some() { let e = self.read(v); return Ok(self.past_of_const(e, k)) }
@@ -612,7 +612,7 @@ impl Low {
         self.funs[self.owner].stateful |= self.vars[v].owner == self.owner && self.owner != 0;
         Ok(e)
     }
-    /// a[k] — k 봉 전의 값.
+    /// a[k] — the value k bars ago.
     fn past(&mut self, a: &X, k: &X) -> R<Exp> {
         let k = self.expr(k)?;
         let k = self.cast(k, &Int);
@@ -632,7 +632,7 @@ impl Low {
             _ => None,
         };
         if let Some(v) = v { return self.past_of(v, &k) }
-        // 삼항의 갈래나 v6 and·or 의 오른쪽에 적었어도 식의 과거는 봉마다 쌓인다 — 이 문 앞에서 늘 계산해 이름을 붙인다
+        // even in a branch of ?: or on the right of and/or in v6, the past of an expression piles up on every bar — always computed before this statement and given a name
         if self.lazy && self.loops.len() == self.base_loop {
             let cur = self.cur;
             let id = self.open(self.line);
@@ -657,7 +657,7 @@ impl Low {
         e.code = format!("{{ let x_ = {}; let k_ = {kc}; {s}.step(g.cx.bar_index, x_, k_) }}", x.code);
         Ok(e)
     }
-    /// 봉마다 값을 쌓아 두는 내장 변수(position_size[1] 등) — 본문 맨 앞에서 늘 계산한다.
+    /// Built-in variables stored bar by bar (position_size[1] and the like) — always computed at the top of the body.
     fn series(&mut self, n: &str, e: Exp) -> usize {
         if let Some(v) = self.series.get(n) { return *v }
         let name = n.replace('.', "_");
@@ -688,13 +688,13 @@ impl Low {
         Err(Fail::new(self.line, format!("unknown name {n}")))
     }
 
-    // ── 함수 부르기 ──
+    // ── Calling functions ──
     fn call(&mut self, f: &X, generic: &[Tr], args: &[(Option<String>, X)]) -> R<Exp> {
         let hint = self.hint.take();
         if let Ex::Attr(o, m) = &f.e {
             let var = root(o).and_then(|r| self.find(r));
             let full = dotted(f);
-            // 변수의 메서드 — 이름이 그림·이름공간과 같은 변수(line = line.new())는 이름공간이 먼저
+            // a method of a variable — when a variable is named like a drawing or a namespace (line = line.new()), the namespace comes first
             let ns = full.as_deref().is_some_and(|n| matches!(o.e, Ex::Name(_)) && (FNS.contains_key(n) || table::known_unsupported(n).is_some() || n.split_once('.').is_some_and(|(a, _)| table::DRAW_NS.contains(&a) && var.is_some_and(|v| self.vars[v].ty.has_no()))));
             if var.is_some() && !ns || root(o).is_none() { return self.method(o, m, args) }
             if let Some((t, m)) = full.as_deref().and_then(|n| n.split_once('.')) { if let Some(k) = self.types.get(t).copied() { return self.make(k, m, args) } }
@@ -760,13 +760,13 @@ impl Low {
             if !name.starts_with("color") { self.drops.push((name, self.line)) }
             return Ok(self.lose(&a, DRAWN));
         }
-        // 부르는 것만으로 결과가 달라지는 것은 값을 안 써도 버리지 못한다
+        // what changes the result just by being called cannot be dropped, even when its value is not used
         if let Some(why) = table::known_unsupported(&name).filter(|_| name.starts_with("strategy.risk.") || name.starts_with("array.")) { return Err(Fail::new(self.line, format!("{name}: {why}"))) }
         if let Some(why) = table::known_unsupported(&name) { return Ok(self.lose(&a, &format!("{name}: {why}"))) }
         Err(Fail::new(self.line, format!("unknown function {name}")))
     }
     fn args(&mut self, args: &[(Option<String>, X)]) -> R<Vec<(Option<String>, Exp)>> { args.iter().map(|(k, x)| Ok((k.clone(), self.expr(x)?))).collect() }
-    /// 표에 있는 함수.
+    /// A function of the table.
     fn table(&mut self, name: &str, sigs: &[Sig], args: Vec<(Option<String>, Exp)>) -> R<Exp> {
         let v6 = self.version >= 6;
         let fits = |t: &Ty, c: char, el: &Ty| matches!(t, No | Na) || match c { 'f' => t.num(), 'b' => *t == Bool || !v6 && t.num(), 's' | 'k' => *t == Str, 'a' => matches!(t, Arr(_)), 'A' => matches!(t, Arr(a) if a.num() || **a == No), 'B' => matches!(t, Arr(a) if **a == Bool), 'S' => matches!(t, Arr(a) if **a == Str), 'e' => t == el || t.num() && el.num() || *el == No, _ => true };
@@ -780,7 +780,7 @@ impl Low {
                 got[p] = Some(e);
             }
             let el = match got.first().and_then(|g| g.map(|e| &e.ty)) { Some(Arr(a)) => (**a).clone(), _ => No };
-            // 버리는 글 자리에 온 bool·수는 v5 의 when(조건)이다 — 버리면 봉마다 주문이 난다
+            // a bool or number in a place for text that is dropped is `when` (a condition) of v5 — dropped, it would order on every bar
             ok = ok && s.params.iter().zip(&got).all(|((n, c, d), g)| match g { Some(e) if *c == 'c' && n != "disable_alert" => matches!(e.ty, Str | Na | No), Some(e) => fits(&e.ty, *c, &el), None => d.is_some() || *c == 'c' });
             if !ok { continue }
             let mut a = vec![];
@@ -810,7 +810,7 @@ impl Low {
         if s.code.contains("g.bk") { e.d.reads.push(BK) }
         // only formats like "#.##"
         if let Some(x) = used.iter().find(|x| x.1 == 'k') { let f = x.2.code.trim_matches('"'); if !x.2.konst || f.is_empty() || !f.chars().all(|c| "#0.".contains(c)) { return self.mark(e, "text formatting") } }
-        // 상태
+        // state
         let (mut code, mut from) = (s.code.clone(), 0);
         while let Some(p) = code[from..].find('@') {
             let p = p + from;
@@ -820,7 +820,7 @@ impl Low {
             from = p + st.len();
         }
         code = code.replace("$c", "&g.cx").replace("$b", "g.cx.bar_index").replace("$n", &self.infos.len().to_string()).replace("$6", if self.version >= 6 { "true" } else { "false" });
-        // 인자 안에서 함수를 부르거나 두 번 쓰이면 먼저 계산해 둔다
+        // when an argument calls a function or is used twice, it is computed first
         let lift = used.iter().any(|x| x.2.code.contains('\u{1}') || x.2.code.contains("self.") && s.code.contains("{source}[")) || used.iter().any(|x| x.2.code.len() > 24 && code.matches(&format!("{{{}}}", x.0)).count() > 1);
         let mut pre = String::new();
         for (i, (n, _, x)) in used.iter().map(|x| (x.0, x.1, &x.2)).enumerate() {
@@ -870,7 +870,7 @@ impl Low {
             t => Err(Fail::new(self.line, format!("unknown method {t:?}.{m}"))),
         }
     }
-    /// 형.new(…)·형.copy(x).
+    /// Type.new(…) and Type.copy(x).
     fn make(&mut self, k: usize, m: &str, args: &[(Option<String>, X)]) -> R<Exp> {
         let a = self.args(args)?;
         if m == "copy" { if let [(_, o)] = &a[..] { return Ok(self.mix(Obj(k), format!("{}.copy()", bare(&o.code)), &[o])).map(|e| Exp { konst: false, ..e }) } }
@@ -885,7 +885,7 @@ impl Low {
         for (p, d) in self.fields[k].clone().into_iter().enumerate() { if got[p].is_none() { got[p] = Some(match d.def { Some(x) => self.expr(&x)?, None => self.k(Na, "Na::na()") }) } }
         Ok(self.site(k, got, Obj(k)))
     }
-    /// 부르는 자리 하나를 만든다. 인자는 자리에 따로 들고 있다가 쓰이는 것만 코드가 된다.
+    /// Makes one call site. Its arguments are kept with it, and only those used become code.
     fn site(&mut self, fun: usize, args: Vec<Option<Exp>>, ty: Ty) -> Exp {
         let c = self.calls.len();
         let mut e = self.e(ty, hole(c));
@@ -903,7 +903,7 @@ impl Low {
         e
     }
     fn user(&mut self, name: &str, args: Vec<(Option<String>, Exp)>, raw: &[(Option<String>, X)]) -> R<Exp> {
-        // 같은 이름이 여럿이면 첫 인자의 형과 인자 수로 고른다
+        // of several with the same name, the type of the first argument and the number of arguments decide
         let defs = self.defs[name].clone();
         let mut pick = None;
         for d in &defs {
@@ -956,7 +956,7 @@ impl Low {
         if let (Tup(v), Some(r)) = (&ty, ret) { if v.iter().any(Ty::shared) { e.refs.push(r) } }
         Ok(e)
     }
-    /// request.security 를 품은 함수: 인자를 변수로 두고 본문을 이 자리에 푼다.
+    /// A function with request.security in it: makes the arguments variables and writes the body out here.
     fn inline(&mut self, k: usize, params: &[Param], body: &[St], args: Vec<Exp>, tys: &[Ty]) -> R<Exp> {
         if self.owner != 0 || self.loops.len() > self.base_loop { return Ok(self.lose(&args, "request.security inside a loop or a function")) }
         let (cur, line) = (self.cur, self.line);
@@ -985,7 +985,7 @@ impl Low {
     }
     fn move_call(&mut self, c: usize, id: usize) { self.calls[c].stm = id; for a in self.calls[c].args.iter().flatten().flat_map(|a| a.d.calls.clone()).collect::<Vec<_>>() { self.move_call(a, id) } }
 
-    // ── 특별한 함수 ──
+    // ── Special functions ──
     fn declaration(&mut self, name: &str, args: &[(Option<String>, X)]) -> R<Exp> {
         if name == "library" { return Err(Fail::new(self.line, "libraries are not converted")) }
         self.declared = true;
@@ -1037,7 +1037,7 @@ impl Low {
         let mut k = 1;
         while self.plots.iter().any(|p| p.0 == t) { k += 1; t = format!("{title} #{k}") }
         let e = match e.ty { Bool => { let c = format!("f64::from({})", e.code); Exp { ty: Float, code: c, ..e } } Na => Exp { ty: Float, code: "NAN".into(), ..e }, _ => self.cast(e, &Float) };
-        // 그림의 값은 이 문 바로 앞의 문이 된다
+        // the value of a drawing becomes the statement right before this one
         let (cur, id) = (self.cur, self.open(self.line));
         for c in e.d.calls.clone() { self.move_call(c, id) }
         self.plots.push((t, id));
@@ -1066,7 +1066,7 @@ impl Low {
         let e = if e.ty == Na { Exp { ty: Float, code: "NAN".into(), ..e } } else { e };
         let ty = match &e.ty { Tup(v) => Tup(v.iter().map(|t| if *t == Na { Float } else { t.clone() }).collect()), t => t.clone() };
         if ty.has_no() || ty.shared() { let w = e.d.bad.clone().map_or("request.security returns an array or an object".to_string(), |b| b.why); return Ok(self.lose(&all, &w)) }
-        // 넘긴 식은 다른 봉에서 도는 본문(unit k)의 문이 된다 — 지금 문 앞, 맨 바깥 자리에
+        // the expression passed becomes a statement of a body that runs on other bars (unit k) — before the present statement, at the outermost place
         let (cur, id) = (self.cur, self.open(self.line));
         self.infos[id].parent = None;
         for c in e.d.calls.clone() { self.move_call(c, id) }
@@ -1084,7 +1084,7 @@ impl Low {
         x.code = format!("{{ let (s_, t_, g_) = ({}, {}, {}); let i_ = &g.i; self.{s}.eval(&g.cx, s_, t_, g_, |c_| W::new(c_, i_.clone()), |w_, b_| w_.unit{k}(b_)).unwrap_or({none}) }}", sym.code, tf.code, gaps.code);
         Ok(x)
     }
-    /// 부르지 않은 함수: 이름만 본다.
+    /// A function that is not called: looks at the names only.
     fn names(&mut self, name: &str, params: &[Param], body: &[St]) -> R<()> {
         let mut own: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
         let mut used = vec![];
@@ -1099,11 +1099,11 @@ impl Low {
         Ok(())
     }
 }
-/// Rust 의 예약어인 이름.
+/// A name that is a reserved word in Rust.
 pub fn safe(n: &str) -> String { const K: [&str; 32] = ["as", "async", "await", "box", "const", "crate", "do", "dyn", "enum", "extern", "final", "fn", "gen", "impl", "let", "loop", "macro", "match", "mod", "move", "mut", "priv", "pub", "ref", "self", "static", "struct", "super", "trait", "type", "use", "where"]; if K.contains(&n) || n == "_" { format!("{n}_") } else { n.into() } }
-/// na 상수는 수 자리에서 NAN.
+/// An na constant is NAN where a number is wanted.
 fn num(e: &Exp) -> String { if e.code == "Na::na()" && e.ty.num() { "NAN".into() } else { e.code.clone() } }
-/// 메서드를 부를 때는 자리를 복사하지 않는다.
+/// The place is not copied when a method is called.
 fn bare(c: &str) -> &str { c.strip_suffix(".clone()").unwrap_or(c) }
 pub fn rust(t: &Ty, funs: &[Fun]) -> String {
     match t {

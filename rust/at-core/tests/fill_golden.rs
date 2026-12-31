@@ -1,5 +1,5 @@
-//! 함수 골든: Python exchanges/slippage(운영 조립·기본 OrderBookSlippage)가 낸 사례(tests/golden/m89/fn/fill.json)와 같은 체결.
-//! 같음 = 단 수·전량 여부 정확히, 실수 |차| ≤ 1e-10 × max(1, |기댓값|).
+//! Function golden: the same fills as the cases made by Python exchanges/slippage (as operation puts it together, and the plain OrderBookSlippage) in tests/golden/m89/fn/fill.json.
+//! Same = number of levels and fully filled or not exactly, floats |difference| ≤ 1e-10 × max(1, |expected|).
 use at_core::fill::{orderbook_fill, paper_fill, FillResult, Level, Side};
 use serde_json::Value;
 

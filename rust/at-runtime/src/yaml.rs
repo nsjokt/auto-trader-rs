@@ -1,5 +1,5 @@
-//! config.yaml 읽기 — 설정이 실제로 쓰는 문법만: 표·목록·한 줄 표와 목록(여러 줄에 걸쳐도 됨)·앵커/별칭·따옴표·주석. `${ENV}` 는 글자 그대로 둔다.
-//! 값은 PyYAML(safe_load)과 같다. 모르는 문법·겹친 키·탭·PyYAML 이 글자 아닌 것으로 읽는 맨글자(yes·012·12:30·날짜)는 줄 번호와 함께 오류 — 조용히 다른 값으로 매매하지 않는다.
+//! Reads config.yaml — only the syntax the config really uses: maps, lists, inline maps and lists (over several lines too), anchors and aliases, quotes, comments. `${ENV}` stays as it is written.
+//! Values are those of PyYAML (safe_load). Unknown syntax, repeated keys, tabs and bare words that PyYAML does not read as text (yes, 012, 12:30, dates) are errors with the line number — so that we never trade silently on another value.
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -51,7 +51,7 @@ pub fn merge(base: &mut Value, add: Value, at: &str) -> Res<()> {
     Ok(())
 }
 
-/// 줄 끝에 값 말고 남은 것이 없나(주석은 됨).
+/// Is nothing left at the end of the line after the value (a comment is fine).
 fn done(rest: &str) -> bool { let t = rest.trim_start(); t.is_empty() || (t.starts_with('#') && t.len() < rest.len()) }
 
 impl P {
@@ -61,7 +61,7 @@ impl P {
     }
     fn item(&self, indent: usize) -> bool { self.lines.get(self.i).is_some_and(|l| l.indent == indent && (l.text == "-" || l.text.starts_with("- "))) }
 
-    /// 지금 줄에서 시작하는 덩어리(표 또는 목록) — 같은 들여쓰기가 이어지는 동안.
+    /// The block (map or list) that begins on this line — as long as the same indentation goes on.
     fn block(&mut self) -> Res<Value> {
         let indent = self.lines[self.i].indent;
         if self.item(indent) {
@@ -70,7 +70,7 @@ impl P {
                 let l = &mut self.lines[self.i];
                 let rest = l.text[1..].trim_start().to_string();
                 if done(&format!(" {rest}")) { return Err(self.err("unknown syntax (empty list item)")) }
-                l.indent += l.text.len() - rest.len();               // `- 이름: 값` = 그 자리에서 시작하는 표
+                l.indent += l.text.len() - rest.len();               // `- name: value` = a map that begins right there
                 l.text = rest;
                 out.push(if self.key()?.is_some() { self.block()? } else { let t = self.lines[self.i].text.clone(); self.inline(&t)? });
             }
@@ -85,13 +85,13 @@ impl P {
         }
         self.end(indent, Value::Object(out))
     }
-    /// 덩어리 뒤에는 더 깊은 줄이 올 수 없다(이어진 여러 줄 글자·어긋난 들여쓰기).
+    /// No deeper line can follow a block (text carried over several lines, indentation that does not fit).
     fn end(&self, indent: usize, v: Value) -> Res<Value> {
         if self.lines.get(self.i).is_some_and(|l| l.indent > indent) { return Err(self.err("the indentation does not fit")) }
         Ok(v)
     }
 
-    /// 지금 줄이 `이름: …` 이면 (이름, 나머지).
+    /// If this line is `name: …`, (name, the rest).
     fn key(&self) -> Res<Option<(String, String)>> {
         let t = &self.lines[self.i].text;
         if t.starts_with(['[', '{']) { return Ok(None) }
@@ -110,7 +110,7 @@ impl P {
         match if t.starts_with(['"', '\'']) { Value::String(self.quoted(t)?.0) } else { self.plain(t)? } { Value::String(s) => Ok(s), _ => Err(self.err("a name must be text")) }
     }
 
-    /// `이름:` 뒤의 값. 비었으면 다음 줄부터의 덩어리(목록은 이름과 같은 들여쓰기도 된다).
+    /// The value after `name:`. Empty = the block from the next line on (a list may have the same indentation as the name).
     fn value(&mut self, rest: &str, indent: usize) -> Res<Value> {
         if let Some(a) = rest.strip_prefix('&') {
             let (name, rest) = a.split_once(' ').unwrap_or((a, ""));
@@ -129,7 +129,7 @@ impl P {
         }
     }
 
-    /// 한 줄 값: 따옴표 글자·별칭·한 줄 표와 목록·맨글자. 그 줄을 다 쓴다.
+    /// A value on one line: quoted text, alias, inline map or list, bare word. It must use up the line.
     fn inline(&mut self, t: &str) -> Res<Value> {
         let v = if t.starts_with(['[', '{']) {
             let (mut s, mut n) = (t.to_string(), 0);
@@ -148,7 +148,7 @@ impl P {
         Ok(v)
     }
 
-    /// `[…]`·`{…}` 하나를 읽고 n 을 닫는 괄호 뒤로. 줄이 끝나면 다음 줄을 잇는다.
+    /// Reads one `[…]` or `{…}` and moves n behind the closing bracket. At the end of a line it goes on with the next.
     fn flow(&mut self, s: &mut String, n: &mut usize) -> Res<Value> {
         let map = s[*n..].starts_with('{');
         let close = if map { '}' } else { ']' };
@@ -182,7 +182,7 @@ impl P {
         }
         Ok(if map { Value::Object(table) } else { Value::Array(list) })
     }
-    /// 빈칸·주석을 지나 다음 글자. 줄이 끝났으면 다음 줄을 이어 붙인다.
+    /// The next character after spaces and comments. At the end of the line the next line is joined on.
     fn next(&mut self, s: &mut String, n: &mut usize) -> Res<char> {
         loop {
             *n += s[*n..].len() - s[*n..].trim_start().len();
@@ -195,7 +195,7 @@ impl P {
         }
     }
 
-    /// 따옴표 글자와 그 길이(닫는 따옴표까지).
+    /// Quoted text and its length (up to the closing quote).
     fn quoted(&self, t: &str) -> Res<(String, usize)> {
         let q = &t[..1];
         let (mut out, mut n) = (String::new(), 1);
@@ -209,7 +209,7 @@ impl P {
         Ok((out, n))
     }
 
-    /// 맨글자 → 참/거짓·정수·소수·글자.
+    /// A bare word → true/false, integer, decimal or text.
     fn plain(&self, t: &str) -> Res<Value> {
         const NOT_TEXT: [&str; 18] = ["yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF", "True", "TRUE", "False", "FALSE", "~", "="];
         if t.is_empty() || t == "-" || t == "?" || t == "<<" || t.starts_with(['&', '*', '!', '|', '>', '%', '@', '`', ',', '[', ']', '{', '}', '#', '"', '\'']) || t.starts_with("- ") || t.starts_with("? ")
@@ -221,9 +221,9 @@ impl P {
         let u = t.strip_prefix('-').unwrap_or(t);
         if digits(u) { return if u.len() > 1 && u.starts_with('0') { quote() } else { t.parse::<i64>().map(Value::from).or_else(|_| quote()) } }
         let (m, e) = u.split_once(['e', 'E']).map_or((u, None), |(m, e)| (m, Some(e)));
-        if m.split_once('.').is_some_and(|(a, b)| digits(a) && digits(b)) && e.is_none_or(|e| e.strip_prefix(['+', '-']).is_some_and(digits)) { return match t.parse::<f64>() { Ok(x) if x.is_finite() => Ok(x.into()), _ => quote() } }      // 1.0e+309 = 무한대 → JSON 에서는 null 이 된다
+        if m.split_once('.').is_some_and(|(a, b)| digits(a) && digits(b)) && e.is_none_or(|e| e.strip_prefix(['+', '-']).is_some_and(digits)) { return match t.parse::<f64>() { Ok(x) if x.is_finite() => Ok(x.into()), _ => quote() } }      // 1.0e+309 = infinity → would become null in JSON
         let numeric = t.trim_start_matches(['+', '-']).trim_start_matches('.').starts_with(|c: char| c.is_ascii_digit()) || t.parse::<f64>().is_ok() || matches!(t.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), ".inf" | ".nan");
-        let word = u.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+') && t == u && !t.starts_with('+') && !["0x", "0b", "0o"].iter().any(|p| t.starts_with(p)) && t.parse::<f64>().is_err();      // 1d·24x7·1d+1h = PyYAML 도 글자
+        let word = u.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+') && t == u && !t.starts_with('+') && !["0x", "0b", "0o"].iter().any(|p| t.starts_with(p)) && t.parse::<f64>().is_err();      // 1d, 24x7, 1d+1h = text in PyYAML too
         if numeric && !word { return quote() }
         Ok(Value::String(t.into()))
     }

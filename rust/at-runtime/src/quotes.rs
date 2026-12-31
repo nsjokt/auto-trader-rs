@@ -1,5 +1,5 @@
-//! 라이브 호가·현재가 — 시세 서비스(at-data serve 의 /book·/price)에서 받는다. 서비스가 끊겼을 때만 거래소에서 직접(direct.rs, --direct true).
-//! 둘 다 안 되거나 값이 이상하면 오류: 부르는 쪽은 진입을 안 하고, 감시는 다음 틱에 다시 본다.
+//! Live order books and prices — from the market data service (/book and /price of at-data serve). Straight from the exchange (direct.rs, --direct true) only while the service is away.
+//! When neither works or a value is odd: an error. The caller makes no entry, and the watch looks again on the next tick.
 use crate::direct::{self, Fetch};
 use at_core::fill::Level;
 use serde_json::Value;
@@ -11,24 +11,24 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, String>;
-const TIMEOUT: Duration = Duration::from_secs(12);      // 전체 한도 — 서비스 쪽 거래소 시간 초과(ccxt 10초)보다 길게
+const TIMEOUT: Duration = Duration::from_secs(12);      // limit for the whole request — longer than the market data service waits for the exchange
 const MAX_BODY: usize = 1 << 20;
-const RETRY: Duration = Duration::from_secs(30);        // 끊긴 서비스를 다시 두드리는 간격 — 요청마다 시간 초과를 기다리면 손절 감시가 그만큼 늦는다
-const FX_KEEP: Duration = Duration::from_secs(300);      // 직접 받은 환율(시세 서비스와 같은 5분)
+const RETRY: Duration = Duration::from_secs(30);        // how often to try a service that is away — waiting for the timeout on every request would hold up the stop watch by as much
+const FX_KEEP: Duration = Duration::from_secs(300);      // an exchange rate fetched directly (5 minutes, as in the service)
 
-const LIMITED_S: u64 = 60;                               // 직접 물었다가 막힌 거래소를 쉬게 하는 시간(시세 서비스의 문과 같다)
+const LIMITED_S: u64 = 60;                               // how long to leave alone an exchange that blocked a direct question (same as the door of the service)
 
-pub struct Quotes { pub held: RefCell<HashSet<String>>, pub gap: Duration, open: Cell<bool>, opened: Cell<Option<Instant>>, seen: RefCell<HashMap<String, Box<dyn Any + Send>>>, limited: RefCell<HashMap<String, Instant>>, host: String, direct: Option<Fetch>, pub down: Cell<Option<Instant>>, tried: Cell<Option<Instant>>, fx: Cell<Option<(Instant, f64)>> }      // held = 지금 보유한 종목 · gap = 막힌 거래소에 보유 종목을 직접 묻는 간격 · open = 이번 바퀴에 물어도 되나 · opened = 마지막으로 그렇게 물은 바퀴의 때 · seen = 이번 바퀴에 받은 답 · limited = 직접 묻다 막힌 때 · down = 끊긴 때 · tried = 마지막으로 두드려 실패한 때
+pub struct Quotes { pub held: RefCell<HashSet<String>>, pub gap: Duration, open: Cell<bool>, opened: Cell<Option<Instant>>, seen: RefCell<HashMap<String, Box<dyn Any + Send>>>, limited: RefCell<HashMap<String, Instant>>, host: String, direct: Option<Fetch>, pub down: Cell<Option<Instant>>, tried: Cell<Option<Instant>>, fx: Cell<Option<(Instant, f64)>> }      // held = what is held now · gap = how often to ask a blocking exchange directly for what is held · open = may we ask in this round · opened = the round that last asked that way · seen = answers of this round · limited = when a direct question was blocked · down = since when the service is away · tried = last failed try
 
 impl Quotes {
     /// base = "http://marketdata:8090"
     pub fn new(base: &str) -> Self { Quotes { held: Default::default(), gap: RETRY, open: Cell::new(true), opened: Cell::new(None), seen: Default::default(), limited: Default::default(), host: base.trim_start_matches("http://").trim_end_matches('/').to_string(), direct: None, down: Cell::new(None), tried: Cell::new(None), fx: Cell::new(None) } }
     pub fn with_direct(mut self, f: Fetch) -> Self { self.direct = Some(f); self }
-    /// 시세 서비스가 끊긴 지 몇 초(응답이 오면 0). 오래 끊기면 새 진입을 막는다(live.rs) — 봉도 같이 안 온다.
+    /// Seconds the market data service has been away (0 once it answers). When it lasts, new entries are blocked (live.rs) — bars do not come either.
     pub fn down_s(&self) -> f64 { self.down.get().map_or(0.0, |t| t.elapsed().as_secs_f64()) }
 
-    /// 한 바퀴(감시 또는 봉 판단)의 시작: 지금 보유한 종목을 알린다. 반환 = 이번 바퀴를 돌까. false = 거래소가 막은 동안이고 앞 바퀴가 물은 지 30초가 안 됐다 → 아무것도 보지 말고 쉰다.
-    /// must = 미룰 수 없는 바퀴(봉 마감 판단)라 간격과 상관없이 돈다.
+    /// Start of a round (watch or bar decision): says what is held now. Returns whether to run this round. false = the exchange blocks us and the last round that asked is less than 30 seconds old → look at nothing and rest.
+    /// must = a round that cannot be put off (decision at a bar close), so it runs whatever the interval.
     #[must_use]
     pub fn round(&self, held: impl Iterator<Item = String>, must: bool) -> bool {
         *self.held.borrow_mut() = held.collect();
@@ -37,22 +37,22 @@ impl Quotes {
         self.open.get()
     }
 
-    /// 살아 있는지만 묻는다. 직접 받는 길이 없으면 안 묻는다 — 끊긴 동안 요청마다 시간 초과를 기다리게 된다.
-    pub fn pulse(&self) { if self.direct.is_some() { let _ = self.get("/health"); } }      // 끊김은 get 이 down 에 적는다
+    /// Only asks whether it is alive. Not without the direct way — while the service is away every request would wait for the timeout.
+    pub fn pulse(&self) { if self.direct.is_some() { let _ = self.get("/health"); } }      // get notes the outage in `down`
 
-    /// 끊긴 것으로 알고 있으면 30초를 기다리지 않고 지금 두드린다(봉 판단 직전에만).
+    /// When it is thought to be away, try now instead of waiting 30 seconds (only right before a bar decision).
     pub fn look(&self) { if self.down.get().is_some() { self.tried.set(None); self.pulse() } }
 
-    /// 시세 서비스 먼저. 안 되면(끊김·거래소 조회 실패·이상한 값) 직접. 서비스가 거절한 종목(404)은 직접 묻지 않는다.
-    /// 거래소가 "그만 물으라"고 막은 동안에는 보유 종목만 30초에 한 번(12-27 사용자 결정 32) — 같은 IP 로 계속 물으면 차단이 길어지고, 아주 끊으면 손절을 못 본다.
-    /// 묻는 때 = 판단하는 때: 도는 바퀴는 필요한 것을 모두 묻고, 그 사이에는 판단도 쉰다(live.rs). 판단은 도는데 묻기만 막으면 어떤 값이 빠진 채 판단·정산한다(검수 12~15 가 네 번 다른 값으로 같은 일).
-    /// 같은 바퀴에 같은 것을 또 물으면 그 답을 준다.
+    /// The market data service first. If that fails (away, its request to the exchange failed, an odd value), directly. A symbol the service refuses (404) is not asked for directly.
+    /// While the exchange tells us to stop asking, only what is held, once in 30 seconds (user decision 32, 12-27) — asking on from the same IP makes the block longer, and not asking at all would blind the stops.
+    /// Asking and deciding go together: a round that runs asks for all it needs, in between decisions rest too (live.rs). Blocking only the questions while decisions go on means deciding and settling with some value missing (reviews 12 to 15 found this four times, each with another value).
+    /// The same question again in the same round gets the same answer.
     fn or<T: Clone + Send + 'static>(&self, what: &str, id: &str, svc: impl FnOnce() -> Res<T>, direct: impl FnOnce(Fetch) -> Res<T>) -> Res<T> {
         match (svc(), self.direct) {
             (Err(e), Some(f)) if !e.contains(": 404 ") => {
                 let venue = id.split(':').next().unwrap_or("").to_string();
                 if limited(&e) || self.limited.borrow().get(&venue).is_some_and(|t| t.elapsed().as_secs() < LIMITED_S) {
-                    if !self.held.borrow().iter().any(|h| h == id || id.is_empty()) {      // id 없음 = 환율: 보유가 있으면 닫는 데 필요하다
+                    if !self.held.borrow().iter().any(|h| h == id || id.is_empty()) {      // no id = the exchange rate: with something held it is needed for closing
                         return Err(format!("{e} · while the exchange blocks us, symbols that are not held are not asked for directly")) }
                     let key = format!("{what} {id}");
                     if let Some(r) = self.seen.borrow().get(&key).and_then(|x| x.downcast_ref::<Res<T>>()) { return r.clone() }
@@ -68,7 +68,7 @@ impl Quotes {
         }
     }
 
-    /// 직접 물은 답: 막혔으면 그 거래소를 쉬게 한다.
+    /// The answer to a direct question: if it was blocked, leave that exchange alone for a while.
     fn straight<T>(&self, venue: &str, e: &str, r: Res<T>) -> Res<T> {
         r.map_err(|d| { if limited(&d) { self.limited.borrow_mut().insert(venue.into(), Instant::now()); } format!("{e} · direct failed too: {d}") })
     }
@@ -83,7 +83,7 @@ impl Quotes {
         r.map_err(|e| e.0)
     }
 
-    /// 오류의 둘째 칸 = 서비스가 대답은 했다(거절·거래소 조회 실패). false = 끊김·시간 초과.
+    /// Second part of the error = the service did answer (refused, or its request to the exchange failed). false = away or timed out.
     fn ask(&self, path: &str) -> Result<Value, (String, bool)> {
         let (code, body) = self.raw(path).map_err(|e| (e, false))?;
         if code != 200 { return Err((format!("market data service {path}: {code} {}", String::from_utf8_lossy(&body[..body.len().min(200)])), true)) }
@@ -110,7 +110,7 @@ impl Quotes {
         }
     }
 
-    /// (매수 호가 내림차순, 매도 호가 오름차순). 한쪽이 비어 있으면 빈 채로 — 엔진의 거래 가능 확인이 막는다.
+    /// (bids descending, asks ascending). An empty side stays empty — the engine's check whether it can trade blocks it.
     pub fn book(&self, inst_id: &str) -> Res<(Vec<Level>, Vec<Level>)> { self.or("book", inst_id, || self.svc_book(inst_id), |f| direct::book(f, inst_id)) }
     fn svc_book(&self, inst_id: &str) -> Res<(Vec<Level>, Vec<Level>)> {
         let v = self.get(&format!("/book?inst_id={inst_id}&depth=20"))?;
@@ -125,7 +125,7 @@ impl Quotes {
 }
 
 impl Quotes {
-    /// 달러/원 환율. 0 이하·이상한 값·고정값(모든 출처 실패) = 오류(그 틱은 판단하지 않는다).
+    /// KRW per USD. ≤ 0, an odd value or the fixed fallback (all sources failed) = an error (no decision on that tick).
     pub fn fx(&self) -> Res<f64> {
         let kept = || self.fx.get().filter(|x| x.0.elapsed() < FX_KEEP).map(|x| x.1);
         self.or("fx", "", || self.svc_fx(), |f| {
@@ -140,7 +140,7 @@ impl Quotes {
         if v["source"] == "constant" { return Err("every exchange-rate source failed (fixed value) — no decision".into()) }
         v["rate"].as_f64().filter(|r| direct::won(*r)).ok_or_else(|| format!("odd exchange rate {}", v["rate"]))
     }
-    /// 무기한 펀딩 정산 이력(start ≤ 시각 ≤ end, 오래된 것부터).
+    /// Funding settlements of a perpetual (start ≤ time ≤ end, oldest first).
     pub fn funding(&self, inst_id: &str, start: i64, end: i64) -> Res<Vec<(i64, f64)>> { self.or(&format!("funding {start} {end}"), inst_id, || self.svc_funding(inst_id, start, end), |f| direct::funding(f, inst_id, start, end)) }
     fn svc_funding(&self, inst_id: &str, start: i64, end: i64) -> Res<Vec<(i64, f64)>> {
         let v = self.get(&format!("/funding?inst_id={inst_id}&start={start}&end={end}"))?;
@@ -153,7 +153,7 @@ impl Quotes {
 /// Is this error an exchange saying we ask too much: the door of the market data service is resting (door.rs), or the exchange's 429, 418 or OKX 50011.
 fn limited(e: &str) -> bool { ["쉬는 중(", "resting (", "HTTP 429", "HTTP 418", "error: 429", "error: 418", "\"50011"].iter().any(|k| e.contains(k)) }
 
-/// 다 왔으면 (상태, 본문). uvicorn JSON 응답은 항상 Content-Length 를 준다 — 없으면 오류(조각 전송은 다루지 않는다).
+/// (status, body) once all of it is there. The service always sends a Content-Length with JSON — without one it is an error (chunked transfer is not handled).
 fn parse(buf: &[u8]) -> Res<Option<(u16, Vec<u8>)>> {
     let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { return Ok(None) };
     let head = String::from_utf8_lossy(&buf[..h]).to_ascii_lowercase();

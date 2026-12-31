@@ -5,17 +5,17 @@ use parquet::arrow::ProjectionMask;
 
 use std::path::{Path, PathBuf};
 
-/// 봉 하나. t = 봉 시작 epoch 초(Python datetime → timestamp: 마이크로초 단위).
+/// One bar. t = epoch seconds of its open (Python datetime → timestamp: to the microsecond).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candle { pub t: f64, pub open: f64, pub high: f64, pub low: f64, pub close: f64, pub volume: f64 }
 
-/// 1분봉 열(시간순). t = epoch 초(정수, 내림).
+/// Columns of 1-minute bars (in time order). t = epoch seconds (whole, rounded down).
 #[derive(Debug, Default)]
 pub struct Minutes { pub t: Vec<f64>, pub o: Vec<f64>, pub h: Vec<f64>, pub l: Vec<f64>, pub c: Vec<f64> }
 
 pub type Res<T> = Result<T, String>;
 
-/// 이름으로 열을 읽어 i64(시각 = ns·정수)·f64·글자로(빈 칸: 글자 = 빈 글자, 수·시각 = NaN 이라 시각으로는 못 읽는다). 시각 열은 Timestamp(ns, tz 유무 무관 — UTC ns) 또는 Int64.
+/// Reads columns by name as i64 (times = ns, integers), f64 or text (an empty cell: text = empty text, number or time = NaN, so it cannot be read as a time). A time column is a Timestamp (ns, with or without tz — UTC ns) or Int64.
 pub fn read_cols(path: &Path, names: &[&str]) -> Res<Vec<Col>> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let b = ParquetRecordBatchReaderBuilder::try_new(f).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -39,7 +39,7 @@ pub fn read_cols(path: &Path, names: &[&str]) -> Res<Vec<Col>> {
     Ok(out)
 }
 
-/// 파일에 있는 열 이름.
+/// The column names in the file.
 pub fn columns(path: &Path) -> Res<Vec<String>> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let b = ParquetRecordBatchReaderBuilder::try_new(f).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -54,7 +54,7 @@ impl Col {
         match (&mut *self, o) {
             (Col::I(a), Col::I(b)) => a.extend(b), (Col::S(a), Col::S(b)) => a.extend(b),
             (Col::S(_), _) | (_, Col::S(_)) => return Err("mixed types".into()),
-            (_, o) => { let mut a = std::mem::replace(self, Col::F(vec![])).f()?; a.extend(o.f()?); *self = Col::F(a) }      // 한쪽 묶음에만 빈 칸이 있음
+            (_, o) => { let mut a = std::mem::replace(self, Col::F(vec![])).f()?; a.extend(o.f()?); *self = Col::F(a) }      // only one of the chunks has empty cells
         }
         Ok(())
     }
@@ -66,7 +66,7 @@ impl Col {
 fn to_col(a: &ArrayRef) -> Option<Col> {
     let any = a.as_any();
     let nan = |i: usize| a.is_null(i);
-    let ints = |v: &dyn Fn(usize) -> i64| Some(if a.null_count() == 0 { Col::I((0..a.len()).map(v).collect()) } else { Col::F((0..a.len()).map(|i| if nan(i) { f64::NAN } else { v(i) as f64 }).collect()) });      // 빈 칸을 0(1970년·거래량 없음)으로 읽지 않는다
+    let ints = |v: &dyn Fn(usize) -> i64| Some(if a.null_count() == 0 { Col::I((0..a.len()).map(v).collect()) } else { Col::F((0..a.len()).map(|i| if nan(i) { f64::NAN } else { v(i) as f64 }).collect()) });      // an empty cell is not read as 0 (the year 1970, no volume)
     if let Some(x) = any.downcast_ref::<TimestampNanosecondArray>() { return ints(&|i| x.value(i)) }
     if let Some(x) = any.downcast_ref::<TimestampMicrosecondArray>() { return ints(&|i| x.value(i) * 1_000) }
     if let Some(x) = any.downcast_ref::<TimestampMillisecondArray>() { return ints(&|i| x.value(i) * 1_000_000) }
@@ -81,7 +81,7 @@ fn to_col(a: &ArrayRef) -> Option<Col> {
     None
 }
 
-/// ns → Python datetime(마이크로초로 자름) → timestamp 초.
+/// ns → Python datetime (cut to microseconds) → timestamp in seconds.
 fn ns_to_secs(ns: i64) -> f64 { (ns.div_euclid(1000)) as f64 / 1e6 }
 
 fn ohlcv(path: &Path) -> Res<Vec<(i64, [f64; 5])>> {
@@ -96,29 +96,29 @@ fn to_candle((t, v): (i64, [f64; 5])) -> Candle {
     Candle { t: ns_to_secs(t), open: v[0], high: v[1], low: v[2], close: v[3], volume: v[4] }
 }
 
-/// backtest/replay/data.candles(resample 없음): 시각순 정렬 → 같은 시각 첫 행 → 종가 NaN·0 이하 버림.
+/// backtest/replay/data.candles (without resampling): sort by time → first row of equal times → drop closes that are NaN or ≤ 0.
 pub fn read_candles(path: &Path) -> Res<Vec<Candle>> {
     let mut rows = ohlcv(path)?;
-    rows.sort_by_key(|r| r.0);                       // 안정 정렬(같은 시각은 파일 순서 — pandas 기본 정렬은 불안정: 중복이 있으면 골든이 잡는다)
+    rows.sort_by_key(|r| r.0);                       // stable sort (equal times keep the order of the file — the pandas default is not stable: the golden shows it when there are duplicates)
     rows.dedup_by_key(|r| r.0);
-    Ok(rows.into_iter().filter(|r| r.1[3] > 0.0).map(to_candle).collect())   // NaN > 0 = 거짓
+    Ok(rows.into_iter().filter(|r| r.1[3] > 0.0).map(to_candle).collect())   // NaN > 0 is false
 }
 
 /// The old hourly loader: files joined in order, the earlier file wins at the same time, then sorted by time. No value filtering.
 pub fn load_1h(files: &[PathBuf]) -> Res<Vec<Candle>> {
     let mut rows = vec![];
-    for f in files.iter().filter(|f| f.exists()) {                      // 앞뒤 자료 가운데 하나만 있어도 된다 — 하나도 없으면 아래에서 오류
+    for f in files.iter().filter(|f| f.exists()) {                      // one of the files is enough, earlier or later — none at all is an error below
         let r = ohlcv(f)?;
         if r.iter().any(|x| x.1[3].is_nan()) { return Err(format!("{}: a bar without a close", f.display())) }
         rows.extend(r);
     }
     if rows.is_empty() { return Err(format!("no 1-hour bar file: {files:?}")); }
-    rows.sort_by_key(|r| r.0);                       // 안정 정렬 + 이웃 중복 제거 = 앞 파일 첫 행(해시 집합은 재생 시간의 70% 였다, 12-22 프로파일)
+    rows.sort_by_key(|r| r.0);                       // stable sort + dropping equal neighbours = the first file's row (a hash set was 70% of the replay time, profile of 12-22)
     rows.dedup_by_key(|r| r.0);
     Ok(rows.into_iter().map(to_candle).collect())
 }
 
-/// core/sim_runner.funding_rows: 그 거래소 실제 이력(real, 없을 수 있음) + 그 이력이 시작하기 전 구간만 Binance 전체 이력(base, 필수). (ms, 요율) 시각순.
+/// core/sim_runner.funding_rows: the exchange's own history (real, may be missing) + the full Binance history (base, required) only for the time before it begins. (ms, rate) in time order.
 pub fn read_funding(real: &Path, base: &Path) -> Res<Vec<(i64, f64)>> {
     let rows = |p: &Path| -> Res<Vec<(i64, f64)>> {
         let mut c = read_cols(p, &["timestamp", "rate"])?.into_iter();
@@ -134,7 +134,7 @@ pub fn read_funding(real: &Path, base: &Path) -> Res<Vec<(i64, f64)>> {
 }
 
 fn day_iso(ns: i64) -> String { crate::replay::iso_naive(ns.div_euclid(1000))[..10].to_string() }
-/// 주식 일봉: 날짜순 (날짜, (시가, 종가)), 같은 날 첫 행(시가 열이 없으면 종가 — 시험 고정본) + 그 가격의 단위 = 지금까지 액면분할 배율의 곱(core/equity_data.fetch_equity 가 같은 파일에 적는다. 칸이 없는 옛 파일 = None).
+/// Daily stock bars by date: (date, (open, close)), first row of a day (without an open column the close — the pinned test files) + the unit of those prices = the product of all split ratios so far (written into the same file by the collector. None = an old file without the column).
 pub fn read_open_close(path: &Path) -> Res<(Vec<(String, (f64, f64))>, Option<f64>)> {
     let read = |o: &str, unit: bool| -> Res<(Vec<(i64, (f64, f64))>, Option<f64>)> {
         let names = ["open_time", o, "close", "unit"];
@@ -150,7 +150,7 @@ pub fn read_open_close(path: &Path) -> Res<(Vec<(String, (f64, f64))>, Option<f6
     v.dedup_by_key(|x| x.0);
     Ok((v.into_iter().map(|(t, x)| (day_iso(t), x)).collect(), unit))
 }
-/// 주당 배당: (배당락일, 금액).
+/// Dividends per share: (ex-date, amount).
 pub fn read_dividends(path: &Path) -> Res<Vec<(String, f64)>> {
     let mut c = read_cols(path, &["ex_date", "amount"])?.into_iter();
     let (t, a) = (c.next().unwrap().i()?, c.next().unwrap().f()?);
@@ -158,7 +158,7 @@ pub fn read_dividends(path: &Path) -> Res<Vec<(String, f64)>> {
     Ok(t.into_iter().map(day_iso).zip(a).collect())
 }
 
-/// 일별 종가 표(환율): (1970-01-01 부터의 날, 종가) 날짜순, 종가 없음 버림.
+/// A table of daily closes (exchange rate): (days since 1970-01-01, close) by date, without the days that have no close.
 pub fn read_daily(path: &Path) -> Res<Vec<(i64, f64)>> {
     let mut c = read_cols(path, &["timestamp", "close"])?.into_iter();
     let (t, v) = (c.next().unwrap().i()?, c.next().unwrap().f()?);
@@ -167,7 +167,7 @@ pub fn read_daily(path: &Path) -> Res<Vec<(i64, f64)>> {
     Ok(out)
 }
 
-/// replay_run._perp_days(M96): 1분봉 파일을 이어(같은 분은 앞 파일) UTC 하루씩 묶은 일봉 — 시가 = 그날 첫 분, 고가·저가 = 그날 전체, 종가 = 마지막 분.
+/// replay_run._perp_days (M96): joins the 1-minute files (for the same minute the earlier file wins) into UTC days — open = first minute of the day, high and low = the whole day, close = last minute.
 /// Volume is 0 (the file's volume column is f32, and the listing engine that reads these bars looks at the price path only).
 pub fn minute_days(files: &[PathBuf]) -> Res<Vec<Candle>> { Ok(days_of(&read_minutes(files)?)) }
 pub fn days_of(m: &Minutes) -> Vec<Candle> {
@@ -178,16 +178,16 @@ pub fn days_of(m: &Minutes) -> Vec<Candle> {
         match out.last_mut() {
             Some(c) if c.t == d => { c.high = c.high.max(m.h[i]); c.low = c.low.min(m.l[i]); c.close = m.c[i]; }
             _ if m.t[i] == d => out.push(Candle { t: d, open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: 0.0 }),
-            _ => {}                                   // 자정에 시작하지 않는 날(상장 당일·빠진 분) — 낮 가격을 자정 가격으로 쓰지 않는다
+            _ => {}                                   // a day that does not start at midnight (listing day, missing minutes) — a price from later in the day is not used as the midnight price
         }
     }
     out
 }
 
-/// replay_run._read_minutes: 있는 파일을 이어 같은 시각 첫 행 → 시각순, t = ns // 1e9.
+/// replay_run._read_minutes: joins the files that exist, first row of equal times, in time order, t = ns // 1e9.
 pub fn read_minutes(files: &[PathBuf]) -> Res<Minutes> {
     let mut rows: Vec<(i64, [f64; 4])> = vec![];
-    for f in files.iter().filter(|f| f.exists()) {                      // load_1h 와 같음
+    for f in files.iter().filter(|f| f.exists()) {                      // as in load_1h
         let mut c = read_cols(f, &["open_time", "open", "high", "low", "close"])?.into_iter();
         let t = c.next().unwrap().i()?;
         let v: Vec<Vec<f64>> = c.map(|x| x.f()).collect::<Res<_>>()?;

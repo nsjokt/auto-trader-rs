@@ -1,5 +1,5 @@
-//! 변환한 스크립트를 봉 파일로 한 번 돌린다(대조·조사용). 파일을 읽고 쓰는 것은 여기뿐이고 생성물은 부르지 않는다.
-//! 봉 파일 = f64 리틀엔디언 여섯 칸(시작 ms·시·고·저·종·거래량), 이름 = 거래소_종목_주기.bin.
+//! Runs a converted script once over a file of bars (for comparing and looking into things). Files are read and written only here; generated code does not call this.
+//! A file of bars = six little-endian f64 (start ms, open, high, low, close, volume), name = exchange_symbol_interval.bin.
 use crate::rt::{norm_tf, resample, run, tf_secs, tf_split, Feed, Script, Sym};
 use crate::Bar;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ pub fn read(p: &Path) -> Result<Vec<Bar>, String> {
     if v.windows(2).any(|w| !(w[0].t < w[1].t)) { return Err(format!("{}: the times are not in order", p.display())) }
     Ok(v)
 }
-/// 봉 폴더. 차트 종목의 더 긴 분봉은 차트 봉을 합쳐 만든다(TradingView 가 그렇다) — cut 에 적힌 주기는 파일에서 그 구간만.
+/// Folder of bars. Longer minute bars of the chart symbol are made by merging chart bars (as TradingView does) — for the intervals in cut, only that stretch from the file.
 pub struct Files { pub dir: PathBuf, pub id: String, pub chart: Vec<Bar>, pub cut: Vec<(String, f64, f64)> }
 impl Feed for Files {
     fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String> {
@@ -26,7 +26,7 @@ impl Feed for Files {
         Ok(cut.map_or(v.clone(), |c| v.into_iter().filter(|b| b.t >= c.1 && b.t <= c.2).collect()))
     }
 }
-/// 인자: 봉폴더 거래소:종목 주기 시작ms 끝ms(그 봉까지) 최소가격단위 최소수량 [--cut 주기,시작,끝]… [--trades 파일] [--plots 파일]
+/// Arguments: bar-folder exchange:symbol interval start-ms end-ms (up to that bar) tick-size lot-size [--cut interval,start,end]… [--trades file] [--plots file]
 pub fn main<A: Script>(make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> Result<A, String>) {
     match go(make, &std::env::args().skip(1).collect::<Vec<_>>()) { Ok(l) => println!("{l}"), Err(e) => { println!("stopped: {e}"); std::process::exit(1) } }
 }

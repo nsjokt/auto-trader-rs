@@ -1,5 +1,5 @@
-//! 공통 감시 판정 — `core/exec/guard.py` 를 그대로 옮긴 것(판단 무변경, 골든 tests/golden/m89/fn/guard.json).
-//! 규칙: 진입한 분은 종가만 · 강제 청산(마크) 최우선 · 분 안 순서 두 가지(O-L-H-C, O-H-L-C) 중 포지션에 더 나쁜 쪽 · 갭은 시가 체결.
+//! The shared watch rules — an exact port of the old Python `core/exec/guard.py` (same decisions, golden tests/golden/m89/fn/guard.json).
+//! Rules: in the minute of entry only the close counts · liquidation (mark price) comes first · of the two orders inside a minute (O-L-H-C, O-H-L-C) the one worse for the position · a gap fills at the open.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
@@ -52,13 +52,13 @@ impl Reason {
 pub struct Exit {
     pub reason: Reason,
     pub price: f64,
-    /// 손실이 증거금(entry/leverage)을 넘음
+    /// the loss is larger than the margin (entry/leverage)
     pub bankrupt: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum GuardError {
-    /// liq_price 가 있는데 마크 가격 1분봉이 없음(Python ValueError)
+    /// there is a liq_price but no mark-price 1-minute bar (ValueError in Python)
     MarkRequired,
 }
 
@@ -71,7 +71,7 @@ fn exit(p: &Pos, reason: Reason, price: f64) -> Exit {
     Exit { reason, price, bankrupt: loss >= p.entry / p.leverage }
 }
 
-/// 가격 점들을 차례로 훑는다. 반환 (청산, 보유 시 갱신된 트레일 기준점).
+/// Goes through the prices in order. Returns (exit, the trail peak as updated while holding).
 fn walk(p: &Pos, pts: &[f64]) -> (Option<Exit>, Option<f64>) {
     let s = sgn(p);
     let mut peak = p.trail_peak;
@@ -84,7 +84,7 @@ fn walk(p: &Pos, pts: &[f64]) -> (Option<Exit>, Option<f64>) {
         if let (Some(tp), Some(pk)) = (p.trail_pct, peak) {
             lines.push((Reason::Trail, pk * (1.0 - s * tp)));
         }
-        // 먼저 닿는(가까운) 선부터 — Python sorted 와 같은 안정 정렬(동률이면 손절이 먼저)
+        // the nearer line is touched first — a stable sort like Python's sorted (on a tie the stop comes first)
         lines.sort_by(|a, b| (-s * a.1).partial_cmp(&(-s * b.1)).unwrap());
         for (reason, lv) in &lines {
             if (px - lv) * s <= 0.0 {
@@ -109,7 +109,7 @@ fn walk(p: &Pos, pts: &[f64]) -> (Option<Exit>, Option<f64>) {
     (None, peak)
 }
 
-/// 1분봉 하나에 대한 청산 판정. 보유면 Ok(None)(트레일 기준점은 p 에 갱신).
+/// The exit decision for one 1-minute bar. Still holding = Ok(None) (the trail peak is updated in p).
 pub fn evaluate_minute(p: &mut Pos, bar: &Bar, mark: Option<&Bar>) -> Result<Option<Exit>, GuardError> {
     let s = sgn(p);
     let entry_minute = matches!(p.entered_at, Some(e) if e > bar.t);
@@ -130,9 +130,9 @@ pub fn evaluate_minute(p: &mut Pos, bar: &Bar, mark: Option<&Bar>) -> Result<Opt
         }
     }
     let (ex, peak) = if entry_minute {
-        walk(p, &[bar.c])                                   // 진입 이전 극값은 모른다 → 종가 한 점
+        walk(p, &[bar.c])                                   // the extremes before the entry are unknown → only the close
     } else {
-        // 두 순서 중 포지션에 더 나쁜 쪽 — Python min 과 같이 동률이면 첫 번째(O-L-H-C)
+        // the order that is worse for the position — on a tie the first (O-L-H-C), like Python's min
         let a = walk(p, &[bar.o, bar.l, bar.h, bar.c]);
         let b = walk(p, &[bar.o, bar.h, bar.l, bar.c]);
         let key = |o: &(Option<Exit>, Option<f64>)| s * o.0.map_or(bar.c, |e| e.price);
@@ -144,7 +144,7 @@ pub fn evaluate_minute(p: &mut Pos, bar: &Bar, mark: Option<&Bar>) -> Result<Opt
     Ok(ex)
 }
 
-/// 라이브 틱 한 점 판정(5초). 체결은 시장가라 price 그대로. 손절이 익절보다 먼저.
+/// Decision on one live tick (5 seconds). It fills at market, so at price itself. The stop comes before the take-profit.
 pub fn evaluate_tick(p: &mut Pos, price: f64) -> Option<Exit> {
     let s = sgn(p);
     if let Some(liq) = p.liq_price {

@@ -1,7 +1,7 @@
-//! 계좌 공유 한도 — 분당 주문 수·코인별 금액·계좌 정지를 한 프로그램의 엔진들이 나눠 쓴다(설계 §6). 물음 = JSON 한 줄, 답 = JSON.
+//! Limits shared by the account — orders per minute, amount per coin and the account stop, shared by the engines of one program (design §6). Question = one line of JSON, answer = JSON.
 //!   reserve{engine, coin, notional[, now]} → {ok, lease} | {ok:false, code}   commit·release{lease[, now]} → {ok}
-//! 열린 포지션·정지 상태는 기억하지 않고 예약마다 원장에서 읽는다 → 재시작·놓친 확정 신호에도 합계가 어긋나지 않는다.
-//! 메모리에는 아직 원장에 안 올라온 예약(기본 5초, 요청의 ttl)과 최근 60초 주문 시각만. 원장을 못 읽으면 막는다.
+//! Open positions and the stop state are not remembered but read from the ledger at every reservation → the sums stay right after a restart or a missed commit.
+//! In memory there are only reservations not yet in the ledger (5 seconds, or the ttl asked for) and the order times of the last 60 seconds. If the ledger cannot be read, it blocks.
 use crate::ledger::now_s;
 use crate::replay::iso_naive;
 use crate::risk::{check_l0, coin_of, L0};
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const TTL_S: f64 = 5.0;
-/// Python 이 메모리 상태(낙폭 감시)를 적는 strategy_state 칸 — core/limits_client.STATE_SLOT.
+/// The strategy_state slot in which the old Python bot wrote its state held in memory (drawdown guard) — core/limits_client.STATE_SLOT.
 const STATE_SLOT: &str = "account_trading_state";
 
 struct Lease { id: u64, coin: String, notional: f64, until: f64 }
@@ -24,12 +24,12 @@ impl Limits {
     pub fn new(db: PathBuf, lim: L0) -> Self { Limits { db, lim, recent: None, leases: vec![], next: 1 } }
 
     fn read(&self) -> rusqlite::Result<Connection> {
-        let c = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;      // WAL 읽기에 쓰기 권한 필요, 없으면 만들지 않는다
+        let c = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;      // reading a WAL file needs the right to write; a missing file is not created
         c.busy_timeout(Duration::from_millis(1000))?;
         Ok(c)
     }
 
-    /// 화면·메신저가 건 상태(risk_state)와 봇 메모리 상태(낙폭 감시) 중 엄격한 쪽. 표가 아직 없으면 ACTIVE.
+    /// The stricter of the state set from screen or messenger (risk_state) and the one the old bot left in its slot. ACTIVE when there is no table yet.
     fn state(c: &Connection) -> rusqlite::Result<&'static str> {
         let has = |t: &str| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [t], |r| r.get::<_, i64>(0)).map(|n| n > 0);
         let mut all = vec![];
@@ -42,7 +42,7 @@ impl Limits {
 
     fn reserve(&mut self, coin: &str, notional: f64, now: f64, ttl: f64) -> rusqlite::Result<Value> {
         let c = self.read()?;
-        if self.recent.is_none() {                    // 기동 뒤 첫 요청: 최근 60초 진입을 원장에서
+        if self.recent.is_none() {                    // first request after a start: the entries of the last 60 seconds come from the ledger
             let since = iso_naive(((now - 60.0) * 1e6) as i64);
             let mut q = c.prepare("SELECT opened_at FROM open_positions WHERE opened_at > ?1 UNION ALL SELECT opened_at FROM trades WHERE opened_at > ?1")?;
             let v = q.query_map([since], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -71,7 +71,7 @@ impl Limits {
                 }),
                 _ => no("BAD_REQUEST"),
             },
-            // 확정 = 원장에 행이 올라온 뒤, 해제 = 체결 실패. 어느 쪽이든 예약만 지운다. ok:false = 이미 만료됨.
+            // commit = after the row is in the ledger, release = the fill failed. Either way only the reservation goes. ok:false = it had expired already.
             Some("commit" | "release") => {
                 let id = r["lease"].as_u64();
                 self.leases.retain(|l| l.until > now);

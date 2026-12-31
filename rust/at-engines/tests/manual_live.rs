@@ -1,4 +1,4 @@
-//! 수동 모의 주문(M91 3단계): 한 요청 = 한 번 · 손절 · 거절 사유 · 재시작 · 결과를 모르는 주문.
+//! Manual paper orders (M91 step 3): one request = once · stop · reasons for refusals · restart · an order of unknown result.
 mod common;
 use at_core::guard::evaluate_tick;
 use at_engines::manual::Manual;
@@ -28,9 +28,9 @@ fn fresh(tag: &str) -> Env {
     std::fs::create_dir_all(&dir).unwrap();
     boot(&dir, T)
 }
-/// 그 폴더의 원장에서 (다시) 뜬다. 값 = 100.
+/// Starts (again) from the ledger in that folder. Price = 100.
 fn boot(dir: &Path, t: f64) -> Env { boot_min(dir, t, 0.0) }
-/// min_cost = 거래소의 최소 주문 금액.
+/// min_cost = smallest order amount of the exchange.
 fn boot_min(dir: &Path, t: f64, min_cost: f64) -> Env {
     let v = spec(min_cost);
     let mut e = Manual::from_spec(&v).unwrap();
@@ -61,7 +61,7 @@ impl Env {
         self.db().execute("INSERT INTO manual_orders (id, kind, coin, side, usd, stop_pct, created_at) VALUES (?, 'open', ?, ?, ?, ?, ?)", rusqlite::params![id, coin, side, usd, stop, at]).unwrap();
     }
     fn ask_close(&self, id: &str, pid: &str) { self.db().execute("INSERT INTO manual_orders (id, kind, position_id, created_at) VALUES (?, 'close', ?, ?)", rusqlite::params![id, pid, self.t]).unwrap(); }
-    /// 실시간 루프의 한 틱: 주문 확인 → 손절 감시 → 요청.
+    /// One tick of the live loop: check orders → watch the stop → requests.
     fn tick(&mut self) {
         self.t += 5.0;
         self.cx.clock.set(self.t);
@@ -90,17 +90,17 @@ fn one_request_is_one_position_even_when_its_row_was_never_closed() {
     v.tick();
     assert_eq!((v.e.open_ids(), v.req("a1").0, v.orders()), (vec!["manual_a1".to_string()], "done".into(), vec!["open buy filled".to_string()]));
     assert!((v.cash() - 399.96).abs() < 0.05, "{}", v.cash());
-    v.db().execute("UPDATE manual_orders SET state = 'new', done_at = NULL", []).unwrap();       // 체결을 저장한 직후, 요청 줄을 맺기 전에 끊김
+    v.db().execute("UPDATE manual_orders SET state = 'new', done_at = NULL", []).unwrap();       // breaks off right after saving the fill, before the request row is settled
     let mut w = boot(&v.dir, v.t);
     assert_eq!(w.e.open_ids(), ["manual_a1"]);
     w.tick();
     assert_eq!((w.e.open_ids().len(), w.req("a1").0, w.orders().len()), (1, "done".into(), 1));
-    w.px(94.0);                                                                                 // 손절(95) 아래
+    w.px(94.0);                                                                                 // below the stop (95)
     w.tick();
     assert!(w.e.open_ids().is_empty() && w.why() == ["stop_loss"]);
     let pnl = w.cx.trades[0]["pnl_usd"].as_f64().unwrap();
     assert!(pnl < -6.0 && pnl > -6.3 && (w.cash() - (500.0 + pnl)).abs() < 1e-6, "{pnl} {}", w.cash());
-    w.db().execute("UPDATE manual_orders SET state = 'new'", []).unwrap();                       // 닫힌 뒤에 같은 요청이 다시 보여도
+    w.db().execute("UPDATE manual_orders SET state = 'new'", []).unwrap();                       // even if the same request shows up again after the close
     w.tick();
     assert!(w.e.open_ids().is_empty() && w.orders() == ["open buy filled", "close sell filled"] && w.req("a1").0 == "done");
 }
@@ -136,7 +136,7 @@ fn bad_requests_are_refused_with_a_reason_and_touch_nothing() {
         assert!(st == "rejected" && r.contains(why), "{id}: {st} {r}");
     }
     assert!(v.e.open_ids().is_empty() && v.orders().is_empty() && v.cash() == 500.0);
-    for k in 0..6 { v.ask(&format!("n{k}"), "AAVE", "long", 20.0, 0.05); }                       // 보유는 다섯까지
+    for k in 0..6 { v.ask(&format!("n{k}"), "AAVE", "long", 20.0, 0.05); }                       // at most five holdings
     v.tick();
     assert!(v.e.open_ids().len() == 5 && v.req("n5").1.contains("limit"), "{:?}", v.req("n5"));
 }
@@ -157,13 +157,13 @@ fn an_unknown_order_is_asked_not_resent_and_a_restart_cancels_it() {
     v.cx.venue = Some(Box::new(|_, _| Answer::Unknown));
     v.ask("x1", "AAVE", "long", 100.0, 0.05);
     v.tick();
-    let mut w = boot(&v.dir, v.t);                                                              // 결과를 모른 채 재시작 = 지갑에 없던 일
+    let mut w = boot(&v.dir, v.t);                                                              // restarted without knowing the result = it never happened in the wallet
     w.tick();
     let (st, r) = w.req("x1");
     assert!(st == "rejected" && r.contains("not_sent") && w.e.open_ids().is_empty() && w.orders() == ["open buy not_sent"] && w.cash() == 500.0, "{st} {r} {:?}", w.orders());
 }
 
-/// 거래소 최소 주문 금액보다 작으면 지갑이 거절한다 → 사람이 읽을 이유로 맺고, 지갑은 그대로.
+/// Below the smallest order amount of the exchange the wallet refuses → settled with a reason a person can read, and the wallet is as it was.
 #[test]
 fn a_fill_the_wallet_refuses_is_explained() {
     let dir = std::env::temp_dir().join(format!("manual_min_{}", std::process::id()));
@@ -179,7 +179,7 @@ fn a_fill_the_wallet_refuses_is_explained() {
     assert_eq!((v.req("m2").0, v.e.open_ids().len()), ("done".into(), 1));
 }
 
-/// 묶음 2차 4번.
+/// Bundle review 2, no. 4.
 #[test]
 fn manual_open_must_record_actual_rounded_notional_as_size_usd() {
     use at_engines::manual::Manual;

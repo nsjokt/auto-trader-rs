@@ -1,5 +1,5 @@
-//! 거래소가 "그만 물으라"고 막은 동안의 규칙(12-27 사용자 결정): 묻는 때 = 판단하는 때.
-//! 엔진이 불릴 때마다 필요한 값을 무엇이든 받는다. 그 사이(30초)에는 엔진을 부르지 않는다. 엔진마다 드문 점검을 하나씩 시험하는 대신 규칙을 실제 감시 루프로 본다(검수 12~15 가 네 번 다른 값에서 어긋남).
+//! The rule while an exchange blocks us with "stop asking" (user decision 12-27): time to ask = time to decide.
+//! Whenever an engine is called it may fetch whatever it needs. In between (30 seconds) the engine is not called. Instead of one test per rare check of each engine, the rule is seen through the real watch loop (reviews 12 to 15 found four different values out of step).
 mod common;
 use at_runtime::ledger::Ledger;
 use at_runtime::live::{run, Cfg, Time};
@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, String>;
 const PERP: &str = "BINANCE:XRPUSDT.PERP";
-const T: f64 = 1_798_027_200.0 - 20.0;      // 시간봉 마감 20초 전
+const T: f64 = 1_798_027_200.0 - 20.0;      // 20 seconds before an hourly bar closes
 
-/// 시세 서비스: 살아 있지만 모든 것에 "쉬는 중"
+/// Market data service: alive, but "resting" for everything
 fn resting() -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
@@ -38,7 +38,7 @@ fn exch(url: &str) -> Res<Value> {
         _ => return Err(format!("unknown address {url}")),
     })
 }
-/// 불릴 때마다 가격·호가·구간이 다른 펀딩 둘·환율을 묻고 무엇이 비었나 적는다.
+/// On every call asks for price, book, two funding ranges and the exchange rate, and notes what was empty.
 #[derive(Default)]
 struct Asker { seen: Vec<(&'static str, f64, Vec<&'static str>)> }
 impl Asker {
@@ -64,7 +64,7 @@ impl Engine for Asker {
     fn restore(&mut self, _: &[RestoredOpen]) -> Res<()> { Ok(()) }
     fn open_rows(&self) -> Vec<Value> { vec![] }
 }
-/// 보유 하나를 쥔 원장 폴더와, 막힌 거래소를 보는 판(gap = 쉬는 간격)
+/// Ledger folder with one holding, and a ctx that sees a blocked exchange (gap = time between questions)
 fn made(tag: &str, gap: Duration) -> (std::path::PathBuf, Ctx) {
     let dir = std::env::temp_dir().join(format!("blocked_{tag}_{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
@@ -79,7 +79,7 @@ fn made(tag: &str, gap: Duration) -> (std::path::PathBuf, Ctx) {
     cx.live = Some(Live { quotes: Some(q), store: None, limits: std::sync::Arc::new(std::sync::Mutex::new(lim)), lease: None, lost: Default::default() });
     (dir, cx)
 }
-/// 막힌 채 뜬 감시 루프 40초(여덟 틱 + 봉 마감 하나). 가상 시계라 진짜 시간은 안 흐른다: gap 0 = 늘 돈다, 한 시간 = 자리를 잡으며 물은 뒤로 내내 쉰다.
+/// 40 seconds of a watch loop started while blocked (eight ticks + one bar close). On a virtual clock, so no real time passes: gap 0 = always runs, one hour = rests all the way after what it asked while taking the seat.
 fn go(tag: &str, gap: Duration) -> Vec<(&'static str, f64, Vec<&'static str>)> {
     let (dir, mut cx) = made(tag, gap);
     let cfg = Cfg { owner: "rust".into(), close_delay: 3.0, tick_s: 5.0, hb_s: 10.0, ttl_s: 30.0, poll_s: 1.0, mine: true, cover: None, px_fail_s: 600.0, hold: None, window: (None, None), spec: None, fire_on_start: false, status: None, end: Some(T + 40.0) };
@@ -98,7 +98,7 @@ fn whenever_the_engine_is_called_it_gets_everything_it_asks_for() {
         if tag == "rest" { assert_eq!(ticks, 0, "the watch ran while resting: {l:?}") } else { assert!(ticks >= 8, "the watch does not run: {l:?}") }
     }
 }
-/// 둘째 프로그램이 자리를 쥔 채 매매 프로그램이 막힌 동안 뜬다: '시작 중'(= 돌려 달라)이라 말했으면, 돌려받은 자리를 쉬는 바퀴에도 잡는다(검수 16 — 못 잡으면 둘째가 10분을 다시 쥔다).
+/// The trading program starts while the second program holds the seat and the exchange blocks: once it said 'starting' (= give it back), it takes the returned seat even in a resting round (review 16 — if it does not, the second one holds on for another 10 minutes).
 #[test]
 fn a_seat_asked_for_while_blocked_is_taken_even_in_a_resting_round() {
     let (dir, mut cx) = made("seat", Duration::from_secs(3600));

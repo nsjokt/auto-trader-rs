@@ -1,4 +1,4 @@
-//! 시세 서비스가 끊기면 거래소에서 직접 받는다(M102.1 ①). 응답 모양 = 12-26 실제 응답을 줄인 것.
+//! When the market data service is cut off, values come straight from the exchange (M102.1 ①). Shape of the answers = real ones of 12-26, cut down.
 use at_runtime::direct::{self, Res};
 use at_runtime::quotes::Quotes;
 use serde_json::{json, Value};
@@ -23,7 +23,7 @@ fn fake(url: &str) -> Res<Value> {
     })
 }
 
-/// 대답 하나를 되풀이하는 시세 서비스.
+/// A market data service that repeats one answer.
 fn md(code: &'static str, body: &'static str, hits: &'static AtomicU32) -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
@@ -63,7 +63,7 @@ fn bad_answers_are_errors_and_without_the_switch_nothing_goes_out() {
     assert!(off.price("BINANCE:BTCUSDT.SPOT").is_err_and(|e| !e.contains("direct")));
 }
 
-/// 서비스가 거절한 종목(404)은 직접 묻지 않는다. 거래소 조회 실패(502)는 그 요청만 직접 — 서비스는 살아 있다. 끊긴 서비스는 30초에 한 번만 두드린다.
+/// A symbol the service refuses (404) is not asked for directly. When the exchange lookup failed (502), only that request goes directly — the service is alive. A service that is cut off is knocked at only once in 30 seconds.
 #[test]
 fn a_living_service_stays_in_charge() {
     static A: AtomicU32 = AtomicU32::new(0);
@@ -79,7 +79,7 @@ fn a_living_service_stays_in_charge() {
     assert_eq!(C.load(Ordering::SeqCst), 1, "it does not hang on a dead service at every question");
 }
 
-/// 결정 32(12-27): 거래소가 막은 동안에는 보유 종목만 30초에 한 번 직접 묻는다.
+/// Decision 32 (12-27): while the exchange blocks us, only what is held is asked for directly, once in 30 seconds.
 #[test]
 fn a_blocked_exchange_is_asked_only_for_what_is_held() {
     static A: AtomicU32 = AtomicU32::new(0);
@@ -109,7 +109,7 @@ fn a_blocked_exchange_is_asked_only_for_what_is_held() {
         q.gap = std::time::Duration::ZERO;
         assert!(next(&q) && q.book("BINANCE:XRPUSDT.PERP").is_ok() && N.load(Ordering::SeqCst) == n + 3, "again once the interval has passed");
     }
-    // 시세 서비스가 죽어 직접 묻다가 막혀도 같다. 다른 거래소는 그대로
+    // the same when the market data service is dead and asking directly gets blocked. Other exchanges are not affected
     static M: AtomicU32 = AtomicU32::new(0);
     fn ban(url: &str) -> Res<Value> { M.fetch_add(1, Ordering::SeqCst); if url.contains("binance") { Err(format!("{url}: curl: (22) The requested URL returned error: 429")) } else { fake(url) } }
     let q = Quotes::new("http://127.0.0.1:1").with_direct(ban);

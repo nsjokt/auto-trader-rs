@@ -1,4 +1,4 @@
-//! M89 P1 at-core — 운영 엔진이 함께 쓰는 순수 계산. 판단은 Python 정본과 함수 단위 골든으로 같음을 증명한다.
+//! M89 P1 at-core — the pure calculations the operating engines share. Function-level goldens prove that the decisions equal the Python originals.
 pub mod guard;
 /// Private part (M107.2) — present in the operating repository only; build.rs sets `cfg(private)` when the folder is there.
 #[cfg(private)]

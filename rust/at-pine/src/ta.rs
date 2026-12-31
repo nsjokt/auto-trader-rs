@@ -1,12 +1,12 @@
-//! Pine 의 ta.* — 부르는 자리마다 구조체 하나(그 자리가 불린 봉만 쌓인다). 뜻은 TradingView 내보내기와 견줬다(results/lab/pine/).
-//! 창 = 마지막 n 개의 na 아닌 값. 합과 평균은 TV 처럼 굴리고(Roll), 나머지는 봉마다 창을 다시 본다(창 200 × 3만 봉 = 수 ms).
+//! ta.* of Pine — one struct for each call site (only the bars on which that site was called pile up). The meaning was compared with TradingView exports (results/lab/pine/).
+//! Window = the last n values that are not na. Sums and averages roll as in TV (Roll), the rest looks at the window anew on every bar (window of 200 × 30,000 bars = some ms).
 use crate::rt::*;
 use crate::EPS;
 
 const KEEP: usize = 20_000;
 fn int(n: f64, what: &str) -> usize { let n = n.trunc(); assert!(n >= 1.0 && n <= KEEP as f64, "length {n} of {what}"); n as usize }
 
-/// na 를 뺀 과거.
+/// The past without the na values.
 #[derive(Default)]
 pub struct Win { v: Vec<f64>, bar: Vec<f64> }
 impl Win {
@@ -15,7 +15,7 @@ impl Win {
     fn tail(&self, n: usize) -> Option<&[f64]> { self.v.len().checked_sub(n).map(|a| &self.v[a..]) }
     fn sum(&self, n: usize) -> f64 { self.tail(n).map_or(NAN, |w| w.iter().sum()) }
 }
-/// na 도 한 칸을 차지하는 과거(봉 수로 세는 함수).
+/// A past where na takes a place too (functions that count bars).
 #[derive(Default)]
 pub struct Raw { v: Vec<f64> }
 impl Raw {
@@ -24,7 +24,7 @@ impl Raw {
     fn tail(&self, n: usize) -> Option<&[f64]> { self.v.len().checked_sub(n).map(|a| &self.v[a..]).filter(|w| w.iter().all(|x| !x.is_nan())) }
 }
 
-/// 굴리는 합: 나가는 값을 빼고 새 값을 더하며 버림 오차를 따로 모은다(Neumaier). 마지막 자리까지 TV 를 따라야 같은 값끼리의 비교(피벗)가 맞는다.
+/// A rolling sum: takes off the value that leaves, adds the new one and collects the rounding error apart (Neumaier). It has to follow TV down to the last digit for comparisons between equal values (pivots) to come out right.
 #[derive(Default)]
 struct Roll { w: Win, n: usize, s: f64, c: f64 }
 impl Roll {
@@ -115,7 +115,7 @@ impl Dev { pub fn f(&mut self, x: f64, n: f64) -> f64 { let n = int(n, "ta.dev")
 #[derive(Default)] pub struct Cci(Sma, Dev);
 impl Cci { pub fn f(&mut self, x: f64, n: f64) -> f64 { let (m, d) = (self.0.f(x, n), self.1.f(x, n)); (x - m) / (0.015 * d) } }
 
-/// highest·lowest(d = 1·-1). 창 = 마지막 n 개의 na 아닌 값, 봉 번호가 n-1 이 되기 전은 na.
+/// highest and lowest (d = 1, -1). Window = the last n values that are not na; na until the bar number reaches n-1.
 #[derive(Default)] pub struct Ext(Win);
 impl Ext {
     fn both(&mut self, x: f64, n: f64, d: f64, bar: f64) -> (f64, f64) {
@@ -130,7 +130,7 @@ impl Ext {
     pub fn f(&mut self, x: f64, n: f64, d: f64, bar: f64) -> f64 { self.both(x, n, d, bar).0 }
     pub fn bars(&mut self, x: f64, n: f64, d: f64, bar: f64) -> f64 { self.both(x, n, d, bar).1 }
 }
-/// pivothigh·pivotlow: 오른쪽 r 봉은 넘지 못하고(같아도 안 됨), 왼쪽 l 봉은 같아도 된다.
+/// pivothigh and pivotlow: the r bars on the right must not exceed it (nor equal it), the l bars on the left may equal it.
 #[derive(Default)] pub struct Pivot(Raw);
 impl Pivot {
     pub fn f(&mut self, x: f64, l: f64, r: f64, d: f64) -> f64 {
@@ -157,7 +157,7 @@ impl Cross {
 }
 #[derive(Default)] pub struct Since(Option<f64>);
 impl Since { pub fn f(&mut self, c: bool) -> f64 { self.0 = if c { Some(0.0) } else { self.0.map(|x| x + 1.0) }; self.0.unwrap_or(NAN) } }
-/// valuewhen — 조건이 참이던 봉의 값(na 도 한 번으로 센다).
+/// valuewhen — the value on the bars where the condition was true (na counts as one time too).
 pub struct When<A>(Vec<A>);
 impl<A> Default for When<A> { fn default() -> Self { When(vec![]) } }
 impl<A: Na> When<A> { pub fn f(&mut self, c: bool, x: A, k: f64) -> A { let k = k.trunc(); assert!(k >= 0.0, "occurrence {k} of ta.valuewhen"); if c { if self.0.len() >= 2 * KEEP { self.0.drain(..KEEP); } self.0.push(x) } self.0.len().checked_sub(k as usize + 1).map_or_else(A::na, |i| self.0[i].clone()) } }
@@ -166,13 +166,13 @@ impl<A: Na> When<A> { pub fn f(&mut self, c: bool, x: A, k: f64) -> A { let k = 
 impl Mono { pub fn f(&mut self, x: f64, n: f64, d: f64) -> bool { let n = int(n, "ta.rising·falling"); let Some(p) = self.last.filter(|p| !p.is_nan()) else { self.last = Some(x); return false }; self.n = if (x - p) * d > EPS { self.n + 1.0 } else { 0.0 }; self.last = Some(x); self.n >= n as f64 } }
 #[derive(Default)] pub struct Cum(f64);
 impl Cum { pub fn f(&mut self, x: f64) -> f64 { if !x.is_nan() { self.0 += x } self.0 } }
-/// 처음부터의 최고·최저.
+/// Highest or lowest since the beginning.
 #[derive(Default)] pub struct Peak(Option<f64>);
 impl Peak { pub fn f(&mut self, x: f64, d: f64) -> f64 { if !x.is_nan() && self.0.is_none_or(|p| (x - p) * d > 0.0) { self.0 = Some(x) } self.0.unwrap_or(NAN) } }
 #[derive(Default)] pub struct Fix(Option<f64>);
 impl Fix { pub fn f(&mut self, x: f64) -> f64 { if !na(x) { self.0 = Some(x) } self.0.unwrap_or(NAN) } }
 
-/// 참 변동폭. 앞 봉이 없으면 first 일 때만 고가-저가.
+/// True range. Without a bar before, high − low only when first is set.
 pub fn tr(cx: &Cx, first: bool) -> f64 { let (b, p) = (cx.b, cx.at(1.0).c); if p.is_nan() { if first { b.h - b.l } else { NAN } } else { (b.h - b.l).max((b.h - p).abs()).max((b.l - p).abs()) } }
 pub fn tr_at(cx: &Cx, k: f64) -> f64 { let (b, p) = (cx.at(k), cx.at(k + 1.0).c); if p.is_nan() { NAN } else { (b.h - b.l).max((b.h - p).abs()).max((b.l - p).abs()) } }
 #[derive(Default)] pub struct Rsi { p: Option<f64>, u: Rma, d: Rma }
@@ -246,7 +246,7 @@ impl Dmi {
 impl Atr { pub fn f(&mut self, cx: &Cx, n: f64) -> f64 { self.0.f(tr(cx, true), n) } }
 #[derive(Default)] pub struct Supertrend { a: Atr, k: Option<f64>, lo: f64, up: f64, line: f64 }
 impl Supertrend {
-    /// (선, 방향 1 = 내림 · -1 = 오름). 배수는 첫 호출의 값을 계속 쓴다(TradingView 가 그렇다).
+    /// (line, direction 1 = down · -1 = up). The multiplier of the first call is kept (as TradingView does).
     pub fn f(&mut self, cx: &Cx, k: f64, n: f64) -> (f64, f64) {
         let first = self.k.is_none();
         let k = *self.k.get_or_insert(k);
@@ -268,12 +268,12 @@ impl Sar {
         if cx.bar_index < 1.0 { return NAN }
         let mut fresh = false;
         if cx.bar_index == 1.0 { self.on = true; fresh = true; self.long = b.c - p.c > EPS; (self.ep, self.r) = if self.long { (b.h, p.l) } else { (b.l, p.h) }; self.af = start }
-        if !self.on { return NAN }      // 1번 봉에 안 불렸으면 끝까지 na(TradingView)
+        if !self.on { return NAN }      // not called on bar 1 = na to the end (TradingView)
         self.r += self.af * (self.ep - self.r);
         if self.long && self.r - b.l > EPS { fresh = true; self.long = false; self.r = b.h.max(self.ep); self.ep = b.l; self.af = start }
         else if !self.long && b.h - self.r > EPS { fresh = true; self.long = true; self.r = b.l.min(self.ep); self.ep = b.h; self.af = start }
         if !fresh && (if self.long { b.h - self.ep } else { self.ep - b.l }) > EPS { self.ep = if self.long { b.h } else { b.l }; self.af = (self.af + inc).min(top) }
-        self.r = if self.long { self.r.min(p.l).min(q.l) } else { self.r.max(p.h).max(q.h) };      // f64::min·max 는 na 를 빼고 본다(2번 봉 전의 q)
+        self.r = if self.long { self.r.min(p.l).min(q.l) } else { self.r.max(p.h).max(q.h) };      // f64::min and max leave out na (q before bar 2)
         self.r
     }
 }
@@ -297,10 +297,10 @@ impl Rank {
     pub fn linear(&mut self, x: f64, n: f64, p: f64) -> f64 { self.sorted(x, n).map_or(NAN, |w| pct_linear(&w, p)) }
     pub fn nearest(&mut self, x: f64, n: f64, p: f64) -> f64 { self.sorted(x, n).map_or(NAN, |w| pct_nearest(&w, p)) }
     pub fn median(&mut self, x: f64, n: f64) -> f64 { self.sorted(x, n).map_or(NAN, |w| { let k = w.len(); if k % 2 == 1 { w[k / 2] } else { (w[k / 2 - 1] + w[k / 2]) / 2.0 } }) }
-    /// 가장 잦은 값, 같으면 작은 값.
+    /// The most frequent value, the smaller one on a tie.
     pub fn mode(&mut self, x: f64, n: f64) -> f64 { self.sorted(x, n).map_or(NAN, |w| { let (mut best, mut n) = (w[0], 0); for y in &w { let c = w.iter().filter(|z| *z == y).count(); if c > n { (best, n) = (*y, c) } } best }) }
 }
-/// 거래량 가중 평균가. 닻이 참인 봉에서 다시 센다.
+/// Volume-weighted average price. Counts anew on a bar where the anchor is true.
 #[derive(Default)] pub struct Vwap { pv: f64, v: f64, on: bool }
 impl Vwap {
     pub fn f(&mut self, cx: &Cx, x: f64, anchor: bool) -> f64 {

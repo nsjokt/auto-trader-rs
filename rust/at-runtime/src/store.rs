@@ -1,10 +1,10 @@
-//! 시세 서비스 저장소 읽기 — Python core/marketdata(store.Store._files_frame·available_at, client._Snapshot.candles)와 같은 봉.
-//! 리플레이 = as_of(공개 시각 ≤ 지금)로 자른 봉. 라이브도 같은 저장소를 읽는다(백테 = 라이브).
+//! Reads the store of the market data service — the same bars as the Python core/marketdata (store.Store._files_frame, available_at, client._Snapshot.candles).
+//! Replay = bars cut as of a time (published ≤ now). Live reads the same store (backtest = live).
 use crate::data::{read_cols, Res};
 use std::path::Path;
 
 pub const BACKFILL_LAG_MS: i64 = 7 * 86_400_000;
-/// 방금 닫힌 봉을 기다리는 기한 = 봉 마감 + 이 시간(Python core/marketdata/spec.LATE_WAIT_S 와 같은 값 — 골든 kind=view 가 지킨다).
+/// How long to wait for the bar just closed = its close + this time (LATE_WAIT_S of the Python core/marketdata/spec — held by the golden kind=view).
 pub const LATE_WAIT_MS: i64 = 20_000;
 
 pub fn tf_ms(tf: &str) -> Res<i64> {
@@ -16,11 +16,11 @@ pub fn tf_ms(tf: &str) -> Res<i64> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar { pub t_ms: i64, pub open: f64, pub high: f64, pub low: f64, pub close: f64, pub volume: f64 }
 
-/// 한 시리즈의 고정 표(시각순) + 공개 시각.
+/// The fixed table of one series (in time order) + when each bar became available.
 pub struct BarStore { pub step: i64, t: Vec<i64>, avail: Vec<i64>, cols: [Vec<f64>; 5] }
 
 impl BarStore {
-    /// root = 저장소(…/market), 시리즈 = venue/market/base/tf. 매니페스트 파일만 읽는다.
+    /// root = the store (…/market), series = venue/market/base/tf. Reads only the files of the manifest.
     pub fn open(root: &Path, venue: &str, market: &str, base: &str, tf: &str) -> Res<Self> {
         let key = format!("{venue}/{market}/{base}/{tf}");
         let corr = root.join("corrections.jsonl");
@@ -61,7 +61,7 @@ impl BarStore {
         Ok(s)
     }
 
-    /// first = 이 시리즈 수집 시작(첫 ingested_at). 그 전에 마감한 봉 = 첫 백필 → 마감 시각에 보인 것으로(Python available_at 과 같은 규칙).
+    /// first = when collecting this series began (first ingested_at). Bars closed before that = the first backfill → taken as visible at their close (same rule as the Python available_at).
     fn push(&mut self, t: i64, ing: i64, first: i64, v: [f64; 5]) {
         let close = t + self.step;
         self.avail.push(if ing - close > BACKFILL_LAG_MS || close <= first { close } else { ing });
@@ -69,7 +69,7 @@ impl BarStore {
         for k in 0..5 { self.cols[k].push(v[k]); }
     }
 
-    /// 표를 직접(시험·라이브 수신 봉). t 는 오름차순이어야 한다.
+    /// A table given directly (tests, bars received live). t must ascend.
     pub fn from_rows(step: i64, t: &[i64], ing: &[i64], cols: [&[f64]; 5]) -> Res<Self> {
         if t.windows(2).any(|w| w[0] >= w[1]) { return Err("bar times are not ascending".into()) }
         let mut s = BarStore { step, t: vec![], avail: vec![], cols: Default::default() };
@@ -79,25 +79,25 @@ impl BarStore {
     }
 
     pub fn avail(&self) -> &[i64] { &self.avail }
-    /// 마지막 봉이 닫힌 시각(ms).
+    /// When the last bar closed (ms).
     pub fn end(&self) -> Option<i64> { self.t.last().map(|t| t + self.step) }
 
-    /// open_ms(또는 그 뒤) 봉이 now_ms 까지 저장됐나.
+    /// Was the bar of open_ms (or a later one) stored by now_ms.
     pub fn has(&self, open_ms: i64, now_ms: i64) -> bool { self.t.iter().zip(&self.avail).rev().take_while(|(t, _)| **t >= open_ms).any(|(_, a)| *a <= now_ms) }
 
-    /// open_ms 봉이 저장된 시각(ms). None = 끝내 안 온 봉.
+    /// When the bar of open_ms was stored (ms). None = it never came.
     pub fn came(&self, open_ms: i64) -> Option<i64> { self.t.binary_search(&open_ms).ok().map(|i| self.avail[i]) }
 
-    /// 엔진이 보는 봉(ReplayBars.candles): 마감 + LATE_WAIT 안에 저장된 봉은 기다려서 보고, 아직 안 왔으면 빈 목록(오면 그때 다시 판단한다 — Ctx.arrived).
+    /// The bars an engine sees (ReplayBars.candles): one stored within close + LATE_WAIT is waited for and seen; when it has not come yet the list is empty (it is judged when it comes — Ctx.arrived).
     pub fn view(&self, now_ms: i64, n: i64) -> Vec<Bar> {
         let exp = now_ms.div_euclid(self.step) * self.step - self.step;
         let out = self.candles(now_ms.max(exp + self.step + LATE_WAIT_MS), n);
         if out.last().is_some_and(|b| b.t_ms >= exp) { out } else { vec![] }
     }
 
-    /// _Snapshot.candles(now_ms, n): 공개된 봉 중 마지막 봉부터 n 봉 길이 창(시각 기준) 안의 공개된 봉.
+    /// _Snapshot.candles(now_ms, n): the available bars within a window of n bar lengths (by time) back from the last available one.
     pub fn candles(&self, now_ms: i64, n: i64) -> Vec<Bar> {
-        // 공개 시각 ≥ 봉 마감이라 now 뒤에 시작한 봉은 볼 것도 없다 → 거기서부터 거꾸로 첫 공개 봉(리플레이가 봉마다 전체를 훑지 않게)
+        // a bar is available only after its close, so bars that began after now need no look → from there back to the first available one (so that a replay does not go through the whole table on every bar)
         let Some(li) = (0..self.t.partition_point(|&t| t <= now_ms)).rev().find(|&i| self.avail[i] <= now_ms) else { return vec![] };
         let (last, t0) = (self.t[li], self.t[0]);
         let mut lo = (last - (n - 1) * self.step).max(t0);
@@ -110,6 +110,6 @@ impl BarStore {
         r.map(move |i| (i, Bar { t_ms: self.t[i], open: c[0][i], high: c[1][i], low: c[2][i], close: c[3][i], volume: c[4][i] }))
     }
 
-    /// 저장된 봉 중 after < 시작 ≤ to(공개 시각은 안 본다 — Pine 표를 이어 갈 때).
+    /// Stored bars with after < open ≤ to (whatever their availability — for carrying on a Pine table).
     pub fn after(&self, after: i64, to: i64) -> Vec<Bar> { self.rows(self.t.partition_point(|&t| t <= after)..self.t.partition_point(|&t| t <= to).max(self.t.partition_point(|&t| t <= after))).map(|(_, b)| b).collect() }
 }

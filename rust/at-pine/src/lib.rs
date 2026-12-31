@@ -1,6 +1,6 @@
-//! Pine 전략 실행 라이브러리(M89 §13) — scripts/pyne2rs.py 가 만든 코드(gen/)가 쓴다. 정답 = 같은 Python 생성물을 PyneCore 로 돌린 판단표.
-//! 수는 전부 f64(Pine int 도 — 2^53 까지 정확), na = NaN. 닫힌 봉만 다룬다(형성 중 봉 되돌리기 없음).
-//! 새 길(M104.3): `at-pine convert` = convert(원문 → Rust) · rt·ta·broker(그 생성물의 실행 바탕). Hist·Cx·Security below serve the operating generated file (private part).
+//! Library for running Pine strategies (M89 §13) — used by the code of the old Python route (scripts/pyne2rs.py, now on the archive branch). The right answer = the decision table of the same Python code run in PyneCore.
+//! All numbers are f64 (Pine ints too — exact up to 2^53), na = NaN. Closed bars only (no rolling back of a bar still forming).
+//! The new route (M104.3): `at-pine convert` = convert (source → Rust) · rt, ta, broker (what that generated code runs on). Hist·Cx·Security below serve the operating generated file (private part).
 pub mod broker;
 pub mod convert;
 pub mod drive;
@@ -13,24 +13,24 @@ pub mod gen;
 pub mod rt;
 pub mod ta;
 
-pub const EPS: f64 = 1e-10;              // Pine 비교 여유(PyneCore core/pine_compare.EPSILON) — 정확히 1e-10 차이는 같음
+pub const EPS: f64 = 1e-10;              // tolerance of Pine comparisons (PyneCore core/pine_compare.EPSILON) — a difference of exactly 1e-10 counts as equal
 #[inline] pub fn lt(a: f64, b: f64) -> bool { -EPS > a - b }
 #[inline] pub fn gt(a: f64, b: f64) -> bool { EPS < a - b }
 #[inline] pub fn le(a: f64, b: f64) -> bool { EPS >= a - b }
 #[inline] pub fn ge(a: f64, b: f64) -> bool { -EPS <= a - b }
 #[inline] pub fn eq(a: f64, b: f64) -> bool { let d = a - b; (-EPS..=EPS).contains(&d) }
 #[inline] pub fn ne(a: f64, b: f64) -> bool { let d = a - b; (EPS < d || -EPS > d) && a.is_finite() && b.is_finite() }
-/// math.max·min: 하나라도 na 면 na.
+/// math.max and min: na when any one is na.
 #[inline] pub fn max(v: &[f64]) -> f64 { v.iter().skip(1).fold(v[0], |m, &x| if m.is_nan() || x.is_nan() { f64::NAN } else if x > m { x } else { m }) }
 #[inline] pub fn min(v: &[f64]) -> f64 { v.iter().skip(1).fold(v[0], |m, &x| if m.is_nan() || x.is_nan() { f64::NAN } else if x < m { x } else { m }) }
 #[inline] pub fn sqrt(x: f64) -> f64 { if x < 0.0 { f64::NAN } else { x.sqrt() } }
 
-/// range(a, b, step) — 끝 제외(Python), step 0 은 변환기가 만들지 않는다.
+/// range(a, b, step) — end left out (Python); the converter never makes step 0.
 pub fn range(a: f64, b: f64, step: f64) -> impl Iterator<Item = f64> {
     let n = if step > 0.0 { ((b - a) / step).ceil() } else { ((a - b) / -step).ceil() }.max(0.0) as usize;
     (0..n).map(move |i| a + step * i as f64)
 }
-/// Pine `for i = a to b by step`: 끝 포함, a > b 면 거꾸로, na 면 안 돈다.
+/// Pine `for i = a to b by step`: end included, backwards when a > b, does not run when na.
 pub fn pine_range(a: f64, b: f64, step: f64) -> impl Iterator<Item = f64> {
     let (n, s) = if a.is_nan() || b.is_nan() { (0, 1.0) } else {
         let st = step.trunc().abs().max(1.0);
@@ -40,7 +40,7 @@ pub fn pine_range(a: f64, b: f64, step: f64) -> impl Iterator<Item = f64> {
     (0..n).map(move |i| a + s * i as f64)
 }
 
-/// 시리즈 과거 값(고정 크기). at(1) = 직전 봉. 저장된 것보다 오래된 봉 = na, 크기를 넘는 참조 = 멈춤(조용히 틀린 값을 주지 않는다).
+/// Past values of a series (fixed size). at(1) = the bar before. A bar older than what is stored = na, a reference beyond the size = stop (it does not silently give a wrong value).
 pub struct Hist { v: Vec<f64>, n: usize }
 pub const MAX_BACK: usize = 1024;
 impl Default for Hist { fn default() -> Self { Hist { v: vec![f64::NAN; MAX_BACK], n: 0 } } }
@@ -51,18 +51,18 @@ impl Hist {
         assert!((1..=MAX_BACK).contains(&k), "series reference [{k}] outside 1 to {MAX_BACK}");
         if k > self.n { f64::NAN } else { self.v[(self.n - k) % MAX_BACK] }
     }
-    /// x[k] — k = 0 이면 지금 값.
+    /// x[k] — the present value when k = 0.
     #[inline] pub fn get(&self, now: f64, k: f64) -> f64 { if k == 0.0 { now } else { self.at(k) } }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Bar { pub t: f64, pub o: f64, pub h: f64, pub l: f64, pub c: f64, pub v: f64 }      // t = 봉 시작(UTC ms)
+pub struct Bar { pub t: f64, pub o: f64, pub h: f64, pub l: f64, pub c: f64, pub v: f64 }      // t = start of the bar (UTC ms)
 
-/// 봉 하나를 볼 때의 환경: 지금 봉 + 원 시리즈의 과거.
+/// What one bar sees: the present bar + the past of the raw series.
 pub struct Cx { pub b: Bar, pub bar_index: f64, pub step_ms: f64, pub open: Hist, pub high: Hist, pub low: Hist, pub close: Hist, pub volume: Hist }
 impl Cx {
     pub fn new(step_ms: f64) -> Self { Cx { b: Bar::default(), bar_index: -1.0, step_ms, open: Hist::default(), high: Hist::default(), low: Hist::default(), close: Hist::default(), volume: Hist::default() } }
-    /// 다음 봉으로(직전 봉을 과거로).
+    /// On to the next bar (the last one becomes the past).
     pub fn next(&mut self, b: Bar) {
         if self.bar_index >= 0.0 { let p = self.b; self.open.push(p.o); self.high.push(p.h); self.low.push(p.l); self.close.push(p.c); self.volume.push(p.v); }
         self.b = b;
@@ -70,7 +70,7 @@ impl Cx {
     }
 }
 
-/// request.security(다른 종목, lookahead_off): 차트 봉이 닫힐 때까지 닫힌 보조 봉만 차례로 계산하고 마지막 값을 준다.
+/// request.security (another symbol, lookahead_off): computes the secondary bars closed by the time the chart bar closes, one after the other, and gives the last value.
 pub struct Security<const N: usize> { cx: Cx, bars: Vec<Bar>, next: usize, last: [f64; N] }
 impl<const N: usize> Security<N> {
     pub fn new(step_ms: f64) -> Self { Security { cx: Cx::new(step_ms), bars: vec![], next: 0, last: [f64::NAN; N] } }
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn comparisons() {
-        // 차이가 정확히 1e-10 = 같음(0 과 비교하면 반올림이 안 낀다)
+        // a difference of exactly 1e-10 = equal (compared with 0 there is no rounding in it)
         assert!(!gt(1e-10, 0.0) && !lt(-1e-10, 0.0) && ge(-1e-10, 0.0) && le(1e-10, 0.0) && eq(1e-10, 0.0) && eq(-1e-10, 0.0) && !ne(1e-10, 0.0) && !ne(-1e-10, 0.0));
         assert!(gt(1.1e-10, 0.0) && lt(-1.1e-10, 0.0) && !ge(-1.1e-10, 0.0) && !le(1.1e-10, 0.0) && !eq(1.1e-10, 0.0) && ne(1.1e-10, 0.0) && ne(-1.1e-10, 0.0));
         for f in [lt, gt, le, ge, eq, ne] { assert!(!f(N, 1.0) && !f(1.0, N) && !f(N, N)) }

@@ -1,5 +1,5 @@
-//! 판단(주문·plot 값)에서 거꾸로 따라가며 필요한 문장만 고르고 Rust 로 쓴다.
-//! unit 0 = 차트 봉에서 도는 본문, unit k = request.security 의 식 하나를 위해 그 주기 봉에서 도는 본문(필요한 문장만 다시 돈다).
+//! Goes back from the decisions (orders, plot values), picks only the statements they need and writes them in Rust.
+//! unit 0 = the body that runs on the chart bars, unit k = a body for one expression of request.security that runs on the bars of that interval (only the statements it needs run again).
 use super::lower::{rust, safe, Deps, First, Kind, Low, Stm, BK};
 use super::{Fail, Out};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -23,7 +23,7 @@ impl Index {
         for (v, id) in &l.muts { x.muts.entry(l.group(*v)).or_default().push(*id) }
         let mut owners: HashMap<usize, HashSet<usize>> = HashMap::new();
         for (v, y) in l.vars.iter().enumerate() { owners.entry(l.group(v)).or_default().insert(y.owner); }
-        x.local = owners.into_iter().filter_map(|(g, o)| match o.into_iter().collect::<Vec<_>>()[..] { [o] => Some((g, o)), _ => None }).collect();      // 한 곳에서만 보이는 배열 → 그 주인
+        x.local = owners.into_iter().filter_map(|(g, o)| match o.into_iter().collect::<Vec<_>>()[..] { [o] => Some((g, o)), _ => None }).collect();      // an array seen from one place only → its owner
         for (c, y) in l.calls.iter().enumerate() { x.calls.entry(y.fun).or_default().push(c) }
         x
     }
@@ -47,7 +47,7 @@ impl Need {
                         if let Some(p) = i.parent { q.push(N::Stm(u, p)) }
                         for b in x.breaks.get(&id).into_iter().flatten() { q.push(N::Stm(u, *b)) }
                     }
-                    // 효과가 필요한 문 — 함수 안이면 그 함수를 부르는 문도 모두
+                    // a statement needed for its effect — inside a function, every statement that calls the function too
                     N::Eff(u, id) => {
                         if !self.eff.insert((u, id)) { continue }
                         q.push(N::Stm(u, id));
@@ -83,7 +83,7 @@ impl Need {
                     }
                 }
             }
-            // 함수는 한 벌이다: 어느 unit 에서 쓰는 문이면 그 함수를 부르는 모든 unit 이 그 문의 재료를 갖춘다
+            // a function exists once: whichever unit uses the statement, every unit that calls the function provides what the statement needs
             let mut by: HashMap<usize, BTreeSet<usize>> = HashMap::new();
             for (u, c) in &self.call { by.entry(l.calls[*c].fun).or_default().insert(*u); }
             let units = |f: usize| by.get(&f).into_iter().flatten().copied();
@@ -99,7 +99,7 @@ struct Gen<'a> { l: &'a Low, stm: HashSet<usize>, var: HashSet<usize>, hist: Has
 impl Gen<'_> {
     fn on(&self, unit: usize, owner: usize, id: usize) -> bool { if owner == 0 { self.need.stm.contains(&(unit, id)) } else { self.stm.contains(&id) } }
     fn past(&self, unit: usize, owner: usize, v: usize) -> bool { if owner == 0 { self.need.hist.contains(&(unit, v)) } else { self.hist.contains(&v) } }
-    /// 필드로 사는 것을 그 구조체에 올린다.
+    /// Puts what lives as a field into that struct.
     fn field(&mut self, owner: usize, place: &str, ty: String) { if let Some(n) = place.strip_prefix("g.") { self.g.insert(n.into(), ty); } else if let Some(n) = place.strip_prefix("self.") { self.state.entry(owner).or_default().insert(n.into(), ty); } }
     fn exp(&mut self, owner: usize, e: &super::lower::Exp) -> String {
         for (n, t) in &e.d.state { self.state.entry(owner).or_default().insert(n.clone(), t.clone()); }
@@ -122,8 +122,8 @@ impl Gen<'_> {
         if self.seen.insert(y.fun) { self.todo.push(y.fun) }
         self.state.entry(owner).or_default().insert(format!("c{c}"), format!("F{}", y.fun));
         let mut s = String::from("{ ");
-        for (i, (v, a)) in args.iter().enumerate() { w!(s, "let p{i}_: {} = {a}; ", rust(&l.vars[*v].ty, &l.funs)); }      // String 에 쓰기는 실패하지 않는다
-        // 늘 계산되는 문에 적었으면 갈래에 들어가지 않은 봉도 센다
+        for (i, (v, a)) in args.iter().enumerate() { w!(s, "let p{i}_: {} = {a}; ", rust(&l.vars[*v].ty, &l.funs)); }      // writing to a String does not fail
+        // written in a statement that always runs, it counts the bars that did not take the branch as well
         if f.looks && y.plain && (y.lazy || owner != 0) { w!(s, "self.c{c}.seen.all = {}; ", if y.lazy { "true" } else { "self.seen.all" }); }
         s + &format!("self.c{c}.call(g{}) }}", (0..args.len()).map(|i| format!(", p{i}_")).collect::<String>())
     }
@@ -146,7 +146,7 @@ impl Gen<'_> {
             Kind::Set(v, e, first) => {
                 let c = self.exp(owner, e);
                 let at = l.vars[*v].place.clone();
-                // 값은 아무도 안 보고 하는 일(배열에서 빼기 등)만 필요한 문
+                // a statement needed only for what it does (taking out of an array and the like), nobody looks at its value
                 let read = if owner == 0 { self.need.var.contains(&(unit, *v)) } else { self.var.contains(v) };
                 if !read && *first != First::Keep { wln!(o, "{p}let _: {} = {c};", ty(*v)); return }
                 self.field(owner, &at, ty(*v));
@@ -177,7 +177,7 @@ impl Gen<'_> {
             Kind::For(v, a, b, by, body) => {
                 let (a, bc, by) = (self.exp(owner, a), self.exp(owner, b), self.exp(owner, by));
                 let v = &l.vars[*v].place;
-                // v6 는 끝값을 돌 때마다 다시 본다
+                // v6 looks at the end value anew on every round
                 if l.version >= 6 && !b.konst && !bc.contains("self.") { wln!(o, "{p}let mut f_ = For::new({a}, {bc}, {by});\n{p}while let Some({v}) = {{ let b_ = {bc}; f_.next(b_) }} {{"); }
                 else { wln!(o, "{p}for {v} in pine_range({a}, {bc}, {by}) {{"); }
                 self.block(o, unit, owner, body, ind + 1);
@@ -240,7 +240,7 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
         funs.insert(f, format!("/// {}\nimpl F{f} {{\n    fn call(&mut self, g: &mut G{args}){t} {{\n{b}{r}    }}\n}}\n", y.name));
     }
 
-    // 버린 것
+    // what was dropped
     let mut by: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for (n, line) in &l.drops { by.entry(n).or_default().insert(*line); }
     for (n, v) in by { let v: Vec<String> = v.into_iter().map(|x| x.to_string()).collect(); dropped.push(format!("{n} (line {})", v.join(", "))) }
@@ -269,7 +269,7 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
     w!(o, "}}\npub const PLOTS: [S; {}] = {names:?};\npub const STRATEGY: bool = {};\npub struct Pine(W);\nimpl Pine {{ pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>, i: Inputs) -> Pine {{ Pine(W::new(Cx::new(sym, tf, feed), i)) }} }}\nimpl Script for Pine {{\n    fn plots(&self) -> &'static [S] {{ &PLOTS }}\n    fn bar(&mut self, b: Bar, out: &mut Vec<f64>) {{\n        let w = &mut self.0;\n        w.g.cx.next(b);\n        w.g.bk.on_bar(b, w.g.cx.bar_index);\n        let mut row = [NAN; {}];\n        w.m.unit0(&mut w.g, &mut row);\n        w.g.bk.after();\n        out.extend(row);\n    }}\n    fn broker(&self) -> &Broker {{ &self.0.g.bk }}\n}}\n", names.len(), orders, names.len());
     Ok(Out { code: o, version: l.version, strategy: orders, plots: names, dropped, inputs: l.inputs.into_iter().map(|i| (i.name, i.ty, i.def)).collect() })
 }
-/// strategy() 의 설정 — 안 적은 것은 판마다 TradingView 의 기본값.
+/// Settings of strategy() — those not written are TradingView's defaults of that version.
 fn conf(l: &Low) -> String {
     let v6 = l.version >= 6;
     let get = |k: &str, d: &str| l.conf.iter().rev().find(|c| c.0 == k).map_or(d.to_string(), |c| c.1.clone());

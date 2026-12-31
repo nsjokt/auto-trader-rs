@@ -1,4 +1,4 @@
-//! 상태 파일의 보유 가격(px): 데스크(at-bot desk)가 이것으로 평가손익을 낸다 — 못 받은 가격은 곧바로 빠져야 한다. 1차 검수 5번.
+//! Prices of holdings (px) in the status file: the desk (at-bot desk) makes the unrealised P&L of them — a price not received has to be gone at once. Review 1, no. 5.
 #[path = "../../at-engines/tests/common/stop.rs"]
 mod stop;
 use at_core::guard::{Pos, Reason, Side};
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 const T0: f64 = 1798200100.0;
 
-/// 손절선을 보는 보유 p1(BTC)과 종목으로만 보는 보유(ETH). t0+5 의 틱 뒤에 lost 의 가격이 끊긴다. seen = t0+10 의 틱이 읽은 상태 파일.
+/// p1 (BTC), a holding with a stop watch, and one watched only by symbol (ETH). After the tick at t0+5 the price of `lost` breaks off. seen = the status file as read by the tick at t0+10.
 struct Two { status: PathBuf, lost: &'static str, seen: Vec<Value> }
 impl Engine for Two {
     fn name(&self) -> &str { "two" }

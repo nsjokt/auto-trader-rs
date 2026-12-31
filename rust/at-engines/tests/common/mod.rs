@@ -1,5 +1,5 @@
-//! Trade golden comparison (shared by the replay golden tests): 고정 스냅샷 m89_20261221, 2020-01-01 ~ 2026-12-20 재생 = tests/golden/m89/<이름>.jsonl(원장 열 그대로).
-#![allow(dead_code)]                       // 시험 파일마다 쓰는 것이 다르다
+//! Trade golden comparison (shared by the replay golden tests): fixed snapshot m89_20261221, replayed 2020-01-01 to 2026-12-20 = tests/golden/m89/<name>.jsonl (the ledger columns as they are).
+#![allow(dead_code)]                       // each test file uses other parts
 use at_engines::build_replay;
 use at_runtime::replay::{mask_ids, Driver};
 use serde_json::Value;
@@ -10,7 +10,7 @@ pub use stop::stop;
 
 pub fn root() -> PathBuf { PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")) }
 
-/// 첫 차이(없으면 None). 실수는 1e-12(1보다 크면 상대) 까지 같은 값 — 적는 금액을 '주문한 금액'에서 '수량 × 체결가'로 바꾸면(12-25) 같은 수의 마지막 자리만 달라진다.
+/// The first difference (None when there is none). Real numbers count as equal to within 1e-12 (relative above 1) — writing the amount as 'quantity × fill price' instead of 'the amount ordered' (12-25) changes only the last digit of the same number.
 fn walk(a: &Value, b: &Value, path: &str) -> Option<String> {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -23,7 +23,7 @@ fn walk(a: &Value, b: &Value, path: &str) -> Option<String> {
             None
         }
         (Value::Number(u), Value::Number(v)) => {
-            let (u, v) = (u.as_f64().unwrap(), v.as_f64().unwrap());      // 정수·실수 표기 차이(1 vs 1.0)는 같은 값
+            let (u, v) = (u.as_f64().unwrap(), v.as_f64().unwrap());      // written as an integer or a real number (1 vs 1.0) = the same value
             if (u - v).abs() <= 1e-12 * u.abs().max(v.abs()).max(1.0) { None } else { Some(format!("{}: {u} vs {v}", path.trim_end_matches('.'))) }
         }
         _ => if a == b { None } else { Some(format!("{}: {a} vs {b}", path.trim_end_matches('.'))) },
@@ -32,7 +32,7 @@ fn walk(a: &Value, b: &Value, path: &str) -> Option<String> {
 
 pub fn replay_equals_golden(name: &str) { replay_specs_equal_golden(&[name], name) }
 
-/// 명세 여럿(한 계좌) → 골든 하나. 끝에 남은 보유도 대조한다.
+/// Several specs (one account) → one golden. What is still held at the end is compared as well.
 pub fn replay_specs_equal_golden(specs: &[&str], name: &str) {
     let specs: Vec<Value> = specs.iter().flat_map(|n| match serde_json::from_str(&std::fs::read_to_string(root().join(format!("tests/golden/m89/{n}_spec.json"))).unwrap()).unwrap() { Value::Array(v) => v, one => vec![one] }).collect();
     let mut want: Vec<Value> = std::fs::read_to_string(root().join(format!("tests/golden/m89/{name}.jsonl"))).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -50,7 +50,7 @@ pub fn replay_specs_equal_golden(specs: &[&str], name: &str) {
     let mut open: Vec<Value> = engines.iter().flat_map(|e| e.open_rows()).collect();
     open.sort_by_key(|r| ["opened_at", "engine", "symbol"].map(|k| r[k].to_string()));
     if let Some(d) = (open.len() != left.as_array().unwrap().len()).then(|| format!("{open:?} vs {left}")).or_else(|| open.iter().zip(left.as_array().unwrap()).find_map(|(a, b)| walk(a, b, "not closed: "))) { bad.push(d) }
-    // 거래를 일부러 바꿨을 때(사용자 결정): GOLDEN_OUT=<폴더> 로 새 거래표를 적고, 달라진 거래가 까닭과 맞는지 본 뒤 골든에 덮는다
+    // when trades were changed on purpose (user decision): write the new trade table with GOLDEN_OUT=<folder>, check that the changed trades fit the reason, then copy it over the golden
     if let Ok(d) = std::env::var("GOLDEN_OUT") {
         let held: serde_json::Map<String, Value> = open.iter().map(|r| (r["symbol"].as_str().unwrap().into(), r["engine"].clone())).collect();
         let end = serde_json::json!({"open": held, "open_rows": open});

@@ -1,5 +1,5 @@
-//! Pine 스크립트를 Rust 로. at-pine convert <파일.pine> [-o 파일.rs]
-//! 못 옮기면 줄 번호와 까닭을 적고 종료 코드 1. 버린 그림·고정한 입력은 생성물 머리말과 화면(stderr)에 적는다.
+//! Pine script to Rust. at-pine convert <file.pine> [-o file.rs]
+//! What cannot be converted gives the line number, the reason and exit code 1. Dropped drawings and fixed inputs are written into the header of the output and on the screen (stderr).
 use std::process::ExitCode;
 
 fn main() -> ExitCode { match run(&std::env::args().skip(1).collect::<Vec<_>>()) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("{e}"); ExitCode::FAILURE } } }

@@ -1,5 +1,5 @@
-//! 화면이 읽는 표(M102.1 ②, 설계 D7·D8·D9): 정지 표(engine_control)에 엔진 등록 · 배치 목록(deploy_roster) · 빈 원장에 없는 표 만들기.
-//! 표 모양과 글자는 파이썬(core/engine_control.py · core/deploy.py · core/events.py · core/risk_state.py)과 같다 — 화면은 아직 파이썬이 읽는다.
+//! Tables the screens read (M102.1 ②, design D7, D8, D9): engines entered in the pause table (engine_control), the roster (deploy_roster), and the tables an empty ledger lacks.
+//! Shape and texts are those of the old Python core/engine_control.py, core/deploy.py, core/events.py and core/risk_state.py — at-web reads them that way.
 use crate::ledger::{now_s, Db, Ledger, Res};
 use crate::replay::{iso_naive, iso_utc};
 use rusqlite::params;
@@ -19,13 +19,13 @@ const DRAIN: &str = "drain: only closes what a switched-off strategy still holds
 const DRAIN_KO: &str = "drain: 비활성 전략 잔여 포지션 청산 관리 (no new entries)";
 const STALE: &str = "reconcile: stale row, not in the config (#427)";
 
-/// 정지 표 한 줄: (이름, 전략, 거래소, 코인, 봉).
+/// One row of the pause table: (name, strategy, exchange, coin, bar).
 pub type Row = [String; 5];
-/// 배치 목록 한 줄.
+/// One row of the roster.
 pub struct Seat { pub failed: bool, pub name: String, pub strategy: String, pub aux: bool, pub state_path: Option<String>, pub interval: String, pub label: String, pub legs: String }
 
 impl Ledger {
-    /// 켜진 엔진 등록 + 청산만 남은 엔진 표시 + 설정에 없는 줄 끄기. 사람이 멈춘 것은 그대로 둔다. 반환 = 끈 줄 수.
+    /// Enters the engines that are on, marks those that only have exits left, switches off rows that are not in the config. What a person stopped stays stopped. Returns the number of rows switched off.
     pub fn register(&self, on: Vec<Row>, draining: Vec<String>) -> Res<usize> {
         let now = iso_naive((now_s() * 1e6) as i64);
         self.write(Db::Trades, Box::new(move |t| {
@@ -35,7 +35,7 @@ impl Ledger {
                 t.execute("INSERT INTO engine_control (engine_name, strategy_type, exchange, coin, interval, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)
                            ON CONFLICT(engine_name) DO UPDATE SET strategy_type = excluded.strategy_type, exchange = excluded.exchange, coin = excluded.coin, interval = excluded.interval, updated_at = excluded.updated_at",
                           params![r[0], r[1], r[2], r[3], r[4], now])?;
-                // 설정에서 빠져서 꺼진 것만 다시 켠다. 청산 표시 뒤에 달아 둔 사람의 정지 이유는 되돌려 놓는다
+                // only those switched off because they had left the config come back on. A person's reason for a stop, kept behind the drain mark, is put back
                 t.execute("UPDATE engine_control SET active = 1, effective_active = 1, paused_at = NULL, paused_reason = NULL, circuit_breaker_count = 0 WHERE engine_name = ?1 AND active = 0 AND (paused_reason LIKE 'reconcile:%' OR paused_reason = ?2)", params![r[0], DRAIN])?;
                 t.execute("UPDATE engine_control SET paused_reason = substr(paused_reason, length(?2) + 4) WHERE engine_name = ?1 AND paused_reason LIKE ?2 || ' ← %'", params![r[0], DRAIN])?;
             }
@@ -45,13 +45,13 @@ impl Ledger {
                              paused_reason = CASE WHEN paused_reason LIKE 'drain:%' THEN paused_reason WHEN active = 0 AND paused_reason NOT LIKE 'reconcile:%' THEN excluded.paused_reason || ' ← ' || paused_reason ELSE excluded.paused_reason END",
                           params![n, now, DRAIN])?;
             }
-            if on.is_empty() { return Ok(0) }                      // 켜진 엔진이 하나도 없으면 전부 끄지 않는다 — 설정을 잘못 읽은 것일 수 있다
+            if on.is_empty() { return Ok(0) }                      // with no engine on, do not switch off everything — the config may have been read wrongly
             let names = serde_json::json!(on.iter().map(|r| &r[0]).chain(&draining).collect::<Vec<_>>()).to_string();
             t.execute("UPDATE engine_control SET active = 0, effective_active = 0, paused_at = ?1, paused_reason = ?2, updated_at = ?1 WHERE active = 1 AND engine_name NOT IN (SELECT value FROM json_each(?3))", params![now, STALE, names])
         }))
     }
 
-    /// 배치 목록 전체를 한 번에 바꾼다(읽는 쪽은 반쪽 목록을 보지 않는다).
+    /// Replaces the whole roster at once (readers never see half a list).
     pub fn write_roster(&self, rows: Vec<Seat>) -> Res<()> {
         let now = iso_utc((now_s() * 1e6) as i64);
         self.write(Db::Trades, Box::new(move |t| {
@@ -64,7 +64,7 @@ impl Ledger {
         })).map(|_| ())
     }
 
-    /// 표에 이 이름의 줄이 있나(쓰던 지갑이 사라졌을 때 새로 만들지 않으려고). 표가 아직 없으면 없는 것이다.
+    /// Is there a row with this name in the table (so that a wallet once used and now gone is not made anew). No table yet = no row.
     pub fn has(&self, table: &str, col: &str, name: &str) -> Res<bool> {
         let e = |x: rusqlite::Error| format!("ledger read: {x}");
         let has: i64 = self.read.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [table], |r| r.get(0)).map_err(e)?;

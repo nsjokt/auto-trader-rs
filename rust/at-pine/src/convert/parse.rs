@@ -1,4 +1,4 @@
-//! 토큰 → 나무. `x = if/switch/for …` 는 자리에 두고(Ex::Block) 뜻은 lower 가 푼다.
+//! Tokens → tree. `x = if/switch/for …` stays in place (Ex::Block); lower works out what it means.
 use super::lex::{Tok, T};
 use super::Fail;
 
@@ -9,7 +9,7 @@ pub enum Ex {
     Num(f64, bool), Str(String), Color, Name(String), Attr(Box<X>, String), Index(Box<X>, Box<X>),
     Call(Box<X>, Vec<Tr>, Vec<(Option<String>, X)>), Bin(&'static str, Box<X>, Box<X>), Un(&'static str, Box<X>), Tern(Box<X>, Box<X>, Box<X>), Tuple(Vec<X>), Block(Box<St>),
 }
-/// 형 이름과 꺾쇠 안의 형.
+/// The name of a type and the types in its angle brackets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tr { pub name: String, pub args: Vec<Tr> }
 #[derive(Clone, Debug)]
@@ -49,19 +49,19 @@ impl P {
     fn eat_word(&mut self, w: &str) -> bool { let y = self.word(w); self.i += usize::from(y); y }
     fn name(&mut self) -> R<String> { if let T::Name(n) = self.cur() { let n = n.clone(); self.i += 1; Ok(n) } else { let c = format!("a name expected, found {:?}", self.cur()); self.fail(format!("syntax: {c}")) } }
 
-    /// 한 줄(쉼표로 이은 문 여럿)을 읽어 붙인다.
+    /// Reads one line (several statements joined by commas) and adds it.
     fn line_into(&mut self, out: &mut Vec<St>) -> R<()> {
         if self.cur() == &T::Nl { self.i += 1; return Ok(()) }
         loop {
             let s = self.stmt()?;
-            let block = matches!(self.t[self.i - 1].t, T::Out);      // 블록으로 끝난 문은 줄 끝까지 먹었다
+            let block = matches!(self.t[self.i - 1].t, T::Out);      // a statement that ended in a block has eaten the end of the line
             out.push(s);
             if block { return Ok(()) }
-            if self.eat(",") && self.cur() != &T::Nl { continue }      // 줄 끝의 남은 쉼표는 버린다
+            if self.eat(",") && self.cur() != &T::Nl { continue }      // a comma left at the end of a line is dropped
             return match self.cur() { T::Nl => { self.i += 1; Ok(()) } T::End | T::Out => Ok(()), c => { let c = format!("syntax: {c:?} in the middle of a line"); self.fail(c) } };
         }
     }
-    /// 줄 끝 뒤의 들여쓴 블록. 같은 줄에 이어 쓴 문도 받는다(`=>` 뒤).
+    /// The indented block after the end of a line. Takes statements on the same line as well (after `=>`).
     fn block(&mut self) -> R<Vec<St>> {
         let mut out = vec![];
         if self.cur() != &T::Nl {
@@ -74,7 +74,7 @@ impl P {
         self.i += 1;
         Ok(out)
     }
-    /// 여기서 형 이름이 시작되면 (형, 다음 자리).
+    /// If the name of a type begins here: (type, next place).
     fn type_at(&self, mut k: usize) -> Option<(Tr, usize)> {
         while matches!(self.at(k), T::Name(x) if QUAL.contains(&x.as_str())) && matches!(self.at(k + 1), T::Name(_)) { k += 1 }
         let T::Name(n) = self.at(k) else { return None };
@@ -89,7 +89,7 @@ impl P {
         while self.op_at(k, "[") && self.op_at(k + 1, "]") { t = Tr { name: "array".into(), args: vec![t] }; k += 2 }
         Some((t, k))
     }
-    /// `이름(…) =>` 인가.
+    /// Is this `name(…) =>`.
     fn is_fn(&self) -> bool {
         if !(matches!(self.cur(), T::Name(_)) && self.op_at(1, "(")) { return false }
         let (mut k, mut d) = (1, 0);
@@ -136,7 +136,7 @@ impl P {
         for op in [":=", "+=", "-=", "*=", "/=", "%="] { if self.eat(op) { return ok(Sk::Assign { to: e, op, val: self.value()? }) } }
         ok(Sk::Expr(e))
     }
-    /// 대입의 오른쪽 — 식 또는 if·switch·for·while 구조.
+    /// Right side of an assignment — an expression or an if, switch, for or while structure.
     fn value(&mut self) -> R<X> {
         if let T::Name(w) = self.cur() { if ["if", "for", "while", "switch"].contains(&w.as_str()) { let line = self.line(); return Ok(X { e: Ex::Block(Box::new(self.control()?)), line }) } }
         self.expr()
@@ -183,7 +183,7 @@ impl P {
                 Sk::Switch { on, arms }
             }
         };
-        // 한 줄 블록이 뒤에 붙은 줄 끝을 남겼으면 블록 끝과 같은 모양으로 맞춘다
+        // when a one-line block left the end of the line behind, it is brought to the same shape as the end of a block
         Ok(St { k, line })
     }
     fn func(&mut self, method: bool) -> R<St> {
@@ -267,7 +267,7 @@ impl P {
             let x = |e| Box::new(X { e, line });
             if self.eat(".") { let n = self.name()?; e = Ex::Attr(x(e), n); continue }
             if self.is("[") { self.i += 1; let k = self.expr()?; self.need("]")?; e = Ex::Index(x(e), Box::new(k)); continue }
-            // 꺾쇠 형 인자: 이름<형>( 일 때만
+            // type arguments in angle brackets: only for name<type>(
             let mut generic = vec![];
             if self.is("<") && matches!(e, Ex::Attr(..)) {
                 let (mut k, mut ok) = (0, true);

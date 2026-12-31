@@ -1,11 +1,11 @@
-//! 집 규칙 — 코드가 어기면 여기서 걸린다. 파이썬 시험(test_no_symbols_in_strategy · test_guard_policy_structure · test_config_runtime_consistency)이 지키던 것.
+//! House rules — code that breaks one is caught here. What the Python tests (test_no_symbols_in_strategy, test_guard_policy_structure, test_config_runtime_consistency) used to keep.
 use at_runtime::perp::HEDGE_SHORT_MAX_LEVERAGE;
 use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::{Path, PathBuf}};
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 fn config() -> Value { at_runtime::yaml::config(&root().join("config.yaml")).unwrap() }
-/// 전략 파일 = 설정을 번역하는 층(spec·boot·inputs, registry = per-strategy config translation and registration)과 묶음(lib)을 뺀 것.
+/// Strategy files = all but the layer that translates the config (spec, boot, inputs, registry = per-strategy config translation and registration) and the part that puts engines together (lib).
 fn strategies() -> Vec<(String, String)> {
     let mut l = vec![];
     let mut dirs = vec![root().join("rust/at-engines/src"), root().join("rust/at-lab/src/candidates")];
@@ -38,7 +38,7 @@ fn symbols(v: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// 전략과 종목은 별개(12-16 사용자): 종목은 config 에서만.
+/// Strategies and symbols are separate things (user 12-16): symbols only in the config.
 #[test]
 fn no_symbol_in_strategy_code() {
     let mut s = BTreeSet::new();
@@ -57,7 +57,7 @@ fn no_symbol_in_strategy_code() {
     assert!(bad.is_empty(), "a symbol in strategy code — move it to the config: {bad:?}");
 }
 
-/// 후보 파일(M104.1)은 신호만 쓴다: 체결·비용·파일 읽기는 at-lab 의 공용 코드가 한다.
+/// A candidate file (M104.1) writes signals only: fills, costs and reading files are done by the shared code of at-lab.
 #[test]
 fn candidates_only_make_signals() {
     let (mut l, mut dirs): (Vec<(String, String)>, _) = (vec![], vec![root().join("rust/at-lab/src/candidates")]);      // private/ too (M107.2)
@@ -69,14 +69,14 @@ fn candidates_only_make_signals() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// 전략은 판단만 한다: 원장·주문 저장소를 직접 열지 않는다.
+/// A strategy only decides: it never opens the ledger or the order store itself.
 #[test]
 fn strategies_never_write_the_ledger() {
     let bad: Vec<String> = strategies().iter().flat_map(|(n, t)| ["rusqlite", "INSERT INTO", "UPDATE ", "trades.db"].iter().filter(|w| t.contains(*w)).map(|w| format!("{n}: {w}")).collect::<Vec<_>>()).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 
-/// 모의매매만 · 배율 1(the short leg of a hedge strategy up to 2). 올리는 것은 사용자 결정이다.
+/// Paper trading only · leverage 1 (the short leg of a hedge strategy up to 2). Raising it is a user decision.
 #[test]
 fn paper_only_and_leverage_one() {
     assert_eq!(HEDGE_SHORT_MAX_LEVERAGE, 2);
@@ -85,7 +85,7 @@ fn paper_only_and_leverage_one() {
     fn walk(at: &str, v: &Value, hedged: &[String], bad: &mut Vec<String>) {
         if let Value::Object(m) = v {
             for (k, v) in m {
-                let cap = if hedged.iter().any(|h| at.starts_with(h.as_str())) || at == ".funding" { 2.0 } else { 1.0 };      // funding = 11-25 에 지운 엔진의 남은 설정(명세가 거부한다)
+                let cap = if hedged.iter().any(|h| at.starts_with(h.as_str())) || at == ".funding" { 2.0 } else { 1.0 };      // funding = what is left in the config of an engine deleted on 11-25 (the spec refuses it)
                 if k.ends_with("leverage") && v.as_f64().is_some_and(|x| x > cap) { bad.push(format!("{at}.{k} = {v}")) }
                 walk(&format!("{at}.{k}"), v, hedged, bad);
             }
@@ -98,8 +98,8 @@ fn paper_only_and_leverage_one() {
 /// `.<section>` of every strategy with a hedge leg (more than one leg) — its short leg may use up to 2x.
 pub fn hedged_sections() -> Vec<String> { at_engines::registry::strategies().iter().filter(|s| s.decl.hedge()).map(|s| format!(".{}", s.section())).collect() }
 
-/// 실패를 버리는 말(`let _ =` · `.ok();` · `Err(_) =>`)에는 그 줄에 까닭(`// `)이 있어야 한다(12-26 사용자: 모든 호출의 결과값을 확인한다).
-/// shortcut: 글자로만 본다 — `unwrap_or` 류는 멀쩡한 자리가 많아 못 잡는다, 그쪽은 검수가 본다.
+/// Words that drop a failure (`let _ =` · `.ok();` · `Err(_) =>`) need a reason (`// `) on that line (user 12-26: check the result of every call).
+/// shortcut: looks at the letters only — the `unwrap_or` kind has too many sound uses to be caught, the review looks at those
 #[test]
 fn a_dropped_failure_says_why() {
     let mut l = vec![];
@@ -114,13 +114,13 @@ fn a_dropped_failure_says_why() {
     assert!(bad.is_empty(), "a failure thrown away without a reason in {} places:\n{}", bad.len(), bad.join("\n"));
     assert_eq!(dropped("let _ = f();\nf().ok();\nlet x = f().ok();\nmatch f() { Ok(_) => 1, Err(_) => 0 }\nlet _ = f(); // reason\n// let _ = comment\n\"https://a\"; f().ok();\n"), [1, 2, 4, 7]);
 }
-/// 아직 합치지 않은 담당의 크레이트 — 합칠 때 하나씩 지운다(비어야 끝난 것이다).
+/// Crates of workers not merged yet — taken out one by one when merged (done only when it is empty).
 const LATER: [&str; 0] = [];
 fn dropped(t: &str) -> Vec<usize> {
     t.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//") && !l.contains("// ") && (l.contains("let _ =") || l.contains("Err(_) =>") || (l.contains(".ok();") && !l.contains("let ")))).map(|(i, _)| i + 1).collect()
 }
 
-/// 설정의 칸 이름은 모두 코드에 있다 — 잘못 쓴 이름은 조용히 기본값이 되고, 안 읽는 칸은 켜져 있다고 읽힌다(12-27 검수 9: 없는 '청산 20번 실패' 탈출구).
+/// Every field name of the config is in the code — a misspelt one silently becomes the default, and a field nobody reads is taken to be on (review 9, 12-27: the way out 'after 20 failed exits' that did not exist).
 #[test]
 fn every_setting_is_read_by_the_code() {
     let mut src = String::new();
@@ -138,8 +138,8 @@ fn every_setting_is_read_by_the_code() {
             _ => {}
         }
     }
-    let mut bad = vec![];      // "// modifiers.…" = 코드 상수로 둔 값, 설정과 같은지는 at-runtime tests/desk.rs 가 본다
-    walk(&config(), "", &src, &mut bad);      // 비중 칸의 이름은 spec.rs 가 따로 본다(tests/spec.rs)
+    let mut bad = vec![];      // "// modifiers.…" = a value kept as a constant in the code; tests/desk.rs of at-runtime checks that it equals the config
+    walk(&config(), "", &src, &mut bad);      // the names of the weights are checked by spec.rs itself (tests/spec.rs)
     assert!(bad.is_empty(), "config that nobody reads: {bad:?}");
     let Ok(t) = fs::read_to_string(root().join("RESTART_PROTOCOL.md")) else { assert!(!root().join("rust/at-engines/src/private").exists(), "RESTART_PROTOCOL.md unreadable"); return };      // the operating notes are not in the public copy
     let gone: Vec<&str> = t.split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c))).filter(|w| ["scripts/", "core/", "tests/unit/", "engines/"].iter().any(|d| w.starts_with(d)) && w.ends_with(".py") && !root().join(w).exists()).collect();

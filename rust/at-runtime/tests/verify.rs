@@ -1,4 +1,4 @@
-//! 결과값 검증 — 실패·빈 답·짧은 답·이상한 값을 넣어, 숨지 않고 오류로 보이는지. 성공했다는 답도 믿지 않는다.
+//! Checking results — puts in failures, empty, short and odd answers and looks whether they show as errors instead of hiding. An answer that says it worked is not believed either.
 #[path = "../../at-engines/tests/common/stop.rs"]
 mod stop;
 use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, TimestampNanosecondArray};
@@ -26,30 +26,30 @@ fn dir(n: &str) -> PathBuf {
     d
 }
 
-// ── 원장·지갑·한도 ──
+// ── Ledger, wallet, limits ──
 
 #[test]
 fn a_wallet_with_a_missing_number_is_never_saved() {
     let d = dir("nan");
     let l = Ledger::open(&d.join("t.db"), &d.join("p.db")).unwrap();
     l.save_state("w", &json!({"balances": {"USDT": 5.0}})).unwrap();
-    let broken = || json!({"balances": {"USDT": f64::NAN}});      // JSON 에서는 null 이 된다 — 저장되면 다음 기동이 지갑을 못 읽어 보유를 못 닫는다
+    let broken = || json!({"balances": {"USDT": f64::NAN}});      // becomes null in JSON — once saved, the next start could not read the wallet nor close what it holds
     assert!(l.save_state("w", &broken()).is_err());
     assert!(l.register_open("p", "e", "BTC", "directional", 10.0, "2024-01-01T00:00:03", "x", &json!({}), vec![("w", broken())], &[]).is_err());
     assert!(l.save_all(vec![("w", broken())], &[], None).is_err());
     assert_eq!((l.state("w").unwrap(), l.used("e", "").unwrap()), (Some(json!({"balances": {"USDT": 5.0}})), false), "the holding is not written either");
-    l.save_all(vec![], &[("slot", json!({"last": null}))], None).unwrap();      // 전략 칸의 null 은 뜻이 있는 값이다
+    l.save_all(vec![], &[("slot", json!({"last": null}))], None).unwrap();      // a null in a strategy slot is a value with a meaning
     std::fs::remove_dir_all(d).ok();
 }
 
-/// 강제 청산(12-27 사용자 결정 7): 원장에 적는 손익의 합 = 지갑이 달라진 돈. 펀딩은 들고 있던 동안의 것만, 손실은 지갑에 있던 돈까지.
+/// Liquidation (user decision 7, 12-27): the sum of the P&L in the ledger = the change of the money in the wallet. Funding only for the time it was held, the loss only up to the money in the wallet.
 #[test]
 fn a_liquidated_position_leaves_the_same_money_in_the_wallet_and_the_ledger() {
     use at_core::{fill::Level, guard::Side};
     let rules = || PerpRules { fee: 0.0004, liq_fee: Some(0.0125), ..Default::default() };
     let at = |px: f64| [Level { price: px, size: 1e9 }];
     const H: i64 = 3_600_000_000;
-    // (청산 때 가격, 정산 요율 — 보유 전·중·뒤) : 보통 청산 · 갑자기 뛰어 자기자본이 마이너스 · 펀딩을 낸 경우 · 받은 펀딩이 모자란 돈보다 큰 경우
+    // (price at the liquidation, funding rate — before, while and after holding): an ordinary one · a jump that turns equity negative · funding paid · funding received larger than the money short
     for (px, rate) in [(152.0, 0.0), (152.0, 0.01), (152.0, -0.002), (170.0, 0.0), (170.0, 0.01), (170.0, -0.05), (152.0, 0.05)] {
         let mut w = PerpWallet::new(100.0, rules(), 0.0, 0.0).hedge();
         let mut led = 0.0;
@@ -61,9 +61,9 @@ fn a_liquidated_position_leaves_the_same_money_in_the_wallet_and_the_ledger() {
         let mut gone = w.check_liquidation(&[("XUSDT".to_string(), px)].into(), 15 * H);
         gone.sort();
         assert_eq!(gone, ["a", "b"], "{px}");
-        let ev = [(9 * H / 1000, 0.5), (12 * H / 1000, rate), (17 * H / 1000, 0.5), (99 * H / 1000, 0.5)];      // 17시 = 강제 청산(15시) 뒤, 정리(20시) 전 — 없는 포지션의 정산이다
+        let ev = [(9 * H / 1000, 0.5), (12 * H / 1000, rate), (17 * H / 1000, 0.5), (99 * H / 1000, 0.5)];      // 17:00 = after the liquidation (15:00), before the clearing up (20:00) — a settlement for a position that was gone
         for (pid, p) in ["a", "b"].iter().zip(&q) {
-            let mut again = PerpWallet::new(0.0, rules(), 0.0, 0.0).hedge();      // 저장했다 다시 떠도 같다
+            let mut again = PerpWallet::new(0.0, rules(), 0.0, 0.0).hedge();      // the same after saving and starting again
             again.load(&w.to_json()).unwrap();
             w = again;
             assert_eq!((w.opened(pid), w.opened("c")), (Some(10 * H), None));
@@ -78,7 +78,7 @@ fn a_liquidated_position_leaves_the_same_money_in_the_wallet_and_the_ledger() {
     }
 }
 
-/// 연 때를 안 적던 옛 강제 청산 기록(12-27 전) = 모른다 — 1970년으로 치면 그때부터의 펀딩을 묻는다.
+/// An old liquidation record without its opening time (before 12-27) = unknown — taking it for 1970 would ask for the funding since then.
 #[test]
 fn an_old_liquidation_without_its_open_time_says_so() {
     let mut w = PerpWallet::new(0.0, PerpRules { fee: 0.0004, ..Default::default() }, 0.0, 0.0);
@@ -125,7 +125,7 @@ fn limits_block_what_they_cannot_read() {
     std::fs::remove_dir_all(d).ok();
 }
 
-// ── 거래소·시세 서비스의 답 ──
+// ── Answers of exchanges and of the market data service ──
 
 const X: &str = "OKX:ETHUSDT.PERP";
 const U: &str = "UPBIT:KRW-XRP.SPOT";
@@ -177,7 +177,7 @@ fn a_funding_answer_must_reach_the_end() {
     assert!(direct::funding(odd, B, S, S + H).is_err(), "150% at once");
 }
 
-/// 재생도 라이브처럼 이력을 다 주거나 오류를 낸다 — 앞 1,000건만 말없이 주지 않는다.
+/// The replay, like live, gives the whole history or an error — not silently just the first 1,000 rows.
 #[test]
 fn replay_funding_is_not_cut_at_a_thousand() {
     let mut cx = Ctx::bare(SpotWallet::new([].into(), 0.0, 0.0, 0.0), Risk::new(1.0, RiskLimits { max_orders_per_minute: 9, max_notional_per_coin_usd: 1.0, max_positions_per_strategy: 1 }));
@@ -186,7 +186,7 @@ fn replay_funding_is_not_cut_at_a_thousand() {
     assert_eq!(cx.funding_try("BINANCE:XUSDT.PERP", "XUSDT", 0, 1001 * H).map(|v| v.len()), Ok(1001));
 }
 
-/// 늘 같은 몸통을 주는 시세 서비스
+/// A market data service that always sends the same body
 fn md(body: &'static str) -> Quotes {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
@@ -208,7 +208,7 @@ fn the_market_data_service_is_checked_too() {
     assert_eq!(md(r#"{"events": [[1797580800000, 0.0001]]}"#).funding(B, S, S + H), Ok(vec![(S, 0.0001)]));
 }
 
-// ── 파일 ──
+// ── Files ──
 
 fn write(p: &Path, cols: Vec<(&str, ArrayRef)>) {
     let b = RecordBatch::try_from_iter_with_nullable(cols.into_iter().map(|(n, a)| (n, a, true))).unwrap();
@@ -259,9 +259,9 @@ fn stored_bars_are_counted_and_looked_at() {
     std::fs::remove_dir_all(d).ok();
 }
 
-// ── 실행 고리 ──
+// ── The loop ──
 
-/// 1시간봉마다 판단하는 엔진 — 저장소에 BTC 봉만 있고 ETH 봉은 오지 않는다.
+/// An engine that decides on every 1-hour bar — the store has only the BTC bars, those of ETH never come.
 struct Waits(Vec<Series>);
 impl Engine for Waits {
     fn name(&self) -> &str { "w" }

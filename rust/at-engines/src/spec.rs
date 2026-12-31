@@ -1,5 +1,5 @@
-//! 엔진 실행 명세를 config.yaml 에서 바로 만든다(M102.1 ②) — 켜진 전략·비중·지갑 몫·상수·종목. 재생(inputs.rs)과 운영(boot.rs)이 같은 함수를 지난다.
-//! 안 옮긴 설정은 조용히 넘기지 않고 거부한다. 재생과 운영에서 다른 칸은 Place 하나가 정한다.
+//! Makes the specs of the engines straight from config.yaml (M102.1 ②) — strategies that are on, weights, wallet shares, constants, symbols. Replay (inputs.rs) and operation (boot.rs) go through the same function.
+//! A setting that was not moved to Rust is refused, not passed over. What differs between replay and operation is decided by Place alone.
 use at_runtime::replay::{iso_naive, parse_iso, Res};
 use at_runtime::store::tf_ms;
 use crate::registry::{strategies, Strategy};
@@ -8,16 +8,16 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) const DAY_US: i64 = 86_400_000_000;
-/// 상장 안 된 종목의 최소 주문 금액 = 어떤 금액도 진입 못 하게.
+/// Smallest order amount of a symbol that is not listed = so that no amount can enter.
 pub(crate) const NOT_LISTED: f64 = 1e18;
-/// paper 현물 수수료(현물 지갑이 있는 엔진). 선물만 쓰는 엔진은 0 으로 적는다.
-/// 봉 마감 뒤 판단까지의 초 — 설정 bar_close_delay_sec 의 기본값.
+/// Seconds from a bar close to the decision — the default of bar_close_delay_sec in the config.
 pub const CLOSE_DELAY: f64 = 8.0;
+/// Paper spot fee (engines with a spot wallet). Engines that use futures only write 0.
 pub(crate) const SPOT_FEE: f64 = 0.001;
-/// 수수료·슬리피지 몫을 투입 비율에서 미리 뺀다 — 자본 전액을 주문하면 마지막 진입이 모자란다.
+/// Fees and slippage are taken off the share to invest beforehand — ordering for all of the capital would leave the last entry short.
 const FEE_BUFFER: f64 = 0.02;
 
-/// 전략 선언: 설정 절 이름 = 비중 키 = 지갑 몫 이름. 엔진 순서 = 등록표(registry.rs) 순서. legs = (역할, 거래소, 시장).
+/// Declaration of a strategy: section name in the config = weight key = wallet share name. Order of the engines = order of the table (registry.rs). legs = (role, exchange, market).
 #[derive(Clone, Copy)]
 pub struct Decl { pub id: &'static str, pub label: &'static str, pub legs: &'static [(&'static str, &'static str, &'static str)] }
 pub(crate) const SPOT: &[(&str, &str, &str)] = &[("main", "binance", "spot")];
@@ -28,17 +28,17 @@ impl Decl {
     pub fn hedge(&self) -> bool { self.legs.len() > 1 }
 }
 
-/// 명세가 도는 곳에 따라 다른 것.
+/// What differs by where the spec runs.
 pub enum Place {
     /// Past replay: the FX rate at the start (first KRW balance of a two-market engine) · listing events. No lot or minimum-amount limits; the book is synthetic.
     Replay { fx: f64, events: Vec<(String, String)> },
     /// Paper trading: the venue's order rules. A two-market engine's wallets are written as 0 (the ledger's slots are the truth) — a balance would change the spec on every start.
     Live(Rules),
 }
-/// 바이낸스 = 심볼 → {digits, min_cost, trading}, OKX = 심볼 → {step, min_cost, min_base}. 못 받은 거래소는 그 거래소를 쓰는 엔진만 멈춘다.
+/// Binance = symbol → {digits, min_cost, trading}, OKX = symbol → {step, min_cost, min_base}. When one exchange could not be fetched, only the engines using it stop.
 pub struct Rules { pub binance: Res<Map<String, Value>>, pub okx: Res<Map<String, Value>> }
 
-/// 설정 절 하나. 없는 값은 기본값, 모양이 다르면 어느 칸인지 말하고 멈춘다.
+/// One section of the config. A missing value takes its default; with another shape it says which field and stops.
 #[derive(Clone)]
 pub struct Sec { pub(crate) at: String, pub(crate) m: Map<String, Value> }
 impl Sec {
@@ -54,7 +54,7 @@ impl Sec {
     pub(crate) fn f(&self, k: &str, d: f64) -> Res<f64> { self.get(k, Some(d), "must be a number", Value::as_f64) }
     pub(crate) fn i(&self, k: &str, d: i64) -> Res<i64> { self.get(k, Some(d), "must be an integer", Value::as_i64) }
     pub(crate) fn count(&self, k: &str, d: Option<u64>) -> Res<u64> { self.get(k, d, "must be an integer of 0 or more", Value::as_u64) }
-    /// 없어도 되는 칸(없으면 null). 모양이 다르면 거부 — 받는 쪽은 못 읽은 값을 '없음'으로 보고 그 안전장치를 끈다.
+    /// A field that may be missing (null then). Another shape is refused — the reader takes an unreadable value for "none" and would switch that safeguard off.
     #[cfg(private)]      // only the private strategies use it (M107.2)
     pub(crate) fn opt(&self, k: &str, want: &str, ok: impl Fn(&Value) -> bool) -> Res<Value> { self.get(k, Some(Value::Null), want, |v| (v.is_null() || ok(v)).then(|| v.clone())) }
     pub(crate) fn b(&self, k: &str, d: bool) -> Res<bool> { self.get(k, Some(d), "must be true or false", Value::as_bool) }
@@ -64,7 +64,7 @@ impl Sec {
                  |v| v.as_array().filter(|a| !a.is_empty())?.iter().map(|x| x.as_str().map(String::from)).collect())
     }
     pub(crate) fn sec(&self, k: &str) -> Res<Sec> { Sec::of(&format!("{}.{k}", self.at), self.m.get(k).unwrap_or(&Value::Null)) }
-    /// 이 값일 때만 옮겼다(없으면 그 값으로 본다).
+    /// Moved only for this value (a missing one counts as this value).
     pub(crate) fn only(&self, wants: &[(&str, Value)]) -> Res<()> {
         for (k, want) in wants {
             let Some(v) = self.m.get(*k) else { continue };
@@ -74,10 +74,10 @@ impl Sec {
     }
 }
 
-/// 배치 하나 = 켜진 엔진 하나.
+/// One plan = one engine that is on.
 pub struct Plan { pub decl: &'static Decl, pub st: &'static Strategy, pub name: String, pub exchange: String, pub coin: String, pub interval: String, pub weight: f64, pub sec: Sec }
 impl Plan {
-    /// 미국 주식의 지갑 파일(설정에 적힌 data/… 경로).
+    /// Wallet file of a US stock engine (the data/… path written in the config).
     pub fn state_path(&self) -> Res<String> {
         let p = self.sec.s("state_path", "")?;
         if !(p.starts_with("data/equity_paper/") && p.ends_with(".json")) { return Err(self.sec.bad("state_path", "data/equity_paper/….json must be written out (another file for each strategy) — the ledger backup takes only that folder")) }
@@ -97,7 +97,7 @@ pub fn lost(cfg: &Value) -> Vec<String> {
         w => format!("config {k}: switched on, but the file is not usable{w}"),
     }).collect()
 }
-/// 켜진 엔진 전부(선언 순서). 설정 수준의 잘못은 여기서 멈춘다 — 하나도 쓰지 않는다.
+/// All engines that are on (in the order they are declared). A fault of the config as a whole stops here — nothing is written.
 pub fn plans(cfg: &Value) -> Res<Vec<Plan>> {
     let (a, b) = (cfg["account"]["initial_capital_usd"].as_f64(), cfg["risk"]["initial_capital_usd"].as_f64());
     if a.is_none() || a != b { return Err(format!("the capital in the config does not match: account {a:?} · risk {b:?} — make both initial_capital_usd of config.yaml equal")) }
@@ -140,7 +140,7 @@ pub(crate) fn share(sw: &Sec, k: &str) -> Res<f64> { sw.get(k, None, "the weight
 
 pub struct World<'a> { pub cfg: &'a Value, pub data: &'a Path, pub place: &'a Place, pub now_us: i64 }
 
-/// 지갑 몫: (투입 비율, [(지갑 이름, 자산, 시드 몫)]). 분수는 정확히 더해 1 이어야 한다.
+/// Wallet shares: (share to invest, [(wallet name, asset, share of the seed)]). The fractions have to add up to exactly 1.
 type Sleeve = (f64, Vec<(String, String, f64)>);
 fn frac(v: &Value, at: &str) -> Res<(i64, i64)> {
     let bad = || format!("config {at}: must be an integer or written like \"2/3\" ({v})");
@@ -184,7 +184,7 @@ impl World<'_> {
         }).map_err(|e| format!("{}: {e}", p.name))
     }
 
-    /// 전략과 무관한 칸: 이름·봉·지갑·장부·한도·paper 체결. wallet = 이 엔진의 (지갑 이름, 지갑 칸의 앞부분).
+    /// Fields every strategy has: name, bar, wallet, book, limits, paper fills. wallet = (wallet name, beginning of the wallet slot) of this engine.
     pub(crate) fn common(&self, p: &Plan, wallet: (&str, &str), spot_fee: f64) -> Res<Map<String, Value>> {
         let c = Sec::of("config", self.cfg)?;
         let (risk, iso) = (c.sec("risk")?, c.sec("isolation")?);
@@ -232,10 +232,10 @@ impl World<'_> {
         self.perps(m, &coins).map(Some)
     }
 
-    /// 선물 지갑의 거래소 규칙: 수량 단위·최소 금액·수수료·유지증거금 구간.
+    /// Exchange rules of the futures wallet: quantity step, minimum amount, fee, maintenance margin tiers.
     pub(crate) fn perp(&self, venue: &str, symbol: &str) -> Res<Value> {
         let path = self.data.join("maint_tiers.json");
-        let tiers = read_json(&path)?[venue][symbol].take();                       // 표에 없는 종목(새 상장) = 빈 목록 → 지갑이 기본 유지증거금률로 센다
+        let tiers = read_json(&path)?[venue][symbol].take();                       // a symbol not in the table (newly listed) = an empty list → the wallet uses the default maintenance margin rate
         let mut r = json!({"qty_step": 0.0, "qty_digits": null, "min_cost": 0.0, "min_base": 0.0, "fee": if venue == "okx" { 0.0005 } else { 0.0004 }, "tiers": if tiers.is_array() { tiers } else { json!([]) },
                            "tier_by_qty": venue == "okx", "liq_fee": if venue == "okx" { Value::Null } else { json!(0.0125) }});
         if let Place::Live(t) = self.place {
@@ -251,7 +251,7 @@ impl World<'_> {
         Ok(r)
     }
 
-    /// perps = 코인마다의 규칙, perp = 첫 코인 것(코인이 없으면 BTC — 지갑은 거래소 공통 수수료로 만든다).
+    /// perps = rules per coin, perp = those of the first coin (BTC when there are none — the wallet is made with the fee common to the exchange).
     pub(crate) fn perps(&self, mut m: Map<String, Value>, coins: &[String]) -> Res<Value> {
         let rules = coins.iter().map(|c| { let y = format!("{c}USDT"); self.perp("binance", &y).map(|r| (y, r)) }).collect::<Res<Map<_, _>>>()?;
         m.insert("perp".into(), match coins.first() { Some(c) => rules[&format!("{c}USDT")].clone(), None => self.perp("binance", "BTCUSDT")? });
@@ -273,7 +273,7 @@ pub(crate) fn inst(venue: &str, market: &str, base: &str) -> Value {
 }
 pub(crate) fn insts<'a>(venue: &str, market: &str, coins: impl IntoIterator<Item = &'a String>) -> Map<String, Value> { coins.into_iter().map(|c| (c.clone(), inst(venue, market, c))).collect() }
 
-/// 전략 기간(UTC, 시작 포함·끝 제외) → 명세의 window [시작, 끝](초). drain_only = 새 진입 없이 청산만. 없으면 None.
+/// Period of the strategy (UTC, start included, end not) → window [start, end] of the spec (seconds). drain_only = exits only, no new entries. None when there is none.
 fn window(s: &Sec) -> Res<Option<Value>> {
     if s.b("drain_only", false)? { return Ok(Some(json!([null, 0.0]))) }
     let at = |k: &str| -> Res<Option<f64>> {
@@ -282,7 +282,7 @@ fn window(s: &Sec) -> Res<Option<Value>> {
         if v.is_empty() { return Ok(None) }
         let full = match v.len() { 10 => format!("{v}T00:00:00"), 16 => format!("{v}:00"), _ => v.to_string() };
         let us = parse_iso(&full).map_err(|_| bad())?;
-        if iso_naive(us) != full { return Err(bad()) }               // 13월·30일짜리 2월을 다른 날로 읽지 않는다
+        if iso_naive(us) != full { return Err(bad()) }               // a 13th month or a February 30 is not read as another day
         Ok(Some(us as f64 / 1e6))
     };
     let (a, b) = (at("start_date")?, at("end_date")?);
@@ -290,20 +290,20 @@ fn window(s: &Sec) -> Res<Option<Value>> {
     Ok((a.is_some() || b.is_some()).then(|| json!([a, b])))
 }
 
-/// "YYYY-MM-DD" ↔ 1970-01-01 부터의 날 수.
+/// "YYYY-MM-DD" ↔ days since 1970-01-01.
 pub fn days(s: &str) -> Res<i64> { parse_iso(&format!("{s}T00:00:00")).map(|us| us.div_euclid(DAY_US)) }
 pub fn iso_day(d: i64) -> String { iso_naive(d * DAY_US)[..10].into() }
 
-/// 뉴욕 증권거래소가 여는 날 — 평일이고 정규 휴장일이 아니다. 임시 휴장(국장 등)은 모른다.
+/// Days the New York Stock Exchange is open — a weekday that is not a regular holiday. It does not know special closings (state funerals and the like).
 #[cfg(private)]      // only the private strategies use it (M107.2)
 pub(crate) fn nyse_open(d: i64) -> bool {
-    let wd = |d: i64| (d + 3).rem_euclid(7);                                   // 0 = 월요일
+    let wd = |d: i64| (d + 3).rem_euclid(7);                                   // 0 = Monday
     if wd(d) >= 5 { return false }
-    let y: i64 = iso_day(d)[..4].parse().unwrap_or(0);                         // 방금 적은 날짜라 늘 읽힌다(아래 on 도)
+    let y: i64 = iso_day(d)[..4].parse().unwrap_or(0);                         // a date just written, so it always parses (`on` below too)
     let on = |md: &str| days(&format!("{y:04}-{md}")).unwrap_or(i64::MIN);
-    let nth = |first: &str, w: i64, n: i64| { let f = on(first); f + (w - wd(f)).rem_euclid(7) + 7 * (n - 1) };      // 그달 n번째 요일
-    let near = |md: &str| { let x = on(md); match wd(x) { 5 => x - 1, 6 => x + 1, _ => x } };                        // 주말이면 가까운 평일
-    let new_year = { let x = on("01-01"); if wd(x) == 6 { x + 1 } else { x } };                                       // 토요일은 옮기지 않는다(전년 12-31 은 연다)
+    let nth = |first: &str, w: i64, n: i64| { let f = on(first); f + (w - wd(f)).rem_euclid(7) + 7 * (n - 1) };      // the n-th such weekday of the month
+    let near = |md: &str| { let x = on(md); match wd(x) { 5 => x - 1, 6 => x + 1, _ => x } };                        // on a weekend the nearer weekday
+    let new_year = { let x = on("01-01"); if wd(x) == 6 { x + 1 } else { x } };                                       // a Saturday is not moved (the exchange is open on 12-31 of the year before)
     let easter = {
         let (a, b, c) = (y % 19, y / 100, y % 100);
         let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;

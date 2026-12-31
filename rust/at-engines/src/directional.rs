@@ -1,5 +1,5 @@
-//! directional — Python engines/directional.py(판단·사이징) + engines/base.py 공통 진입·청산 이식.
-//! 판단 무변경: 완성봉 종가 > SMA → 현물 보유, < SMA → 청산, 진입가 −20% 재난 손절(틱). 다르면 Python 이 정본.
+//! directional — port of the Python engines/directional.py (decisions, sizing) + the shared entry and exit of engines/base.py.
+//! Decisions as in the original: close of a finished bar > SMA → hold spot, < SMA → close, disaster stop 20% below the entry (ticks).
 use crate::{lack, missed, Again, Redo, NO_BOOK};
 use at_runtime::orders::Order;
 use crate::{account, f, go_live, insts, s, Inst};
@@ -16,7 +16,7 @@ use std::path::Path;
 struct Position { pid: String, entry_us: i64, opened_us: i64, entry: f64, qty: f64, fee: f64, size_usd: f64, sma_period: i64 }
 
 impl Position {
-    /// 원장 engine_state — Python active_positions[pid] 와 같은 키.
+    /// engine_state of the ledger — same keys as active_positions[pid] in Python.
     fn state(&self, coin: &str) -> Value {
         json!({"coin": coin, "entry_fee_usd": self.fee, "entry_price": self.entry, "entry_time": iso_naive(self.entry_us), "futures_position_id": "", "position_id": self.pid,
                "quantity": self.qty, "side": "long", "sma_period": self.sma_period})
@@ -25,7 +25,7 @@ impl Position {
 
 pub struct Directional { name: String, bar_s: i64, tf: String, coin: String, inst: Inst, sector: String, sma: usize, max_pct: f64, sl_pct: f64, deploy_frac: f64, multiplier: f64, last_bar: Option<i64>, out_us: i64, pos: Option<Position>, again: Redo<f64> }
 
-/// _sma_at_completed: 완성봉만 받아 (마지막 종가, 끝에서 n개 평균). 부족하면 None.
+/// _sma_at_completed: takes finished bars only, gives (last close, mean of the last n). None when there are too few.
 pub fn sma_at(done: &[f64], n: usize) -> Option<(f64, f64)> {
     if n == 0 || done.len() < n { return None }
     Some((done[done.len() - 1], done[done.len() - n..].iter().sum::<f64>() / n as f64))
@@ -40,7 +40,7 @@ impl Directional {
                          deploy_frac: f(v, "deploy_frac")?, multiplier: f(v, "multiplier")?, last_bar: None, out_us: i64::MIN, pos: None, again: Redo::new() })
     }
 
-    /// 봉(완성봉, 마지막 봉 시작, 마지막 종가). 이력이 짧으면 None.
+    /// The bars (finished ones, start of the last, last close). None when the history is short.
     fn bars(&self, cx: &Ctx) -> Res<Option<(Vec<f64>, i64, f64)>> {
         let c = cx.candles(&self.inst.id, &self.tf, (self.sma as i64 + 5).max(150))?;
         if c.len() < self.sma + 2 { return Ok(None) }
@@ -53,11 +53,11 @@ impl Directional {
     fn enter(&mut self, cx: &mut Ctx) -> Res<()> {
         if self.pos.is_some() { return Ok(()) }
         let Some((done, last, px)) = self.bars(cx)? else { return Ok(()) };
-        if self.last_bar.replace(last) == Some(last) { return Ok(()) }                  // 같은 봉에서 다시 사지 않는다
-        if (last + self.bar_s * 1000) * 1000 <= self.out_us { return Ok(()) }               // 청산보다 먼저 닫힌 봉도 같다 — 자정 직후 재난 손절 2초 뒤에, 또는 재시작 뒤에 되사지 않는다
+        if self.last_bar.replace(last) == Some(last) { return Ok(()) }                  // do not buy again on the same bar
+        if (last + self.bar_s * 1000) * 1000 <= self.out_us { return Ok(()) }               // the same for a bar that closed before the exit — no buying back 2 seconds after a disaster stop right after midnight, nor after a restart
         let Some((close, sma)) = sma_at(&done, self.sma) else { return Ok(()) };
         self.saw(cx, close, sma);
-        if !(close > sma && px > 0.0) { return Ok(()) }                                  // 숫자가 아니면(NaN) 사지 않는다
+        if !(close > sma && px > 0.0) { return Ok(()) }                                  // no buying when it is not a number (NaN)
         if cx.stale { cx.tell(format!("{}: {} entry signal of a bar that closed before the restart — not entered, looking from the next bar on", self.name, self.coin)); return Ok(()) }      // decision 1 (user, 12-29): the signal of a past bar is not bought at the present price
         let size = cx.risk.engine_capital(&self.name) * self.deploy_frac * self.multiplier * self.max_pct.min(0.5);
         let Some(lease) = cx.allow(&self.name, &self.coin, size)? else { return Ok(()) };
@@ -68,7 +68,7 @@ impl Directional {
 
     fn open(&mut self, cx: &mut Ctx, size: f64) -> Res<()> {
         let (bids, asks) = cx.book(&self.inst.id, &self.inst.symbol);
-        if bids.is_empty() || asks.is_empty() || !(asks[0].price > 0.0 && bids[0].price > 0.0) { missed(cx, &self.name, &self.coin, NO_BOOK); return Ok(()) }      // 거래 가능 확인(한쪽 호가뿐이면 사도 못 판다)
+        if bids.is_empty() || asks.is_empty() || !(asks[0].price > 0.0 && bids[0].price > 0.0) { missed(cx, &self.name, &self.coin, NO_BOOK); return Ok(()) }      // can it be traded (with only one side of the book we could buy but not sell)
         let ts = cx.ts_us();
         let us = cx.clock.us();
         let pid = format!("directional_{}_{us:x}", self.coin);
@@ -85,7 +85,7 @@ impl Directional {
         let Some(p) = &self.pos else { return Ok(()) };
         let (bids, asks) = cx.book(&self.inst.id, &self.inst.symbol);
         let ts = cx.ts_us();
-        if bids.is_empty() { self.again.later(cx, &p.pid, reason.into()); return Ok(()) }      // 호가가 없으면 보내지 않는다
+        if bids.is_empty() { self.again.later(cx, &p.pid, reason.into()); return Ok(()) }      // without an order book nothing is sent
         let o = Order { engine: &self.name, pid: &p.pid, inst: &self.inst.id, symbol: &self.inst.symbol, buy: false, why: "close", want: p.qty, unit: "base" };
         let Some(r) = cx.send(o, |cx| Ok(cx.spot(&self.name).market_sell(&self.inst.symbol, p.qty, &bids, &asks, ts)))? else { self.again.add(&p.pid, Again::Close(reason.into())); return Ok(()) };
         let x = match r { Ok(x) => x, Err(e) => { eprintln!("{}: closing failed {e:?} — again", self.name); self.again.later(cx, &p.pid, reason.into()); return Ok(()) } };
@@ -105,7 +105,7 @@ impl Directional {
 impl Engine for Directional {
     fn name(&self) -> &str { &self.name }
     fn bar_seconds(&self) -> i64 { self.bar_s }
-    /// 진입 → 청산(완성봉 종가 < SMA).
+    /// Entry → exit (close of a finished bar < SMA).
     fn on_bar_close(&mut self, cx: &mut Ctx) -> Res<()> {
         lack(cx, &self.name, &[(&self.inst, &self.tf, self.sma as i64 + 2)])?;
         if cx.entry_block.is_none() { self.enter(cx)? }
@@ -125,7 +125,7 @@ impl Engine for Directional {
         Ok(())
     }
 
-    /// 재난 손절을 끈 설정(0)에서도 가격이 오는지는 본다.
+    /// Even with the disaster stop switched off (0) we look whether prices come.
     fn held(&self) -> Vec<(String, String)> { self.pos.iter().filter(|_| self.sl_pct <= 0.0).map(|_| (self.inst.id.clone(), self.inst.symbol.clone())).collect() }
     fn guard_targets(&self) -> Vec<GuardTarget> {
         if self.sl_pct <= 0.0 { return vec![] }

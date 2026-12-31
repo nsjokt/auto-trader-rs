@@ -27,11 +27,11 @@ impl Pick {
         [&self.long, &self.short, &self.exit].into_iter().filter(|t| !t.is_empty()).try_for_each(|t| test(&names, t).map(|_| ()))
     }
 }
-/// "이름" = 0 도 na 도 아님, "이름>수"·"이름<수"·"이름>이름2" = 견줌.
+/// "name" = neither 0 nor na, "name>number", "name<number", "name>name2" = a comparison.
 pub type Test = (usize, Option<(bool, Result<usize, f64>)>);
 pub fn test(names: &[&str], s: &str) -> Result<Test, String> {
     let col = |n: &str| names.iter().position(|x| *x == n.trim()).ok_or_else(|| format!("no plot {:?} — there are: {}", n.trim(), names.join(" · ")));
-    if let Ok(k) = col(s) { return Ok((k, None)) }      // 이름에 부등호가 든 plot
+    if let Ok(k) = col(s) { return Ok((k, None)) }      // a plot with < or > in its name
     match s.split_once(['>', '<']) { None => col(s).map(|k| (k, None)), Some((a, b)) => Ok((col(a)?, Some((s.contains('>') && !a.contains('<'), match b.trim().parse::<f64>() { Ok(x) if x.is_finite() => Err(x), _ => Ok(col(b)?) })))) }
 }
 

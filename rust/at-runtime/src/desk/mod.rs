@@ -1,6 +1,6 @@
-//! 데스크(at-bot desk, M102.1 ②) — 매매 밖에서 파이썬 봇이 하던 일: 알림(tell)·계좌 감시와 이자와 자산 기록(account)·생존 줄(alive).
-//! 원장 자리 duty:<묶음> 을 쥔 쪽만 한다 — 데스크를 갈아 끼우는 동안 둘이 돌아도 같은 알림·이자가 두 번 나가지 않게.
-//! 원장에는 자리 말고도 언제 끊겨도 되는 값만 둔다: 낙폭 상태(dd_guard)·마지막 거래(desk_trades)·막힘 알림(desk_blocks)·전한 상태(desk_tell).
+//! The desk (at-bot desk, M102.1 ②) — the work around trading: alerts (tell), account watch, interest and equity record (account), the line that says we are alive (alive).
+//! Only the one holding the ledger seat duty:<name> does it — so that two desks running while one is replaced do not send the same alert or book the same interest twice.
+//! Apart from the seat, the ledger holds only values that may be cut off at any time: drawdown state (dd_guard), last trade (desk_trades), block alerts (desk_blocks), state already told (desk_tell).
 use crate::ledger::{Db, Ledger, Res};
 use crate::replay::iso_naive;
 use rusqlite::{params, OptionalExtension, Params, Row, Transaction};
@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub mod account;
 pub mod tell;
 
-pub const TTL_S: f64 = 30.0;            // 갱신이 이만큼 끊기면 자리가 빈다
+pub const TTL_S: f64 = 30.0;            // without renewal for this long the seat is free
 const BEAT_S: f64 = 10.0;
-const REST_S: f64 = 15.0;               // 실패한 묶음은 이만큼 쉬고 다시 해 본다. 대신할 프로그램은 없다 — 오류는 desk.status.json 과 알림으로 보인다
+const REST_S: f64 = 15.0;               // a duty that failed rests this long before the next try. No other program takes over — the error shows in desk.status.json and in an alert
 
-/// 봇이 만들던 표(core/events·risk_state·engine_control·risk_manager 와 같은 모양). 빈 원장에서만 새로 생긴다.
+/// Tables the old Python bot used to make (same shape as core/events, risk_state, engine_control and risk_manager). Created only in an empty ledger.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, event_type TEXT NOT NULL, engine TEXT, coin TEXT, severity TEXT DEFAULT 'info', message TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp DESC);
@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS equity_snapshots (at TEXT NOT NULL, engine TEXT NOT N
 
 pub(crate) fn iso(t: f64) -> String { iso_naive((t * 1e6).round() as i64) }
 
-/// 엔진 하나의 명세(봇이 쓴 것)와 그 옆의 상태·전한 시각 파일.
+/// The spec of one engine, with its status file and "told until" file next to it.
 pub struct Spec { pub name: String, pub v: Value, path: PathBuf }
 impl Spec {
     fn read(path: &Path) -> Res<Spec> {
@@ -37,13 +37,13 @@ impl Spec {
         Ok(Spec { name: v["name"].as_str().ok_or_else(|| e("no name".into()))?.into(), v, path: path.into() })
     }
     fn beside(&self, ext: &str) -> PathBuf { PathBuf::from(self.path.to_string_lossy().replace(".spec.json", ext)) }
-    /// 전략 계좌에 드는 코인 엔진 — 주식(지갑 파일 따로)·수동 주문(state_dir, 원장 따로)은 아니다.
+    /// A coin engine that belongs to the strategy account — not stocks (their own wallet file) and not manual orders (state_dir, their own ledger).
     pub fn coin(&self) -> bool { self.v["seed_usd"].is_number() && !self.own() }
     pub fn own(&self) -> bool { self.v["state_dir"].is_string() }
     pub fn rust(&self) -> bool { self.v["runtime"] == "rust" }
     fn text(&self, k: &str) -> Res<&str> { self.v[k].as_str().ok_or_else(|| format!("{}: spec has no {k}", self.name)) }
     fn num(&self, k: &str) -> Res<f64> { self.v[k].as_f64().ok_or_else(|| format!("{}: spec has no {k}", self.name)) }
-    /// Rust 엔진이 적은 상태. 없음·깨짐·age 초보다 오래됨 = None — 부르는 쪽이 모두 '상태를 모름'으로 다룬다.
+    /// The status the engine wrote. Missing, broken or older than age seconds = None — every caller treats that as "state unknown".
     pub fn status(&self, now: f64, age: f64) -> Option<Value> {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(self.beside(".status.json")).ok()?).ok()?;
         (now - v["now"].as_f64()? < age).then_some(v)
@@ -52,13 +52,13 @@ impl Spec {
 
 pub struct Cfg { pub specs: Vec<PathBuf>, pub state: PathBuf, pub logs: PathBuf, pub owner: String, pub duties: Vec<String> }
 struct Duty { name: String, held: bool, beat: f64, rest: f64, error: Option<String> }
-/// 한 묶음이 한 번 도는 데 필요한 것.
+/// What a duty needs for one run.
 pub struct Cx<'a> { pub l: &'a Ledger, pub specs: &'a [Spec], pub state: &'a Path, pub now: f64 }
 
 pub struct Desk { cfg: Cfg, l: Ledger, specs: Vec<Spec>, read_at: f64, duties: Vec<Duty>, tell: tell::Tell, account: account::Account, fx: Box<dyn Fn() -> Res<f64>>, said: f64 }
 
 impl Desk {
-    /// fx = 원/달러(지갑 점검의 원화 환산).
+    /// fx = KRW per USD (to convert won in the wallet check).
     pub fn new(cfg: Cfg, fx: Box<dyn Fn() -> Res<f64>>) -> Res<Desk> {
         if let Some(x) = cfg.duties.iter().find(|d| !["tell", "account", "alive"].contains(&d.as_str())) { return Err(format!("--duties unknown {x}")) }
         if cfg.duties.is_empty() || cfg.specs.is_empty() { return Err("--duties or --specs is empty".into()) }
@@ -71,12 +71,12 @@ impl Desk {
         Ok(Desk { cfg, l, specs: vec![], read_at: f64::NEG_INFINITY, duties, tell: Default::default(), account: Default::default(), fx, said: f64::NEG_INFINITY })
     }
 
-    /// 1초마다. 일마다의 간격은 각 묶음이 센다.
+    /// Every second. Each duty keeps its own intervals.
     pub fn step(&mut self, now: f64) {
         if now - self.read_at >= 60.0 {
             let (good, bad): (Vec<_>, Vec<_>) = self.cfg.specs.iter().map(|p| Spec::read(p)).partition(|r| r.is_ok());
             for e in bad.into_iter().filter_map(Result::err) { eprintln!("error: {e}") }
-            if good.len() == self.cfg.specs.len() || self.specs.is_empty() { self.specs = good.into_iter().filter_map(Result::ok).collect() }      // 하나를 못 읽으면 앞의 것 그대로 — 그 엔진만 빠진 채로 돌지 않는다
+            if good.len() == self.cfg.specs.len() || self.specs.is_empty() { self.specs = good.into_iter().filter_map(Result::ok).collect() }      // if one cannot be read, keep the previous ones — do not go on without just that engine
             if self.specs.len() == self.cfg.specs.len() { self.read_at = now }
         }
         for d in &mut self.duties {
@@ -104,28 +104,28 @@ impl Desk {
     }
 }
 
-/// 파일 하나를 통째로 바꿔 단다(읽는 쪽이 반쯤 쓴 것을 보지 않게).
+/// Replaces a file as a whole (so that a reader never sees half of it).
 pub(crate) fn put(p: &Path, v: &Value) -> Res<()> {
     let tmp = p.with_extension("desk.tmp");
     std::fs::write(&tmp, format!("{v}\n")).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-const OUTBOX_MAX: usize = 200;          // core/alerts.OUTBOX_MAX. 긴급은 안 막는다 — 전량 정지·차단기는 한 번만 일어나 다시 알릴 기회가 없다
+const OUTBOX_MAX: usize = 200;          // core/alerts.OUTBOX_MAX. Urgent ones are never held back — a full stop or a tripped breaker happens once and has no second chance to be told
 static SEQ: AtomicU32 = AtomicU32::new(0);
-/// 알림 하나 = 보관함 파일 하나(core/alerts._outbox_put 과 같은 모양). 예약 작업 alertflush 가 1분마다 보낸다.
+/// One alert = one file in the outbox (same shape as core/alerts._outbox_put). The job alertflush sends them every minute.
 pub fn alert(state: &Path, now: f64, level: &str, text: &str) -> Res<()> {
     let d = state.join("alert_outbox");
     let e = |x: std::io::Error| format!("alert box {}: {x}", d.display());
     std::fs::create_dir_all(&d).map_err(e)?;
     if level != "emergency" && std::fs::read_dir(&d).map_err(e)?.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")).count() >= OUTBOX_MAX { return Err(format!("the alert box is full — could not leave: {text}")) }
-    let name = d.join(format!("{:013}_desk{}_{:06}", (now * 1000.0) as i64, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));      // 컨테이너마다 1번 프로세스라 이름에 desk 를 넣는다
+    let name = d.join(format!("{:013}_desk{}_{:06}", (now * 1000.0) as i64, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));      // every container runs as process 1, so the name holds "desk"
     let tmp = name.with_extension("tmp");
     std::fs::write(&tmp, json!({"t": now, "level": level, "text": text, "source": "auto_trader"}).to_string()).and_then(|_| std::fs::rename(&tmp, name.with_extension("json"))).map_err(e)
 }
 /// An alert about something that already happened: failing to leave it does not undo the thing.
 pub(crate) fn say(state: &Path, now: f64, level: &str, text: &str) { if let Err(e) = alert(state, now, level, text) { eprintln!("error: {e}") } }
 
-/// 사건 한 줄(core/events.record).
+/// One event row (core/events.record).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn event(t: &Transaction, now: f64, kind: &str, engine: Option<&str>, coin: Option<&str>, severity: &str, message: &str, data: &Value) -> rusqlite::Result<usize> {
     t.execute("INSERT INTO events (timestamp, event_type, engine, coin, severity, message, data) VALUES (?, ?, ?, ?, ?, ?, ?)", params![iso(now), kind, engine, coin, severity, message, (!data.is_null()).then(|| data.to_string())])
@@ -139,7 +139,7 @@ impl Ledger {
         v
     }
     pub(crate) fn one<P: Params>(&self, sql: &str, p: P) -> Res<f64> { self.read.query_row(sql, p, |r| r.get(0)).map_err(|x| format!("ledger read: {x}")) }
-    /// 계좌 상태(상태, 이유, 건 사람).
+    /// State of the account (state, reason, set by).
     pub(crate) fn trading_state(&self) -> Res<(String, String, String)> {
         self.read.query_row("SELECT trading_state, COALESCE(reason, '?'), COALESCE(updated_by, '?') FROM risk_state WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional().map_err(|x| format!("ledger read: {x}")).map(|r| r.unwrap_or(("ACTIVE".into(), "default".into(), "?".into())))

@@ -1,4 +1,4 @@
-//! 거래 골든: Rust directional(BTC·ETH) 리플레이(1분 감시) = Python 운영 엔진 리플레이.
+//! Trade golden: the Rust directional replay (BTC, ETH, watching 1-minute bars) = the replay of the Python operating engine.
 mod common;
 
 #[test]

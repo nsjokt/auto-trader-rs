@@ -10,18 +10,18 @@ use std::rc::Rc;
 /// (symbol, chart interval, bars of other intervals) → the script, ready to be run over bars.
 pub type Make = fn(Sym, &str, Rc<dyn Feed>) -> Box<dyn Script>;
 
-/// 신호 봉 자리와 값으로 적은 거래 하나. exit 없음 = 아직 들고 있다. 앞 거래와 겹치지 않는다.
+/// One trade, written as the place of the signal bar and a price. No exit = still held. It does not overlap the trade before.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fill { pub side: i8, pub entry: (usize, f64), pub exit: Option<(usize, f64)> }
 impl Fill {
-    /// k 번째 봉까지만 봤을 때의 이 거래. 아직 열려 있으면 진입가는 보지 않는다(더 사면 평균이 바뀐다).
+    /// This trade as seen up to bar k only. While it is open the entry price is not shown (buying more changes the average).
     pub fn upto(self, k: usize) -> Option<Fill> {
         let exit = self.exit.filter(|x| x.0 <= k);
         (self.entry.0 <= k).then(|| Fill { exit, entry: (self.entry.0, if exit.is_some() { self.entry.1 } else { 0.0 }), ..self })
     }
 }
 
-/// 이 종목의 봉뿐이다. 더 긴 주기는 합쳐 만들고, 다른 종목을 부르면 멈춘다.
+/// Only the bars of this symbol. Longer intervals are made by merging, and asking for another symbol stops it.
 struct Own { id: String, chart: RefCell<Vec<Bar>> }
 impl Feed for Own {
     fn bars(&self, sym: &str, tf: &str) -> Result<Vec<Bar>, String> {
@@ -36,7 +36,7 @@ impl Feed for Own {
 }
 /// The chart interval in Pine's words, from the length of a bar (seconds).
 pub fn tf(secs: f64) -> String { if secs >= 86400.0 { format!("{}D", secs / 86400.0) } else { format!("{}", secs / 60.0) } }
-/// 모든 봉의 값에서 가장 긴 소수 자릿수(여덟째까지 — 그 뒤는 부동소수 찌꺼기). shortcut: 거래소의 실제 단위가 아니다, 틱으로 손절을 거는 스크립트를 재려면 자료에 단위를 싣는다.
+/// The longest number of decimals in the prices of all bars (up to the eighth — beyond that it is floating-point dust). shortcut: not the real tick of the exchange, carry the tick in the data before measuring a script that sets stops in ticks.
 pub fn places<'a>(v: impl Iterator<Item = &'a f64>) -> f64 {
     let n = v.map(|x| format!("{x:.8}").trim_end_matches('0').split_once('.').map_or(0, |p| p.1.len())).max().unwrap_or(2);
     10f64.powi(-(n as i32))
@@ -63,16 +63,16 @@ impl<A: Script> Player<A> {
     }
 }
 
-/// 포지션이 0 에서 0 까지(또는 뒤집힐 때까지)를 한 거래로 묶는다. last = 마지막 종가(열린 것의 평가).
+/// Bundles a position from 0 to 0 (or until it reverses) into one trade. last = the last close (values what is open).
 pub fn positions(closed: &[Trade], open: &[Trade], last: f64) -> Vec<Fill> {
-    // (진입 봉, 청산 봉, 방향, 양, 진입가, 청산가, 포지션 번호)
+    // (entry bar, exit bar, side, quantity, entry price, exit price, position number)
     let mut lots: Vec<(usize, Option<usize>, f64, f64, f64, f64, u64)> = closed.iter().map(|t| (t.entry_bar as usize, Some(t.exit_bar as usize), t.dir, t.qty, t.entry, t.exit, t.pos)).chain(open.iter().map(|t| (t.entry_bar as usize, None, t.dir, t.qty, t.entry, last, t.pos))).collect();
     lots.sort_by_key(|l| (l.6, l.0, l.1.unwrap_or(usize::MAX)));
     let mut out = vec![];
     for g in lots.chunk_by(|a, b| a.6 == b.6) {
         let (side, end) = (g[0].2, g.iter().map(|l| l.1).collect::<Option<Vec<_>>>().and_then(|v| v.into_iter().max()));
         let (qty, paid) = g.iter().fold((0.0, 0.0), |a, l| (a.0 + l.3, a.1 + l.3 * l.4));
-        // 가장 컸던 명목: 진입하는 봉마다 그때 들고 있던 것
+        // the largest notional: at every bar with an entry, what was held then
         let most = g.iter().map(|l| g.iter().filter(|m| m.0 <= l.0 && m.1.is_none_or(|e| e >= l.0)).map(|m| m.3 * m.4).sum::<f64>()).fold(0.0, f64::max);
         let won: f64 = g.iter().map(|l| side * l.3 * (l.5 - l.4)).sum();
         let (one, avg) = (g.len() == 1, paid / qty);
@@ -94,13 +94,13 @@ impl Cond {
 pub struct Rule { long: Cond, short: Cond, exit: Cond, hold: usize }
 impl Rule {
     pub fn new(names: &[&str], p: &Pick) -> Result<Rule, String> { Ok(Rule { long: Cond::new(names, &p.long)?, short: Cond::new(names, &p.short)?, exit: Cond::new(names, &p.exit)?, hold: p.hold }) }
-    /// The open of bar k, after the plots of bar k−1: (is the holding closed, the side to open). 닫는 때 = exit · 반대 신호(그 자리에서 뒤집는다) · hold 봉.
+    /// The open of bar k, after the plots of bar k−1: (is the holding closed, the side to open). Closed by = exit · the opposite signal (reverses on the spot) · hold bars.
     fn turn(&self, row: &[f64], held: Option<(i8, usize)>, k: usize) -> (bool, i8) {
         let (x, want) = (self.exit.on(row), self.long.on(row) as i8 - self.short.on(row) as i8);
         let out = held.is_some_and(|(side, since)| x || want == -side || (self.hold > 0 && k - since >= self.hold));
         (out, if want != 0 && !x && (held.is_none() || out) { want } else { 0 })
     }
-    /// indicator() 의 plot 조건 → 다음 시가에 사고파는 거래. v = the plots of every bar.
+    /// Plot conditions of an indicator() → trades at the next open. v = the plots of every bar.
     pub fn fills(&self, v: &[f64], width: usize, open: &[f64]) -> Vec<Fill> {
         let mut out: Vec<Fill> = vec![];
         for (k, row) in v.chunks(width).enumerate().take(open.len().saturating_sub(1)).map(|(i, r)| (i + 1, r)) {

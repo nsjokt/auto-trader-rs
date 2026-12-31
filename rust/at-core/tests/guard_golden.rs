@@ -1,5 +1,5 @@
-//! 함수 골든: Python core/exec/guard.py 가 낸 사례(tests/golden/m89/fn/guard.json)와 사례마다 같은 판정.
-//! 같음 = 사유·bankrupt 정확히, 가격·트레일 기준점 |차| ≤ 1e-10(설계 §8).
+//! Function golden: case by case the same decision as Python core/exec/guard.py (tests/golden/m89/fn/guard.json).
+//! Same = reason and bankrupt exactly, price and trail peak |difference| ≤ 1e-10 (design §8).
 use at_core::guard::{evaluate_minute, evaluate_tick, Bar, GuardError, Pos, Side};
 use serde_json::Value;
 

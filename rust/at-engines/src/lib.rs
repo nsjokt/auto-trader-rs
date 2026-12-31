@@ -1,4 +1,4 @@
-//! 엔진과 조립 — 명세의 strategy 로 고른다(등록표 registry.rs, M107.1).
+//! The engines and how they are put together — chosen by `strategy` in the spec (table in registry.rs, M107.1).
 use at_core::guard::Side;
 use at_runtime::limits::Limits;
 use at_runtime::perp::{PerpRules, PerpWallet};
@@ -24,7 +24,7 @@ pub mod private;
 #[cfg(private)]
 pub use private::*;      // their engine modules keep their old paths (at_engines::<module>)
 
-/// 리플레이 조립. 명세 여럿 = 한 계좌를 나누는 엔진들(목록 순서 = 봉 마감 처리 순서) — 등록표의 같은 묶음(group)이어야 하고, 여럿을 받는 전략(many)만.
+/// Puts a replay together. Several specs = engines that share one account (order of the list = order at a bar close) — they have to be of the same `group` in the table, and only strategies that take several (`many`).
 pub fn build_replay(specs: &[Value], data: &Path) -> Res<(Vec<Box<dyn Engine>>, Ctx)> {
     let replay = |s: &Value| s["strategy"].as_str().and_then(registry::find).and_then(|x| x.replay.as_ref());
     match specs.first().and_then(replay) {
@@ -33,7 +33,7 @@ pub fn build_replay(specs: &[Value], data: &Path) -> Res<(Vec<Box<dyn Engine>>, 
     }
 }
 
-/// 라이브 조립(엔진 하나). 봉 = 시세 저장소(계속 자람), 호가·펀딩 = 시세 서비스(md), 한도 원장 = db.
+/// Puts one live engine together. Bars = the price store (keeps growing), order books and funding = the market data service (md), ledger for the limits = db.
 pub fn build_live(spec: &Value, store: &Path, md: &str, db: &Path) -> Res<(Box<dyn Engine>, Ctx)> {
     match spec["strategy"].as_str() {
         Some("manual") => manual::build_live(spec, md, db),
@@ -45,20 +45,20 @@ pub fn build_live(spec: &Value, store: &Path, md: &str, db: &Path) -> Res<(Box<d
     }
 }
 
-/// 하루 한 번 도는 엔진(미국 주식) — 봇이 등록표(daily)로 열어 그날까지 진행하고 지갑 파일에 저장한다.
+/// An engine that runs once a day (US stocks) — at-bot opens it through the table (`daily`), takes it on to that day and saves its wallet file.
 pub trait Daily {
     fn advance(&mut self, until: &str) -> Res<usize>;
     fn save(&self) -> Res<()>;
     fn last_done(&self) -> Option<&str>;
-    /// 진행하다 본, 사람이 알아야 할 일.
+    /// What came up on the way that a person should know.
     fn notes(&self) -> &[String];
-    /// 상태 요약(생존 줄·화면용).
+    /// Summary of the state (for the alive line and the screens).
     fn brief(&self) -> Value;
 }
-/// 설정 drain_only(명세 window 끝 = 0): 들고 있는 것을 다음 거래일 종가에 모두 팔고 다시 사지 않는다. 다른 엔진처럼 실시간만 본다 — 재생(open_at)은 전략 그대로.
+/// drain_only in the config (window of the spec ends at 0): sells all it holds at the close of the next trading day and buys nothing again. Looked at live only, as with the other engines — a replay (open_at) runs the strategy as it is.
 pub fn drained(v: &Value) -> bool { v["window"][1] == 0.0 }
 
-/// 명세의 이름 목록. 글자가 아닌 것이 섞이면 오류 — 빼거나 빈 이름으로 두면 그 종목이 말없이 사라진다.
+/// A list of names in the spec. An error when something in it is not text — left out or kept as an empty name, that symbol would vanish silently.
 #[cfg(private)]      // only the private strategies use it (M107.2)
 pub(crate) fn names<T: FromIterator<String>>(v: &Value, k: &str) -> Res<T> {
     v[k].as_array().ok_or_else(|| format!("spec has no {k}"))?.iter().map(|x| x.as_str().map(String::from).ok_or_else(|| format!("spec {k}: holds something that is not a name ({x})"))).collect()
@@ -68,27 +68,27 @@ pub(crate) fn last_px(cx: &Ctx, i: &Inst) -> f64 { cx.price(&i.id, &i.symbol).un
 /// It was time to enter and it did not happen → a person is told (a mere record would look like 'no signal'). While an order's result is still being asked for, nothing is missed yet.
 pub(crate) fn missed(cx: &mut Ctx, name: &str, coin: &str, why: &str) { if !cx.waiting(name) { cx.tell(format!("{name}: {coin} entry signal, but not entered — {why}")) } }
 pub(crate) const NO_BOOK: &str = "no order book came, or one side is empty";
-/// 라이브: 판단에 쓸 봉이 다 있나(종목, 주기, 개수). 모자라거나 가운데가 비면 알린다 — 엔진은 이때 '신호 없음'으로 넘어가 화면에서 구별되지 않는다. 판단은 바꾸지 않는다.
+/// Live: are all bars there that the decision needs (symbol, interval, number). When some are missing, at the end or in between, it is told — the engine then goes on with "no signal", which looks the same on the screens. The decision is not changed.
 pub(crate) fn lack(cx: &mut Ctx, name: &str, want: &[(&Inst, &str, i64)]) -> Res<()> {
-    if cx.live.is_none() { return Ok(()) }                              // 재생은 자료 앞쪽이 늘 짧다
+    if cx.live.is_none() { return Ok(()) }                              // at the beginning of its data a replay is always short
     let mut bad = vec![];
     for (i, tf, n) in want { let have = cx.candles(&i.id, tf, *n)?.len() as i64; if have < *n { bad.push(format!("{} {tf} {have}/{n}", i.base)) } }
     if !bad.is_empty() { cx.tell(format!("{name}: too few bars to decide ({}) — this bar's decision is missing or less exact", bad.join(" · "))) }
     Ok(())
 }
 
-/// 결과를 모르는 주문 때문에 멈춘 일(포지션 id → 할 일). 결과가 나올 때까지 redo 가 같은 일을 다시 부른다.
+/// Work halted by an order of unknown result (position id → what to do). Until the result is there, redo calls the same work again.
 #[derive(Clone)]
 pub(crate) enum Again<O, R = String> { Open(O), Close(R) }
-/// 하나가 오류여도 나머지를 다 한 뒤 첫 오류를 돌려준다 — 한 보유의 오류가 다른 보유의 청산을 막지 않는다.
+/// Does all of them even if one fails, then returns the first error — an error of one holding does not block the exits of the others.
 pub(crate) fn each<T>(xs: Vec<T>, mut f: impl FnMut(T) -> Res<()>) -> Res<()> { xs.into_iter().fold(Ok(()), |r, x| r.and(f(x))) }
 pub(crate) struct Redo<O, R = String>(Vec<(String, Again<O, R>)>);
 impl<O: Clone, R: Clone> Redo<O, R> {
     pub fn new() -> Self { Redo(vec![]) }
-    pub fn add(&mut self, pid: &str, a: Again<O, R>) { self.0.retain(|x| x.0 != pid); self.0.push((pid.into(), a)) }      // 나중 이유가 맞다
-    /// 청산이 안 됐다(호가를 못 받음·원장이 잠김·체결 실패) → 다음 틱에 같은 이유로 다시(live.rs 가 redo 를 부른다). 다음 봉까지 두면 일봉 전략은 하루를 그대로 들고 있다.
-    pub fn later(&mut self, cx: &mut at_runtime::replay::Ctx, pid: &str, why: R) { self.add(pid, Again::Close(why)); if !cx.waiting_pid(pid) { cx.unsold.push(pid.into()) } }      // 결과를 모르는 청산 주문이 나가 있으면 봇에 넘길 일이 아니다(두 번 판다)
-    /// 아직 결과를 기다리는 것과 안 된 청산만 — 끝난 진입을 다시 부르면 새 주문이 된다.
+    pub fn add(&mut self, pid: &str, a: Again<O, R>) { self.0.retain(|x| x.0 != pid); self.0.push((pid.into(), a)) }      // the later reason is right
+    /// The close did not work (no order book, ledger locked, fill failed) → again on the next tick for the same reason (live.rs calls redo). Left until the next bar, a strategy on daily bars would simply hold for another day.
+    pub fn later(&mut self, cx: &mut at_runtime::replay::Ctx, pid: &str, why: R) { self.add(pid, Again::Close(why)); if !cx.waiting_pid(pid) { cx.unsold.push(pid.into()) } }      // with a closing order of unknown result out, it is not reported as unsold (it would be sold twice)
+    /// Only what still waits for a result and the closes that did not work — calling a finished entry again would be a new order.
     pub fn list(&mut self, cx: &mut at_runtime::replay::Ctx) -> Vec<(String, Again<O, R>)> {
         let unsold = std::mem::take(&mut cx.unsold);
         self.0.retain(|x| cx.waiting_pid(&x.0) || unsold.contains(&x.0));
@@ -103,7 +103,7 @@ pub struct Inst { pub id: String, pub symbol: String, pub venue: String, pub mar
 pub(crate) fn f(v: &Value, k: &str) -> Res<f64> { v[k].as_f64().ok_or_else(|| format!("spec has no {k}")) }
 pub(crate) fn s(v: &Value, k: &str) -> Res<String> { v[k].as_str().map(String::from).ok_or_else(|| format!("spec has no {k}")) }
 
-/// 명세 insts(이름 → 종목).
+/// insts of the spec (name → symbol information).
 pub(crate) fn insts(spec: &Value) -> Res<HashMap<String, Inst>> {
     spec["insts"].as_object().ok_or("spec has no insts")?.iter().map(|(c, v)| Ok((c.clone(), Inst {
         id: s(v, "id")?, symbol: s(v, "symbol")?, venue: s(v, "venue")?, market: s(v, "market")?,
@@ -111,15 +111,15 @@ pub(crate) fn insts(spec: &Value) -> Res<HashMap<String, Inst>> {
     }))).collect()
 }
 
-/// 보유와 함께 원장에 적는 종목 정보 — 설정에서 빠져도 이것으로 되살려(revive) 감시·청산한다.
+/// Symbol information written into the ledger with the holding — even when it leaves the config, this brings it back (revive) to be watched and closed.
 pub(crate) fn inst_json(i: &Inst) -> Value { json!({"id": i.id, "symbol": i.symbol, "venue": i.venue, "market": i.market, "asset_class": i.asset_class, "currency": i.currency, "base": i.base}) }
-/// 설정에서 뺐는데 보유가 남은 종목 → 적어 둔 정보로 되살린다. true = 되살림(새로 들어가지 않고 닫기만, 12-27 사용자 결정 8). 정보가 없으면 그대로 두고 부른 쪽이 오류를 낸다.
+/// A symbol taken out of the config while something is still held → brought back from what was written down. true = brought back (only to close, no new entries; user decision 8, 12-27). Without the information nothing changes and the caller makes the error.
 pub(crate) fn revive(have: &mut HashMap<String, Inst>, coin: &str, state: &Value) -> bool {
     if have.contains_key(coin) { return false }
     match insts(&json!({"insts": {coin: state["inst"]}})) { Ok(m) => { have.extend(m); true } Err(e) => { eprintln!("{coin}: the ledger has no symbol information — {e}"); false } }
 }
 
-/// ctx 를 상시 실행용으로(가상 시계 시험 = quotes·store 없이 과거 시세 그대로). 한도 원장 = db.
+/// Makes ctx ready to run all the time (tests on a virtual clock = without quotes and store, on past prices). Ledger for the limits = db.
 pub fn go_live(spec: &Value, cx: &mut Ctx, db: &Path, quotes: Option<Quotes>, store: Option<std::path::PathBuf>) -> Res<()> {
     let l = &spec["limits"];
     let lim = L0 { max_orders_per_minute: l["max_orders_per_minute"].as_u64().ok_or("limits")? as usize, max_notional_per_coin_usd: f(l, "max_notional_per_coin_usd")? };
@@ -128,7 +128,7 @@ pub fn go_live(spec: &Value, cx: &mut Ctx, db: &Path, quotes: Option<Quotes>, st
     Ok(())
 }
 
-/// 지갑·위험·장부(시세 없음).
+/// Wallet, risk and book (no prices).
 pub(crate) fn account(spec: &Value, name: &str) -> Res<Ctx> {
     let wallet: BTreeMap<String, f64> = spec["wallet"].as_object().ok_or("wallet")?.iter().map(|(k, _)| Ok((k.clone(), f(&spec["wallet"], k)?))).collect::<Res<_>>()?;
     let l = &spec["limits"];
@@ -159,13 +159,13 @@ fn rules(r: &Value) -> Res<PerpRules> {
 use private::LIQ_NOTE;
 #[cfg(not(private))]
 const LIQ_NOTE: &str = "";
-/// 라이브 1분 점검: 보유 종목 지금 값으로 교차 청산을 확인하고(났으면 알린다) 증거금 상태(Python margin_status 모양)를 준다. 값이 하나라도 없으면 청산 판단을 하지 않는다.
+/// The live check every minute: looks for a cross liquidation at the present values of what is held (told if there was one) and gives the margin state (shape of the Python margin_status). With any value missing no liquidation is judged.
 pub(crate) fn margin_status(cx: &mut Ctx, name: &str, held: &[(String, Inst)]) -> Res<Value> {
     let marks: std::collections::HashMap<String, f64> = held.iter().map(|(_, i)| (i.symbol.clone(), last_px(cx, i))).collect();
     let us = cx.clock.us();
     let w = cx.perp(name)?;
     let gone = w.check_liquidation(&marks, us);
-    if !gone.is_empty() { cx.save_all(name, &[], None)? }                            // 뒤이은 청산 정리가 늦어져도 강제 청산 사실은 남는다
+    if !gone.is_empty() { cx.save_all(name, &[], None)? }                            // the fact of the liquidation is kept even if clearing up the position comes late
     let w = cx.perp(name)?;
     let v = w.status(&marks).map_or_else(|| json!({"ok": false, "reason": "mark price unavailable", "positions": [], "liquidated": []}), |s| json!({
         "ok": true, "equity": s.equity, "maint": s.maint, "notional": s.notional, "effective_leverage": if s.equity > 0.0 { s.notional / s.equity } else { 0.0 }, "liquidated": gone,
