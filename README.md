@@ -66,6 +66,26 @@ The stack file of the operating copy (nine services) is not published; `compose.
 
 **As an engine that trades on paper:** write its engine file next to `rust/at-engines/src/directional.rs`, add one record to the table in `rust/at-engines/src/registry.rs` (id, label, legs, config translation, live and replay builders, data feed, judgement rule, chart plan), and give it a section in `config.yaml`. Nothing else names a strategy — `rust/at-engines/tests/house_rules.rs` checks that strategy files hold no symbol names and never write the ledger.
 
+## From Pine to Rust
+Trading ideas are mostly shared as Pine, TradingView's language. The program converts such a script to Rust while it is being built, and tests and paper trading run the same converted code.
+
+```
+first (until 2026-12-26):   Pine → Python → Rust
+now:                        Pine → Rust
+```
+
+**Why Python came first.** Both converters were written for this project; what ran the Python is [PyneCore](https://github.com/PyneSys/pynecore), an open-source Pine runtime by PyneSys (Apache-2.0). That gave a right answer to hold the Rust code against, and a difference showed which half of the way was wrong. The first strategy was moved like this until every trade was the same.
+
+**Why Python is gone.** The direct converter gave the same decisions as the older route on every bar of the five test series. After that the step in the middle was one more place for mistakes, and a second language to install and keep up to date.
+
+**What it brings:**
+- **One source.** The Pine file stays the original: open it in TradingView, change it there, build again. Nobody copies rules by hand, which is where our own earlier hand-made version differed from the original.
+- **The test is what trades.** Backtest and paper trading run the same code, not two versions of one idea.
+- **It refuses instead of guessing.** Pine it does not know, or that could look into the future, stops the conversion with the line number and the reason.
+- **Fast and small.** Replaying about seven years with four engines of one strategy took 53 s and 399 MB in Python, 0.23 s and 38 MB in Rust (measured 2026-12-22, together with better data lookups).
+
+The limits: not all of Pine is supported, and conversion only makes sure the rules are the same. It says nothing about whether they make money.
+
 ## Documentation
 | Document | Read it for |
 |---|---|
@@ -81,4 +101,4 @@ Design documents from before 2026-12-28 are in Korean. Everything else is in Eng
 - This is not investment advice. Users are responsible for their own losses (`LICENSE` = MIT, no warranty).
 - Market data and the ledger (most of `data/`) are not in the repository. Tests that need data do not run without it (`.github/ci-rust.sh` filters them out).
 - Report security problems through GitHub's private vulnerability reporting, not a public issue.
-- Third-party code: charts use TradingView lightweight-charts (Apache-2.0).
+- Third-party code: charts use TradingView lightweight-charts (Apache-2.0). Not affiliated with TradingView; its name and Pine Script are used only to say what this works with.
