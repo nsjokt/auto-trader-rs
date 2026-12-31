@@ -10,7 +10,7 @@ use at_runtime::data::read_cols;
 use at_runtime::replay::{iso_naive, parse_iso};
 use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -169,10 +169,9 @@ impl Src<'_> {
         }
         sane(&format!("Upbit {coin} {unit}m"), r, unit * MIN)
     }
-    /// OKX perpetual bars, from the end back to a (ms). Volume = contracts (as in the file).
-    fn okx(&self, coin: &str, bar: &str, step: i64, a: i64) -> Res<Rows> {
+    /// OKX perpetual bars from `to` (ms, excluded; i64::MAX = the newest) back to a (ms). Volume = contracts (as in the file).
+    fn okx(&self, coin: &str, bar: &str, step: i64, a: i64, mut to: i64) -> Res<Rows> {
         let mut r = Rows::new(&["open", "high", "low", "close", "volume", "close_time"]);
-        let mut to = i64::MAX;
         while to > a {
             let (path, after) = if to == i64::MAX { ("candles", String::new()) } else { ("history-candles", format!("&after={to}")) };
             let v = self.ask(&format!("https://www.okx.com/api/v5/market/{path}?instId={coin}-USDT-SWAP&bar={bar}&limit=100{after}"))?;
@@ -228,25 +227,55 @@ impl Src<'_> {
             ["futures", s, "funding", "full"] => return self.funding(&p, &base(s)?, 0).and_then(|_| self.paid(&p)).map(|_| vec![]),
             _ => {}
         }
-        let of = |tf: &str| Ok(match tf.to_lowercase().as_str() { "1h" => HOUR, "2h" => 2 * HOUR, "4h" => 4 * HOUR, "8h" => 8 * HOUR, "1d" => DAY, _ => return Err(format!("{f}: unknown interval")) });
-        let shut = |step: i64| self.now.div_euclid(step) * step;
-        let (step, get): (i64, Box<dyn Fn(i64) -> Res<Rows>>) = match x[..] {
-            ["futures", s, tf, "fut"] => { let (s, k) = (s.to_string(), of(tf)?); (k, Box::new(move |a| self.binance(PERP, &s, tf, k, a, shut(k)))) }
-            ["ohlcv", "OKX", c, "USDT", "SWAP", tf] if of(tf)? <= 4 * HOUR => { let k = of(tf)?; (k, Box::new(move |a| self.okx(c, tf, k, a))) }
-            ["ohlcv", "BYBIT", s, tf] if of(tf)? != 8 * HOUR => { let (c, k) = (base(s)?, of(tf)?); let iv = if k == DAY { "D".to_string() } else { (k / MIN).to_string() }; (k, Box::new(move |a| self.bybit(&c, &iv, k, a, shut(k)))) }
-            ["ohlcv", c, "KRW", tf, "upbit"] if ![2 * HOUR, 8 * HOUR].contains(&of(tf)?) => { let k = of(tf)?; (k, Box::new(move |a| self.upbit(c, k / MIN, a, shut(k)))) }
-            ["ohlcv", s, tf] => { base(s)?; let k = of(tf)?; (k, Box::new(move |a| self.binance(SPOT, s, tf, k, a, shut(k)))) }
-            _ => return Err(format!("{f}: unknown source — make it from shorter bars or add a way to fetch it")),
-        };
+        let (step, get) = self.source(f)?;
+        let shut = self.now.div_euclid(step) * step;
         let old = ohlc(&p)?;
         let last = old.last().map(|x| x.0);
-        self.bars(&p, step, 0, &|a| { let mut r = get(a)?;
+        self.bars(&p, step, 0, &|a| { let mut r = get(a, shut)?;
             // when an exchange that is read backwards gives an empty answer (200) for a page in the middle, it reads like the 'end of the data' — without reaching the saved end a hole would stay, so nothing is written
             if r.t.iter().min() > last.as_ref() || r.t.is_empty() { return Err(format!("{f}: does not reach back to the saved end ({}) — fetched again next time", last.map_or("none".into(), stamp))) }
-            r.only(|t| (a..shut(step)).contains(&t)); Ok(r) })?;
+            r.only(|t| (a..shut).contains(&t)); Ok(r) })?;
         let new: BTreeMap<i64, [f64; 4]> = ohlc(&p)?.into_iter().collect();
         if new.len() < old.len() { return Err(format!("{f}: fewer bars after the fetch {} → {}", old.len(), new.len())) }
         Ok(old.into_iter().filter(|(t, x)| Some(*t) != last && new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect())
+    }
+
+    /// Asks the exchange for the bars missing in a file. holes = (first missing bar, the next one there), ms, in order. What it has is stored; returned are the spans it does not have either.
+    /// The bars on both sides of a hole must be in the answer — otherwise an empty answer (200) would read as 'the exchange has none'.
+    pub fn fill(&self, f: &str, holes: &[(i64, i64)]) -> Res<Vec<(i64, i64)>> {
+        let ((step, get), mut left, mut none) = (self.source(f)?, holes, vec![]);
+        while let Some(first) = left.first() {
+            let (now, later) = left.split_at(left.iter().take_while(|h| h.1 - first.0 < 190 * step).count().max(1));      // holes close together in one page of 200
+            left = later;
+            let (a, b) = (first.0 - step, now[now.len() - 1].1 + step);
+            let mut r = get(a, b)?;
+            let have: BTreeSet<i64> = r.t.iter().copied().collect();
+            if let Some(t) = now.iter().flat_map(|h| [h.0 - step, h.1]).find(|t| !have.contains(t)) { return Err(format!("{f}: asked for the bars around {}, and one that is in the file is not in the answer — nothing was learned about the hole", stamp(t))) }
+            for (a, b) in now {
+                for t in (*a..*b).step_by(step as usize).filter(|t| !have.contains(t)) {
+                    match none.last_mut() { Some((_, z)) if *z == t => *z = t + step, _ => none.push((t, t + step)) }
+                }
+            }
+            r.only(|t| now.iter().any(|h| (h.0..h.1).contains(&t)));
+            merge(&self.data.join(f), "open_time", &r, false)?;
+        }
+        Ok(none)
+    }
+
+    /// Where the bars of a file come from: their interval (ms) and how to ask for [a, b) (ms).
+    fn source<'b>(&'b self, f: &'b str) -> Res<(i64, Box<dyn Fn(i64, i64) -> Res<Rows> + 'b>)> {
+        let x: Vec<&str> = f.strip_suffix(".parquet").ok_or_else(|| format!("{f}: not a bar file"))?.split(['/', '_']).collect();
+        let base = |s: &str| s.strip_suffix("USDT").filter(|b| !b.is_empty()).map(String::from).ok_or_else(|| format!("{f}: unknown symbol"));
+        let of = |tf: &str| Ok(match tf.to_lowercase().as_str() { "1h" => HOUR, "2h" => 2 * HOUR, "4h" => 4 * HOUR, "8h" => 8 * HOUR, "1d" => DAY, _ => return Err(format!("{f}: unknown interval")) });
+        let (step, get): (i64, Box<dyn Fn(i64, i64) -> Res<Rows> + 'b>) = match x[..] {
+            ["futures", s, tf, "fut"] => { let (s, k) = (s.to_string(), of(tf)?); (k, Box::new(move |a, b| self.binance(PERP, &s, tf, k, a, b))) }
+            ["ohlcv", "OKX", c, "USDT", "SWAP", tf] if of(tf)? <= 4 * HOUR => { let k = of(tf)?; (k, Box::new(move |a, b| self.okx(c, tf, k, a, if b >= self.now.div_euclid(k) * k { i64::MAX } else { b }))) }
+            ["ohlcv", "BYBIT", s, tf] if of(tf)? != 8 * HOUR => { let (c, k) = (base(s)?, of(tf)?); let iv = if k == DAY { "D".to_string() } else { (k / MIN).to_string() }; (k, Box::new(move |a, b| self.bybit(&c, &iv, k, a, b))) }
+            ["ohlcv", c, "KRW", tf, "upbit"] if ![2 * HOUR, 8 * HOUR].contains(&of(tf)?) => { let k = of(tf)?; (k, Box::new(move |a, b| self.upbit(c, k / MIN, a, b))) }
+            ["ohlcv", s, tf] => { base(s)?; let k = of(tf)?; (k, Box::new(move |a, b| self.binance(SPOT, s, tf, k, a, b))) }
+            _ => return Err(format!("{f}: unknown source — make it from shorter bars or add a way to fetch it")),
+        };
+        Ok((step, get))
     }
 
     /// One bar file up to now: if the bar that has just closed is there and was saved after its close, leave it; otherwise from two days before the last bar (a missing file: `days` days).
@@ -379,11 +408,11 @@ impl Src<'_> {
             }
             // shortcut: OKX 2h bars only (the four engines now on) — add here when another exchange or interval is switched on
             Some(Feed::Okx) => for c in coins {
-                note(&mut bad, &format!("{c} OKX 2h"), self.bars(&path(format!("ohlcv/OKX_{c}_USDT_SWAP_2H.parquet")), 2 * HOUR, 1500, &|a| self.okx(&c, "2H", 2 * HOUR, a)));
+                note(&mut bad, &format!("{c} OKX 2h"), self.bars(&path(format!("ohlcv/OKX_{c}_USDT_SWAP_2H.parquet")), 2 * HOUR, 1500, &|a| self.okx(&c, "2H", 2 * HOUR, a, i64::MAX)));
                 note(&mut bad, &format!("{c} OKX funding"), self.okx_funding(&c));
                 self.shown(&mut bad, &c, "2h", 2 * HOUR);
                 let small = path(format!("ohlcv/OKX_{c}_USDT_SWAP_5m.parquet"));      // the bar magnifier of the screen
-                if small.exists() { note(&mut bad, &format!("{c} OKX 5m"), self.bars(&small, 5 * MIN, 0, &|a| self.okx(&c, "5m", 5 * MIN, a))) }
+                if small.exists() { note(&mut bad, &format!("{c} OKX 5m"), self.bars(&small, 5 * MIN, 0, &|a| self.okx(&c, "5m", 5 * MIN, a, i64::MAX))) }
                 if !path(format!("futures/{c}USDT_funding_full.parquet")).exists() { note(&mut bad, &format!("{c} funding"), { let p = path(format!("futures/{c}USDT_funding_full.parquet")); self.funding(&p, &c, 2500).and_then(|_| self.paid(&p)) }) }      // the span before OKX's history begins
             },
             Some(Feed::Perp) => for c in &coins {

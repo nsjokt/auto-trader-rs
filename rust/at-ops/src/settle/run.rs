@@ -149,8 +149,9 @@ fn coin(j: &Job, s: &str, cfg: &Value) -> Res<String> {
         if left > 0 && note.is_empty() { note = format!(" · ⚠️ {left} kimp transfer windows still have no 1-minute bars after {ROUNDS} fetches — estimated on 1-hour bars, old trades may change in the next settlement") }
     }
     clear(&bak)?;
+    if let Some(m) = last["left_out"].as_object() { note += &format!(" · ⚠️ bars left out (there twice, or without a price): {}", m.iter().map(|(f, n)| format!("{n} of {f}")).collect::<Vec<_>>().join(", ")) }
     let n = trades.len();
-    replace(&res, &json!({"trades": trades, "open": last["open"], "open_rows": last["open_rows"], "end": iso_utc(end), "minute_guard": minute, "resumed_from": iso_utc(from), "unsettled": left}).to_string())?;
+    replace(&res, &json!({"trades": trades, "open": last["open"], "open_rows": last["open_rows"], "end": iso_utc(end), "minute_guard": minute, "resumed_from": iso_utc(from), "unsettled": left, "left_out": last["left_out"]}).to_string())?;
     replace(&mark, &json!({"key": key, "end": iso_utc(end)}).to_string())?;
     Ok(format!("trades {n}{}{note}", if resume { " · resumed" } else { "" }))
 }

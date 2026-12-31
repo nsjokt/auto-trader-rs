@@ -63,6 +63,8 @@ fn replay(a: &HashMap<String, String>) -> Result<(), String> {
     let mut out: String = rows.iter().map(|r| format!("{r}\n")).collect();
     let mut last = json!({"open": by, "open_rows": open});
     if !cx.funding_gaps.borrow().is_empty() { last["funding_gaps"] = json!(*cx.funding_gaps.borrow()) }
+    let left = at_runtime::data::LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner());
+    if !left.is_empty() { last["left_out"] = json!(*left) }
     out.push_str(&format!("{last}\n"));
     std::fs::write(get("out")?, out).map_err(|e| e.to_string())
 }

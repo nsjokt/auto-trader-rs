@@ -84,6 +84,15 @@ fn to_col(a: &ArrayRef) -> Option<Col> {
 /// ns → Python datetime (cut to microseconds) → timestamp in seconds.
 fn ns_to_secs(ns: i64) -> f64 { (ns.div_euclid(1000)) as f64 / 1e6 }
 
+/// Bars that a replay leaves out: a time that is there twice, a bar without a price (file → how many). `at-bot replay` writes it beside the result.
+pub static LEFT_OUT: std::sync::Mutex<std::collections::BTreeMap<String, usize>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+fn left_out(path: &Path, n: usize) { if n > 0 { LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner()).insert(path.display().to_string(), n); } }
+fn twice(t: impl Iterator<Item = i64>) -> usize {
+    let mut s: Vec<i64> = t.collect();
+    s.sort_unstable();
+    s.windows(2).filter(|w| w[0] == w[1]).count()
+}
+
 fn ohlcv(path: &Path) -> Res<Vec<(i64, [f64; 5])>> {
     let mut c = read_cols(path, &["open_time", "open", "high", "low", "close", "volume"])?.into_iter();
     let t = c.next().unwrap().i()?;
@@ -99,9 +108,12 @@ fn to_candle((t, v): (i64, [f64; 5])) -> Candle {
 /// backtest/replay/data.candles (without resampling): sort by time → first row of equal times → drop closes that are NaN or ≤ 0.
 pub fn read_candles(path: &Path) -> Res<Vec<Candle>> {
     let mut rows = ohlcv(path)?;
+    let all = rows.len();
     rows.sort_by_key(|r| r.0);                       // stable sort (equal times keep the order of the file — the pandas default is not stable: the golden shows it when there are duplicates)
     rows.dedup_by_key(|r| r.0);
-    Ok(rows.into_iter().filter(|r| r.1[3] > 0.0).map(to_candle).collect())   // NaN > 0 is false
+    rows.retain(|r| r.1[3] > 0.0);                   // NaN > 0 is false
+    left_out(path, all - rows.len());
+    Ok(rows.into_iter().map(to_candle).collect())
 }
 
 /// The old hourly loader: files joined in order, the earlier file wins at the same time, then sorted by time. No value filtering.
@@ -110,6 +122,7 @@ pub fn load_1h(files: &[PathBuf]) -> Res<Vec<Candle>> {
     for f in files.iter().filter(|f| f.exists()) {                      // one of the files is enough, earlier or later — none at all is an error below
         let r = ohlcv(f)?;
         if r.iter().any(|x| x.1[3].is_nan()) { return Err(format!("{}: a bar without a close", f.display())) }
+        left_out(f, twice(r.iter().map(|x| x.0)));
         rows.extend(r);
     }
     if rows.is_empty() { return Err(format!("no 1-hour bar file: {files:?}")); }
@@ -192,6 +205,7 @@ pub fn read_minutes(files: &[PathBuf]) -> Res<Minutes> {
         let t = c.next().unwrap().i()?;
         let v: Vec<Vec<f64>> = c.map(|x| x.f()).collect::<Res<_>>()?;
         if v.iter().flatten().any(|x| x.is_nan()) { return Err(format!("{}: a minute bar with an empty value", f.display())) }
+        left_out(f, twice(t.iter().copied()));
         rows.extend((0..t.len()).map(|i| (t[i], [v[0][i], v[1][i], v[2][i], v[3][i]])));
     }
     if rows.is_empty() { return Err(format!("no 1-minute bar file: {files:?}")); }

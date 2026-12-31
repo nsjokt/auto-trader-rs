@@ -64,9 +64,9 @@ fn risk(cx: &Ctx) -> Res<Value> {
 fn reconcile(cx: &Ctx) -> Value {
     let book = || -> Res<Value> {
         let (c, start) = (led::main_db(cx)?, start_capital(cx)?);
-        let t = rows(&c, "SELECT COUNT(*) AS n, COALESCE(SUM(pnl_usd), 0.0) AS pnl FROM trades", [])?;
+        let t = rows(&c, "SELECT COUNT(*) AS n, COALESCE(SUM(pnl_usd), 0.0) AS pnl, COALESCE(SUM(CASE WHEN trade_type = 'floor' THEN pnl_usd END), 0.0) AS interest FROM trades", [])?;
         let pnl = round(t[0]["pnl"].as_f64().unwrap_or(0.0), 4);
-        Ok(json!({"initial_capital": start, "closed_pnl_total": pnl, "n_closed_trades": t[0]["n"], "risk_capital": round(start + pnl, 4), "active_positions_db": arr(rows(&c, "SELECT engine, symbol, size_usd FROM open_positions", [])?)}))
+        Ok(json!({"initial_capital": start, "closed_pnl_total": pnl, "n_closed_trades": t[0]["n"], "risk_capital": round(start + pnl, 4), "interest": round(t[0]["interest"].as_f64().unwrap_or(0.0), 4), "active_positions_db": arr(rows(&c, "SELECT engine, symbol, size_usd FROM open_positions", [])?)}))
     };
     // A missing wallet is not read as an empty one
     let paper = || -> Res<(Map<String, Value>, bool)> {

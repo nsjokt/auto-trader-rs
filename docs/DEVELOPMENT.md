@@ -92,6 +92,7 @@ Two rules keep luck from looking like skill:
 - **The last year is closed.** `at-lab <name>` and `at-lab judge` measure up to one year before today. When everything else has passed, the verdict opens that year, once for an idea, and writes the result down.
 - **Two numbers to read beside the verdict**, no part of it: how sure the result is better than the luckiest of that many tries (deflated Sharpe ratio, 95% is the usual bar), and how often the best parameter set of one half of the time is among the worse ones in the other (probability of backtest overfitting, 50% = coin toss).
 - **A bundle (`BTC+ETH+SOL`) has a purse for each symbol.** The table below the cells shows the same trades out of one capital, with equal shares and with equal swings. It is for reading: the verdict keeps the purses.
+- **Bars are checked before they are used.** A cell stops at times out of order, odd values, a step of 2 to 1 or more between two bars (a new unit, or another coin's data), and a missing bar nobody asked the exchange about. `at-lab data --fetch` asks: what the exchange has is stored, what it does not have either is written to `data/holes.json`, and the table then says how many are missing.
 - **On the web:** every verdict also goes to `reports/judge/` and is shown under Tests, check by check. The screen only reads.
 - **Every try counts.** Each parameter set, symbol group, interval and market ever measured for an idea makes the placebo limit stricter. The book is `results/lab/trials.jsonl`; do not delete it. `dip`, `dip2` and `dip_v2` are the same idea, so name a changed version that way.
 
@@ -162,7 +163,7 @@ Sell above 60, or 5% below the entry.
 
 **`.llm.md`**: only `market: perp` and `interval: 4h`, because the ledger behind it knows no other. The text says when to go long, short or stay flat, from what the model is shown: 4-hour and daily bars, funding, open interest, long/short ratio, the Fear & Greed index, headlines. It chooses between two fixed exits (trend: stop 3%, trailing 2% after +3%, 72 h; revert: stop 2%, target 2%, 24 h).
 
-- Switch on by name in the config: `llm_ledgers: [my_words]` (`config/private.yaml` for a private file), then build and deploy. A name without a file, or a refused file, fails the job and is told.
+- Switch on by name in the config: `llm_ledgers: [my_words]` (for a private file in `private.yaml` in the folder `config`, which you make yourself), then build and deploy. A name without a file, or a refused file, fails the job and is told.
 - The job `livejudgefiles` runs 22 minutes after the start of the four fixed ledgers. **All files switched on are asked in one call** (Sonnet; ten at most), six calls a day however many there are. The price: the instructions stand in one prompt. The model is told to judge each by itself, and `asked_together` in every record says which ones stood there, so a change of the set can be seen in the results.
 - A failed call is a failed cycle of every file, never "flat". No other model steps in.
 - The ledger is `data/live_judge_file_<name>/`, shown with the other LLM ledgers. Take the name out of the config to stop it; the record stays.

@@ -103,13 +103,14 @@ impl Ops<'_> {
         Ok(Seats { all, desk, specs })
     }
     /// What must be equal before and after a deploy: capital · holdings (stocks too). The screen server reads them from the ledger.
-    fn book(&self) -> Res<(f64, Vec<String>)> {
+    /// (coin capital, interest in it — None from a screen of before 2026-12-31, holdings)
+    fn book(&self) -> Res<(f64, Option<f64>, Vec<String>)> {
         let (r, h) = (self.json("/api/reconciliation")?, self.json("/api/health/full")?);
         if let Some(e) = r["trades_error"].as_str().or(h["positions_error"].as_str()) { return Err(e.into()) }
         let mut l: Vec<String> = r["active_positions_db"].as_array().ok_or("could not read the ledger's holdings")?.iter().map(|p| Some(format!("{} {} ${:.2}", p["engine"].as_str()?, p["symbol"].as_str()?, p["size_usd"].as_f64()?))).collect::<Option<_>>().ok_or("a holding of the ledger has an empty field")?;
         l.extend(h["positions"].as_array().ok_or("could not read the holdings")?.iter().map(|p| p["symbol"].as_str().map(String::from).ok_or("a holding has no symbol")).collect::<Result<Vec<_>, _>>()?);
         l.sort();
-        Ok((r["risk_capital"].as_f64().ok_or("could not read the capital")?, l))
+        Ok((r["risk_capital"].as_f64().ok_or("could not read the capital")?, r["interest"].as_f64(), l))
     }
 
     // ── deploy ──
@@ -170,8 +171,9 @@ impl Ops<'_> {
         bad.extend(self.config_gap());
         bad.extend(self.web_ok());
         match (before, self.book()) {
-            (Ok(a), Ok(b)) if a.1 == b.1 && (a.0 - b.0).abs() < 0.01 => println!("capital ${:.2} · holdings in the ledger and on the screen [{}] — the same before and after", b.0, b.1.join(", ")),
-            (Ok(a), Ok(b)) => bad.push(format!("capital or holdings differ before and after (check whether a trade closed or opened in between): ${:.2} {:?} → ${:.2} {:?}", a.0, a.1, b.0, b.1)),
+            // the interest of the day is written once in 24 hours, also in the middle of a release (2026-12-31): it is no trade
+            (Ok(a), Ok(b)) if a.2 == b.2 && (b.0 - a.0 - a.1.zip(b.1).map_or(0.0, |(a, b)| b - a)).abs() < 0.01 => println!("capital ${:.2} · holdings in the ledger and on the screen [{}] — the same before and after", b.0, b.2.join(", ")),
+            (Ok(a), Ok(b)) => bad.push(format!("capital or holdings differ before and after (check whether a trade closed or opened in between): ${:.2} {:?} → ${:.2} {:?}", a.0, a.2, b.0, b.2)),
             (a, b) => bad.push(format!("could not compare capital and holdings before and after: {}", a.err().or(b.err()).unwrap_or_default())),
         }
         Ok(bad)

@@ -677,13 +677,13 @@ Kr calendar 2028 sessions
 Kr calendar 2028 next_open	9223372036854775807 9223372036854775807 9223372036… 21959 10c4587a58a4ce452b088d031f2e608bf3e4e364de225a61fc42ad9720a0e085
 Kr calendar 2028 is_open	false false false false false false false false fa… 6587 bab7508c63538b40c9e67ccd00c2b5b0c8357d9500303dd7ae9631c3f310b73b
 written XLE: first part	(Ok(81), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
-written XLE: actions	[(1788355800000, 0.5, 0.0), (1788442200000, 0.0, 2.0)]
+written XLE: actions	[(1788355800000, 1.0, 0.0), (1788442200000, 0.0, 2.0)]
 written XLE: 86 files	market/us/equity/XLE/1d/day/2026-09-01.parquet 985… 9577 72d3d1554fce94fa22e79cd96dbf71b5d18ccde27e37f382fd9c3d29258c170f
 written 005930: corrected	[]
 written 005930: first part	(Ok(2470), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
-written 005930: actions	[(1490832000000, 140.0, 0.0), (1498694400000, 140.… 1161 612c15b9e03ee3e977cde93c4893ded0e37cfc8bedf75466b5c1c19e9f4af07f
+written 005930: actions	[(1490832000000, 7000.0, 0.0), (1498694400000, 700… 1168 98a990696671d3cb16c5af8881f2dc47d17cf6ba4c33eb0a53bfa6343ce72f8e
 written 005930: 2570 files	market/kr/equity/005930/1d/day/2017-01-02.parquet … 295385 0532feee0b6099da2736689d05dab7170916af3379a515319615221162d7ac3e
 written 069500: corrected	[]
 written 069500: first part	(Ok(2454), Ok(Added { added: 60, same: 0, conflicts: 0, locked: 0, rejected: 0, why: "", warn: [] }))
-written 069500: actions	[(1493251200000, 475.0, 0.0), (1501200000000, 100.… 1027 e96b345a451c66714728450595b21aff9af638f9d117bd5b74ecc41740856c04
+written 069500: actions	[(1493251200000, 475.0, 0.0), (1501200000000, 100.… 1056 86ba3576c3609a3d3ba46eec2df122a89f330d89727864a75a61d3b0b56a7bc9
 written 069500: 2554 files	market/kr/equity/069500/1d/day/2017-01-02.parquet … 293545 5afad5b083c5350cd9ae7224ec757d7c132026f62ef568fe7edc8e62744862c8

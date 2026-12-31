@@ -12,7 +12,7 @@
 //!     --targets: a comma = another cell, + = the symbols of one cell · --no-common = each cell uses all its own data instead of the common period · --trades = one line per trade
 //!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data folder] [--workers N] [--root repository]
 //!     Before measuring, looks at the bar and funding files the cells will read: end time · missing bars · bad values. Exit code 1 when one is stale, missing or faulty.
-//!     --fetch = continues stale files from the exchange and looks again. When an overlapping bar differs from the exchange's value it says so and replaces it
+//!     --fetch = continues stale files from the exchange, asks it for the bars missing in between (what it does not have either is written to data/holes.json) and looks again. A cell stops at a hole nobody asked about. When an overlapping bar differs from the exchange's value it says so and replaces it
 //!     Without chosen symbols, faults count in every file, but stale and missing only for BTC, ETH and SOL (files that stopped with a delisting are among them). The inputs for replaying operating strategies (copy of the quote store, 1m bars) are checked by at-ops settle
 //!   at-lab pine-survey <source folder> --bars bar folder --out table.csv [--gt TV results.json] [--only text] [--workers N] [--root repository]
 //!     A table of Pine files converted, built and run one by one. With TV results the net profit is compared (within 2 % or 1.0).
@@ -141,7 +141,7 @@ fn go() -> Res<(String, i32)> {
             l = look()?;
         }
         let bad = l.iter().filter(|i| i.fails()).count();
-        let line = format!("of {} data files, stale, none or defect: {bad}", l.len());
+        let line = format!("of {} data files, stale, none, holes or defect: {bad}", l.len());
         println!("{}", at_lab::data::table(&l));
         return if bad > 0 { Err(line) } else { Ok((line, 0)) };
     }

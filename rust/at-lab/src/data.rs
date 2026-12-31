@@ -1,6 +1,6 @@
 //! Bar files → bars for a test: find, read, check, fingerprint. A candidate sees only bars that come from here.
 use crate::Res;
-use at_data::{calendar::iso, query::adjust, store::{Series, Store}};
+use at_data::{calendar::iso, query::adjust, store::{Series, Store}, venue::Place};
 use at_runtime::data::{columns, read_cols, read_funding};
 use at_runtime::replay::iso_naive;
 use std::collections::BTreeSet;
@@ -12,6 +12,11 @@ const MIN_MS: i64 = 60_000;
 const DAY: f64 = 86400.0;
 /// The copy of the quote store the running service leaves here every day (at-data snapshot.rs).
 const COPY: &str = "market_snapshot/market";
+/// The holes the exchange has no bars for either: file → [first missing bar, next bar] (ms). `at-lab data --fetch` asks and writes it.
+const HOLES: &str = "holes.json";
+/// A bar that opens this many times above or below the close before it is another unit or another coin's data. In the 1,116 coin files of 2026-12-31 the widest real step was 1.97 and the next ones 10 and 1000, two coins with a new unit.
+/// shortcut: a new unit of less than 2 to 1 passes, look closer when one turns up.
+const JUMP: f64 = 2.0;
 const COLS: [&str; 6] = ["open_time", "open", "high", "low", "close", "volume"];
 
 /// Finished bars, oldest first. t = bar start (s), tf = bar length (s). rate = the last funding rate settled before that bar closes (spot, or before the first settlement = NaN).
@@ -21,8 +26,8 @@ impl Bars {
     pub fn places(&self) -> f64 { at_pine::play::places([&self.o, &self.h, &self.l, &self.c].into_iter().flatten()) }
     pub(crate) fn push(&mut self, t: f64, x: [f64; 5]) { self.t.push(t); self.o.push(x[0]); self.h.push(x[1]); self.l.push(x[2]); self.c.push(x[3]); self.v.push(x[4]); }
     pub(crate) fn row(&self, i: usize) -> [f64; 5] { [self.o[i], self.h[i], self.l[i], self.c[i], self.v[i]] }
-    /// How many bars are missing between the first and the last.
-    fn gone(&self) -> usize { (((self.t[self.t.len() - 1] - self.t[0]) / self.tf) as usize + 1).saturating_sub(self.t.len()) }
+    /// The spans without bars between the first and the last: (first missing bar, next bar), ms.
+    fn holes(&self) -> Vec<(i64, i64)> { self.t.windows(2).filter(|w| w[1] - w[0] > self.tf).map(|w| (((w[0] + self.tf) * 1000.0) as i64, (w[1] * 1000.0) as i64)).collect() }
     pub(crate) fn cut(&mut self, n: usize) { for x in [&mut self.t, &mut self.o, &mut self.h, &mut self.l, &mut self.c, &mut self.v, &mut self.rate] { x.truncate(n) } }
 }
 
@@ -55,16 +60,33 @@ fn raw(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     if b.t.is_empty() { return Err(format!("{}: no closed bar", f.display())) }
     Ok(b)
 }
-/// Every fault of the bars: times out of order, repeated or off the interval, odd values.
+/// Every fault of the bars: times out of order, repeated or off the interval, odd values, a bar that does not go on from the one before.
 fn faults(b: &Bars) -> Vec<String> {
     let (tf, at) = (b.tf, |t: f64| iso_naive((t * 1e6) as i64));
     let mut out: Vec<String> = b.t.windows(2).filter(|w| w[1] - w[0] < tf || (w[1] - w[0]) % tf != 0.0).map(|w| format!("bar times go back or the gap is wrong {} → {}", at(w[0]), at(w[1]))).collect();
     for i in 0..b.t.len() {
         let [o, h, l, c, v] = b.row(i);
         if !([o, h, l, c].iter().all(|x| x.is_finite() && *x > 0.0) && v.is_finite() && v >= 0.0 && h >= o.max(c) && l <= o.min(c)) { out.push(format!("odd values in bar {} {:?}", at(b.t[i]), b.row(i))) }
+        let before = if i > 0 { b.c[i - 1] } else { o };
+        if o > 0.0 && before > 0.0 && (o / before).max(before / o) > JUMP { out.push(format!("bar {} opens at {o}, the one before closed at {before} — another unit, or another coin's data", at(b.t[i]))) }
     }
     out
 }
+type Spans = std::collections::BTreeMap<String, Vec<(i64, i64)>>;
+fn asked(data: &Path) -> Res<Spans> {
+    let p = data.join(HOLES);
+    if !p.exists() { return Ok(Spans::new()) }
+    std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display()))
+}
+/// The holes nobody has asked the exchange about.
+fn unasked(data: &Path, f: &str, b: &Bars) -> Res<Vec<(i64, i64)>> {
+    let (mut l, known) = (b.holes(), asked(data)?);
+    l.retain(|h| !known.get(f).is_some_and(|k| k.iter().any(|k| k.0 <= h.0 && h.1 <= k.1)));
+    Ok(l)
+}
+fn count(l: &[(i64, i64)], tf: f64) -> usize { l.iter().map(|h| ((h.1 - h.0) as f64 / 1000.0 / tf) as usize).sum() }
+fn never(l: &[(i64, i64)], tf: f64) -> String { format!("{} missing bars the exchange was never asked about, the first {}", count(l, tf), l.first().map_or(String::new(), |h| iso_naive(h.0 * 1000))) }
+
 /// One bar file. An error when it is empty or has even one fault — nothing is repaired while reading.
 fn read(f: &Path, tf: f64, now: f64) -> Res<Bars> {
     let mut b = raw(f, tf, now)?;
@@ -144,7 +166,8 @@ pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, pa
         for i in 0..s.path.t.len() { if s.path.v[i] == 0.0 { s.path.o[i] = f64::NAN } }      // halted: a price stands there, but nobody could trade at it (the signal still sees the bar)
         return Ok(s)
     }
-    let (f, step) = find(data, venue, market, base, if path.is_empty() { tf } else { path })?;
+    let look = if path.is_empty() { tf } else { path };
+    let (f, step) = find(data, venue, market, base, look)?;
     let (raw, want) = (read(&data.join(&f), step, now).map_err(No::Bad)?, secs(tf).map_err(No::Bad)?);
     let bytes = std::fs::read(data.join(&f)).map_err(|e| No::Bad(format!("{f}: {e}")))?;
     let mut print = format!("{f} {} bars last {} sha1 {}", raw.t.len(), iso_naive((raw.t[raw.t.len() - 1] * 1e6) as i64), &at_ops::settle::sha1(&bytes).map_err(No::Bad)?[..12]);
@@ -153,8 +176,10 @@ pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, pa
         fund = funding(data, venue, base)?;
         print += &format!(" · funding {} times last {}{}", fund.len(), iso_naive(fund[fund.len() - 1].0 * 1000), if venue == "binance" { "" } else { " (binance's before its own history starts)" });
     }
-    let gone = raw.gone();
-    if gone > 0 { print += &format!(" · missing bars {gone}") }
+    let new = unasked(data, &f, &raw).map_err(No::Bad)?;
+    if !new.is_empty() { return Err(No::Bad(format!("{f}: {} — at-lab data --fetch --venues {venue} --markets {market} --targets {base} --tfs {look}", never(&new, step)))) }
+    let gone = count(&raw.holes(), step);
+    if gone > 0 { print += &format!(" · missing bars {gone}, not on the exchange either") }
     build(raw, want, !path.is_empty(), &fund, print)
 }
 
@@ -197,7 +222,7 @@ impl Sym {
 // ── data check (at-lab data) — looks beforehand, by the same rules as above, at the files the cells will read ──
 const PLACES: [(&str, &str); 5] = [("binance", "spot"), ("binance", "perp"), ("upbit", "spot"), ("okx", "perp"), ("bybit", "perp")];
 /// Folder names of the stock markets that are kept.
-fn stocks() -> impl Iterator<Item = &'static str> { at_data::venue::Place::ALL.iter().filter(|p| p.stocks().is_some()).map(|p| p.folder().0) }
+fn stocks() -> impl Iterator<Item = &'static str> { Place::ALL.iter().filter(|p| p.stocks().is_some()).map(|p| p.folder().0) }
 const TFS: [&str; 5] = ["1h", "2h", "4h", "8h", "1d"];
 /// Without chosen symbols only the end of these three is judged — among the rest are files that stopped with a delisting (bad values are looked for in all).
 const WATCH: [&str; 3] = ["BTC", "ETH", "SOL"];
@@ -205,9 +230,9 @@ const WATCH: [&str; 3] = ["BTC", "ETH", "SOL"];
 fn limit(venue: &str, market: &str) -> f64 { if venue == "okx" || (venue, market) == ("binance", "spot") { 2.0 } else { 7.0 } }
 const FUND_LIMIT: f64 = 3.0;
 
-/// One file checked. file = the one really read (may have shorter bars), end = end of the last bar or last settlement (s, NaN when unknown), cut = saved before its last bar closed, so its values are not complete (the next fetch corrects it — only said, not counted as failed), judged = do stale and missing count as failed too.
+/// One file checked. file = the one really read (may have shorter bars), end = end of the last bar or last settlement (s, NaN when unknown), cut = saved before its last bar closed, so its values are not complete (the next fetch corrects it — only said, not counted as failed), judged = do stale, missing and holes nobody asked the exchange about count as failed too, step = length of the bars in the file (0 = no bar file of ours).
 #[derive(Clone, Debug)]
-pub struct Item { pub place: String, pub base: String, pub file: String, pub end: f64, pub gone: usize, pub state: &'static str, pub why: String, pub cut: bool, pub judged: bool }
+pub struct Item { pub place: String, pub base: String, pub file: String, pub end: f64, pub gone: usize, pub step: f64, pub state: &'static str, pub why: String, pub cut: bool, pub judged: bool }
 impl Item { pub fn fails(&self) -> bool { self.state == "defect" || self.judged && self.state != "ok" } }
 
 /// An empty list = all. With chosen symbols only those, and all of them are judged.
@@ -236,7 +261,7 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
     }
     if jobs.is_empty() { return Err("no data to look at — check exchange and market".into()) }
     Ok(crate::matrix::spread("data check", workers, &jobs, |(v, m, tf, b)| {
-        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || *m == "equity" || WATCH.contains(&b.as_str()) };
+        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, step: 0.0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || *m == "equity" || WATCH.contains(&b.as_str()) };
         let look = |i: &mut Item| -> Result<f64, No> {
             if *m == "equity" {
                 i.file = format!("{COPY}/{v}/{m}/{b}/{tf}");
@@ -248,16 +273,17 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
             let (f, step) = find(data, v, m, b, tf)?;
             i.file = f;
             let bars = raw(&data.join(&i.file), step, now).map_err(No::Bad)?;
-            (i.end, i.gone) = (bars.t[bars.t.len() - 1] + step, bars.gone());
+            (i.end, i.gone, i.step) = (bars.t[bars.t.len() - 1] + step, count(&bars.holes(), step), step);
             let saved = data.join(&i.file).metadata().and_then(|m| m.modified()).map_err(|e| No::Bad(format!("{}: unknown when it was saved {e}", i.file)))?;
             i.cut = saved < std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(i.end.max(0.0));
             let l = faults(&bars);
             if let Some(e) = l.first() { return Err(No::Bad(format!("{} places, the first = {e}", l.len()))) }
+            i.why = Some(unasked(data, &i.file, &bars).map_err(No::Bad)?).filter(|l| !l.is_empty()).map_or(String::new(), |l| never(&l, step));
             Ok(limit(v, m))
         };
         match look(&mut i) {
-            Ok(days) if now - i.end <= days * DAY => {}
-            Ok(days) => (i.state, i.why) = ("stale", format!("{:.1} days old (limit {days} days)", (now - i.end) / DAY)),
+            Ok(days) if now - i.end > days * DAY => (i.state, i.why) = ("stale", [format!("{:.1} days old (limit {days} days)", (now - i.end) / DAY), i.why.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")),
+            Ok(_) => if !i.why.is_empty() { i.state = "holes" },
             Err(No::Bad(w)) => (i.state, i.why) = ("defect", w),
             Err(No::Missing(w) | No::NotFor(w)) => (i.state, i.why) = ("none", w),
         }
@@ -265,12 +291,24 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
     }))
 }
 
-/// Continues stale files and those with an incomplete last bar (the judged ones) from the exchange. Returns = why some were not received. Old bars whose values changed are named — earlier results measured on that data change.
+/// Continues stale files and those with an incomplete last bar (the judged ones) from the exchange, then asks it for the bars missing in between. Returns = why some were not received. Old bars whose values changed are named — earlier results measured on that data change.
 pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::Duration, now: f64) -> Vec<String> {
-    let old: BTreeSet<&str> = l.iter().filter(|i| i.judged && (i.state == "stale" || i.cut)).map(|i| i.file.as_str()).collect();
+    let old: std::collections::BTreeMap<&str, (f64, bool)> = l.iter().filter(|i| i.judged && (["stale", "holes"].contains(&i.state) || i.cut)).map(|i| (i.file.as_str(), (i.step, i.state == "stale" || i.cut))).collect();
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
-    old.into_iter().filter_map(|f| match if f.starts_with(COPY) { Err("stocks come from the copy of the quote store, which the running service makes once a day — not fetched here".into()) } else { src.file(f) } {
+    let ask = |f: &str, step: f64| -> Res<()> {
+        let new = unasked(data, f, &raw(&data.join(f), step, now)?)?;
+        if new.is_empty() { return Ok(()) }
+        let none = src.fill(f, &new)?;
+        println!("{f}: {}. It has {} of them, now stored; the rest are not there either", never(&new, step), count(&new, step) - count(&none, step));
+        let mut all = asked(data)?;
+        let k = all.entry(f.to_string()).or_default();
+        k.extend(none);
+        k.sort_unstable();
+        at_ops::replace(&data.join(HOLES), &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+    };
+    old.into_iter().filter_map(|(f, (step, ext))| match if f.starts_with(COPY) { Err("stocks come from the copy of the quote store, which the running service makes once a day — not fetched here".into()) } else { if ext { src.file(f) } else { Ok(vec![]) }.and_then(|x| if step > 0.0 { ask(f, step).map(|_| x) } else { Ok(x) }) } {
         Err(e) => Some(format!("{f}: {e}")),
+        Ok(_) if !ext => None,
         Ok(x) => { println!("fetched {f}{}", x.first().map_or(String::new(), |t| format!(" · ⚠️ {} stored bars differed from the exchange and were replaced (the first {})", x.len(), iso_naive(t * 1000)))); None }
     }).collect()
 }
@@ -283,7 +321,7 @@ pub fn table(l: &[Item]) -> String {
             out += &format!("| {} | {} | {} | {} | {} | {} |\n", i.place, i.base, if i.end.is_finite() { iso_naive((i.end * 1e6) as i64)[..16].to_string() } else { "unknown".into() }, i.gone, i.state, [i.file.as_str(), &i.why, if i.cut { "the last bar was saved before it closed" } else { "" }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
         }
         let rest: Vec<&Item> = g.iter().filter(|i| !i.judged && !i.fails()).collect();
-        if !rest.is_empty() { out += &format!("| {} | {} others | | {} | ok {} · stale {} · none {} | the end is not judged · last bar saved before it closed {} |\n", g[0].place, rest.len(), rest.iter().map(|i| i.gone).sum::<usize>(), rest.iter().filter(|i| i.state == "ok").count(), rest.iter().filter(|i| i.state == "stale").count(), rest.iter().filter(|i| i.state == "none").count(), rest.iter().filter(|i| i.cut).count()) }
+        if !rest.is_empty() { out += &format!("| {} | {} others | | {} | ok {} · holes {} · stale {} · none {} | the end is not judged · last bar saved before it closed {} |\n", g[0].place, rest.len(), rest.iter().map(|i| i.gone).sum::<usize>(), rest.iter().filter(|i| i.state == "ok").count(), rest.iter().filter(|i| i.state == "holes").count(), rest.iter().filter(|i| i.state == "stale").count(), rest.iter().filter(|i| i.state == "none").count(), rest.iter().filter(|i| i.cut).count()) }
     }
     out
 }

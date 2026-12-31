@@ -45,11 +45,11 @@ fn old_missing_and_broken_files_are_told_apart() {
     write(f("HOLE"), &hole);
     let v = look(&d, "binance", "spot", "", "1d");
     let got = |b: &str| { let i = of(&v, "binance/spot 1d", b); (i.state, i.fails(), i.gone) };
-    assert_eq!([got("BTC"), got("ETH"), got("SOL"), got("DEAD"), got("HOLE")], [("ok", false, 0), ("stale", true, 0), ("none", true, 0), ("stale", false, 0), ("ok", false, 2)]);
+    assert_eq!([got("BTC"), got("ETH"), got("SOL"), got("DEAD"), got("HOLE")], [("ok", false, 0), ("stale", true, 0), ("none", true, 0), ("stale", false, 0), ("holes", false, 2)]);
     assert_eq!((of(&v, "binance/spot 1d", "BTC").end, of(&v, "binance/spot 1d", "ETH").end), (NOW, NOW - 3.0 * DAY));
     assert!(of(&v, "binance/spot 1d", "ETH").why.contains("3.0 days") && of(&v, "binance/spot 1d", "SOL").end.is_nan());
     let t = table(&v);
-    assert!(t.contains("| binance/spot 1d | 2 others | | 2 | ok 1 · stale 1 · none 0 |") && t.contains("| SOL | unknown |"), "{t}");
+    assert!(t.contains("| binance/spot 1d | 2 others | | 2 | ok 0 · holes 1 · stale 1 · none 0 |") && t.contains("| SOL | unknown |"), "{t}");
     // A file saved before its last bar closed is said to be one (it is no failure)
     let saved = |b: &str, t: f64| std::fs::File::options().append(true).open(f(b)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t)).unwrap();
     saved("BTC", NOW - H);
@@ -62,7 +62,7 @@ fn old_missing_and_broken_files_are_told_apart() {
     assert!(t.contains("ohlcv/BTCUSDT_1d.parquet · the last bar was saved before it closed |") && t.contains("saved before it closed 1 |"), "{t}");
     // A chosen symbol fails even when it has stopped for good
     let v = look(&d, "binance", "spot", "DEAD,HOLE", "1d");
-    assert_eq!((v.len(), of(&v, "binance/spot 1d", "DEAD").fails(), of(&v, "binance/spot 1d", "HOLE").fails()), (2, true, false));
+    assert_eq!((v.len(), of(&v, "binance/spot 1d", "DEAD").fails(), of(&v, "binance/spot 1d", "HOLE").fails()), (2, true, true));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -72,6 +72,7 @@ fn every_defect_fails_wherever_it_is() {
     let d = dir("defects");
     let good = bars(9, DAY, NOW);
     let with = |i: usize, k: usize, x: f64| { let mut b = good.clone(); b[i].1[k] = x; b };
+    let from = |i: usize, k: f64| { let mut b = good.clone(); for x in &mut b[i..] { for y in &mut x.1[..4] { *y *= k } } b };      // from there on the prices are k times as high: another unit, another coin
     let mut twice = good.clone();
     twice[4].0 = twice[3].0;
     let mut back = good.clone();
@@ -80,7 +81,7 @@ fn every_defect_fails_wherever_it_is() {
     odd[4].0 += H;
     let mut two = with(2, 2, -1.0);
     two[5].1[4] = f64::NAN;
-    let cases = [("ZERO", with(4, 0, 0.0), 1), ("NEG", with(4, 2, -1.0), 1), ("NAN", with(4, 3, f64::NAN), 1), ("HIGH", with(4, 1, 9.5), 1), ("LOW", with(4, 2, 10.5), 1), ("VOL", with(4, 4, -1.0), 1), ("TWICE", twice, 1), ("BACK", back, 1), ("ODD", odd, 2), ("TWO", two, 2)];
+    let cases = [("ZERO", with(4, 0, 0.0), 1), ("NEG", with(4, 2, -1.0), 1), ("NAN", with(4, 3, f64::NAN), 1), ("HIGH", with(4, 1, 9.5), 1), ("LOW", with(4, 2, 10.5), 1), ("VOL", with(4, 4, -1.0), 1), ("TWICE", twice, 1), ("BACK", back, 1), ("ODD", odd, 2), ("TWO", two, 2), ("UP", from(4, 2.1), 1), ("DOWN", from(4, 0.45), 1), ("UNIT", from(4, 1000.0), 1)];
     for (n, b, _) in &cases { write(d.join(format!("ohlcv/{n}USDT_1d.parquet")), b) }
     write(d.join("ohlcv/NONEUSDT_1d.parquet"), &[]);
     write(d.join("ohlcv/SOONUSDT_1d.parquet"), &bars(1, DAY, NOW + DAY));
@@ -90,8 +91,60 @@ fn every_defect_fails_wherever_it_is() {
         let i = of(&v, "binance/spot 1d", n);
         assert!(i.state == "defect" && i.fails() && !i.judged && i.why.starts_with(&format!("{count} places")), "{i:?}");
     }
+    assert!(at_lab::data::check(&d, [&l("binance"), &l("spot"), &l("UNIT"), &l("1d")], 1, NOW).unwrap()[0].why.contains("opens at 10000, the one before closed at 10"));
+    for (n, k) in [("RISE", 1.97), ("FALL", 0.51)] { write(d.join(format!("ohlcv/{n}USDT_1d.parquet")), &from(4, k)); assert!(load(&d, ("binance", "spot", n), "1d", "", NOW).is_ok(), "{n}: a wild day is no defect") }
     for n in ["NONE", "SOON", "JUNK"] { let i = of(&v, "binance/spot 1d", n); assert!(i.state == "defect" && i.fails(), "{i:?}") }
     for n in cases.iter().map(|c| c.0).chain(["NONE", "SOON", "JUNK"]) { assert!(matches!(load(&d, ("binance", "spot", n), "1d", "", NOW), Err(No::Bad(_))), "{n}") }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// A missing bar is the exchange's or ours: until it was asked the cell stops, what it has is stored, what it does not have is written down.
+#[test]
+fn the_exchange_is_asked_about_every_hole() {
+    let d = dir("holes");
+    let f = d.join("ohlcv/BTCUSDT_1h.parquet");
+    let all = bars(400, H, NOW);
+    let mut have = all.clone();
+    for i in [300, 299, 41, 40, 11, 10] { have.remove(i); }
+    write(f.clone(), &have);
+    let read = || load(&d, ("binance", "spot", "BTC"), "1h", "", NOW);
+    let why = match read() { Err(No::Bad(w)) => w, x => panic!("{x:?}") };
+    assert!(why.contains("6 missing bars") && why.contains("--fetch --venues binance --markets spot --targets BTC --tfs 1h"), "{why}");
+    let see = || of(&look(&d, "binance", "spot", "BTC", "1h"), "binance/spot 1h", "BTC").clone();
+    assert_eq!((see().state, see().fails(), see().gone), ("holes", true, 6));
+    // The exchange has none of 10, 11, 40; 41, 299 and 300 were only not fetched
+    let calls = std::cell::Cell::new(0);
+    let net = |u: &str, dead: bool| {
+        calls.set(calls.get() + 1);
+        let q = |k: &str| -> f64 { u.split(['?', '&']).find_map(|x| x.strip_prefix(&format!("{k}="))).unwrap().parse::<f64>().unwrap() / 1000.0 };
+        let l: Vec<_> = all.iter().enumerate().filter(|(i, b)| !dead && ![10, 11, 40].contains(i) && b.0 >= q("startTime") && b.0 <= q("endTime")).map(|(_, b)| serde_json::json!([(b.0 * 1000.0) as i64, "10", "11", "9", "10", "1", 0, "1", 1, "1", "1"])).collect();
+        Ok((200, serde_json::Value::from(l).to_string()))
+    };
+    let fetch = |dead: bool| at_lab::data::fetch(&d, &look(&d, "binance", "spot", "BTC", "1h"), &|u| net(u, dead), std::time::Duration::ZERO, NOW);
+    let before = std::fs::read(&f).unwrap();
+    let why = fetch(true);
+    assert!(why.len() == 1 && why[0].contains("nothing was learned"), "an empty answer is not 'the exchange has none': {why:?}");
+    assert!(std::fs::read(&f).unwrap() == before && !d.join("holes.json").exists() && matches!(read(), Err(No::Bad(_))));
+    calls.set(0);
+    assert_eq!(fetch(false), Vec::<String>::new());
+    assert_eq!(calls.get(), 2, "the two holes that are close together are one question");
+    let s = read().unwrap();
+    assert_eq!(s.sig.t.len(), 397);
+    assert!(s.print.contains("missing bars 3, not on the exchange either"), "{}", s.print);
+    assert_eq!((see().state, see().gone), ("ok", 3));
+    calls.set(0);
+    assert!(fetch(false).is_empty() && calls.get() == 0, "what was answered is not asked again");
+    // A bar that goes missing later is a new hole, and a record that cannot be read is no record of 'none'
+    let mut less = all.clone();
+    for i in [200, 40, 11, 10] { less.remove(i); }
+    write(f.clone(), &less);
+    assert!(matches!(read(), Err(No::Bad(w)) if w.contains("1 missing bars")));
+    let mut wider = all.clone();
+    for i in [40, 12, 11, 10] { wider.remove(i); }
+    write(f.clone(), &wider);
+    assert!(matches!(read(), Err(No::Bad(w)) if w.contains("3 missing bars")), "an answered hole that grew is asked about again");
+    std::fs::write(d.join("holes.json"), "{half").unwrap();
+    assert!(matches!(read(), Err(No::Bad(w)) if w.contains("holes.json")));
     std::fs::remove_dir_all(d).unwrap();
 }
 
