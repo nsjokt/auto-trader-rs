@@ -145,14 +145,26 @@ fn go() -> Res<(String, i32)> {
         println!("{}", at_lab::data::table(&l));
         return if bad > 0 { Err(line) } else { Ok((line, 0)) };
     }
-    let a = matrix::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venues: need("--venues")?, markets: need("--markets")?, targets: need("--targets")?.iter().map(|x| x.to_uppercase()).collect(), tfs: need("--tfs")?, sets: list("--sets"),
+    let book = at_lab::trials::Book { file: (if root.join(".git").exists() { at_lab::llm::main_tree(&root)? } else { root.clone() }).join("results/lab/trials.jsonl") };
+    let mut a = matrix::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venues: need("--venues")?, markets: need("--markets")?, targets: need("--targets")?.iter().map(|x| x.to_uppercase()).collect(), tfs: need("--tfs")?, sets: list("--sets"),
         start: date("--start")?, end: date("--end")?, common, min_trades: num("--min-trades", 20)?, workers: num("--workers", cores)?, now, root, name };
     let out = f.get("--out").map_or(a.root.join("results/lab").join(&a.name).join(at_ops::settle::today(now)), PathBuf::from);
     if judge {
-        let (v, line) = at_lab::judge::run(&a, &f.get("--settle").map_or(a.root.join("results/settlement"), PathBuf::from), &out)?;
+        let (v, line) = at_lab::judge::run(&a, &f.get("--settle").map_or(a.root.join("results/settlement"), PathBuf::from), &out, &book)?;
         return Ok((line, if v == "pass" { 0 } else { 2 }));
     }
+    let lab = candidates::find(&a.name);
+    if lab.is_some() {
+        let cut = at_lab::trials::cut(now);
+        if a.end.is_some_and(|e| e > cut) { return Err(format!("--end: a candidate is measured up to {} at most — the year after it is opened once, by at-lab judge", at_engines::spec::iso_day((cut / 86400.0) as i64))) }
+        a.end = a.end.or(Some(cut));
+        println!("measured up to {}. The year after it stays closed until at-lab judge opens it, once", at_engines::spec::iso_day((cut / 86400.0) as i64));
+    }
     let rows = matrix::run(&a)?;
+    if let Some(c) = lab {
+        let l = rows.iter().filter(|r| r.state == matrix::State::Ran).map(|r| { let set = c.sets.iter().find(|s| s.name == r.set).ok_or_else(|| format!("no parameter set {}", r.set))?; Ok((at_lab::trials::key(c, set, &r.at[1], &r.at[2], &r.at[3])?, format!("{} {}", r.set, r.at[1..].join(" ")))) }).collect::<at_lab::Res<Vec<_>>>()?;
+        println!("tried for this idea so far: {}", book.tried(&a.name, &l, now)?);
+    }
     matrix::save(&out, &a, &rows)?;
     if let Some(p) = f.get("--trades") { at_ops::replace(&PathBuf::from(p), &matrix::trades_csv(&rows))? }
     for r in rows.iter().filter(|r| r.pass).take(10) { println!("pass {} {}", r.at.join("/"), r.set) }

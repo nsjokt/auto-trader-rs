@@ -26,6 +26,22 @@ Both pictures are the demo below, a minute after its first start: nothing bought
 
 ![System — nine services and where data flows](docs/img/system.svg)
 
+## From an idea in words to paper trading
+Write down when to buy and when to sell, in any language. What comes out is a script you can read, a test built to reject it, and a paper account only if it survives and you say yes.
+
+| Step | What happens |
+|---|---|
+| 1. Write | A file `<name>.idea.md` in the folder `strategies`: a name, the market, the bar length, and your rule in a few sentences |
+| 2. Turn into code | `at-lab write <name>`: a language model writes a Pine script, once. What it had to decide by itself stands in the comments at the top. Read it and change it like any other script |
+| 3. Try to break it | `at-lab judge <name> …`: higher costs, entry one bar late, the last two years alone, the best trades taken out, the same trades at random times, a look into the future. Every try for the same idea is counted and makes the limit stricter. The last year of prices stays closed until all else has passed, and is opened once |
+| 4. Trade on paper | Only after you switch it on. The program that trades it is the one it was tested with, and its paper trades are compared with a replay |
+
+Expect most ideas to fail step 3. That is what it is for: writing strategies has become easy, and with it finding ones that only look good by chance. A pass means "not refuted", not "makes money", and the model may have learned from the very years the test covers.
+
+A second form, `<name>.llm.md`, lets the model decide every four hours by your text. Its past cannot be tested cleanly, so it never sends an order, not even on paper: it only keeps a record of its own, going forward.
+
+How to use both: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), section 3.
+
 ## What always holds
 - Leverage 1, enforced in code. One exception: the short leg of a hedge strategy (none is published here), up to 2.
 - The trading binary accepts no mode other than `paper`. There is no code path that sends an order to a real exchange.

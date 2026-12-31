@@ -170,7 +170,7 @@ impl Ops<'_> {
         bad.extend(self.config_gap());
         bad.extend(self.web_ok());
         match (before, self.book()) {
-            (Ok(a), Ok(b)) if a.1 == b.1 && (a.0 - b.0).abs() < 0.01 => println!("capital ${:.2} · holdings {} — the same before and after", b.0, b.1.len()),
+            (Ok(a), Ok(b)) if a.1 == b.1 && (a.0 - b.0).abs() < 0.01 => println!("capital ${:.2} · holdings in the ledger and on the screen [{}] — the same before and after", b.0, b.1.join(", ")),
             (Ok(a), Ok(b)) => bad.push(format!("capital or holdings differ before and after (check whether a trade closed or opened in between): ${:.2} {:?} → ${:.2} {:?}", a.0, a.1, b.0, b.1)),
             (a, b) => bad.push(format!("could not compare capital and holdings before and after: {}", a.err().or(b.err()).unwrap_or_default())),
         }

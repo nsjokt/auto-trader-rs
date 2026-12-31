@@ -12,5 +12,6 @@ pub mod sim;
 pub mod pine;
 pub mod plugins;
 pub mod survey;
+pub mod trials;
 
 pub type Res<T> = Result<T, String>;

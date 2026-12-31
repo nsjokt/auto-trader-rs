@@ -84,6 +84,11 @@ The sample is `strategies/sma_trend.pine`. The file is Pine v5 or v6 as TradingV
 
 A `strategy()` uses its own entries and exits and takes none of the last four keys. Another market or interval than the header's is "not for it", never measured.
 
+Two rules keep luck from looking like skill:
+
+- **The last year is closed.** `at-lab <name>` and `at-lab judge` measure up to one year before today. When everything else has passed, the verdict opens that year, once for an idea, and writes the result down.
+- **Every try counts.** Each parameter set, symbol group, interval and market ever measured for an idea makes the placebo limit stricter. The book is `results/lab/trials.jsonl`; do not delete it. `dip`, `dip2` and `dip_v2` are the same idea, so name a changed version that way.
+
 States in `at-lab plugins`: `refused` (with line numbers and reasons) · `ready` · `judged <verdict> <day>` · `changed since the judgement` (the file was edited after it was judged) · `unknown` (a result file is there and cannot be read). It reads `results/lab/<name>/`, so a judgement written elsewhere with `--out` is not shown.
 
 - A refused file never breaks the build. Each file is converted in a process of its own and compiled on its own before it joins the crate; `cargo build` shows the refusals as warnings.
@@ -93,7 +98,7 @@ States in `at-lab plugins`: `refused` (with line numbers and reasons) · `ready`
 **From the file to paper.** Every usable file is also a registered strategy, switched off. One general engine trades them all (`rust/at-engines/src/plugin.rs`): one engine per coin, spot or perpetual on Binance, leverage 1.
 
 1. `at-lab plugins`: the last column says whether the engine can trade the file, and why not. It cannot when the script calls `strategy.order`, enters at a limit or stop price, closes a part, trails a stop, or adds to a holding (`pyramiding` above 1). Such a file can still be judged.
-2. `at-lab judge <name>` has one more row for a file, "모의매매 엔진과 같음": the engine is replayed over the whole history next to the script. Both must hold the same from and to the same bars; a difference fails the judgement and the first ones are named.
+2. `at-lab judge <name>` has one more row for a file, "same as the paper engine": the engine is replayed over the whole history next to the script. Both must hold the same from and to the same bars; a difference fails the judgement and the first ones are named.
 3. Rehearse it: write the config of step 5 into a file and run `at-ops lock at-ops clock daily with=<file>` (`bar2h` for shorter bars). Only the copy's config changes.
 4. Ask the user. A pass is not a permission.
 5. Switch it on. Nothing here is guessed; what is missing or misspelt stops that engine and is told.

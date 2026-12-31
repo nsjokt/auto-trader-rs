@@ -1,5 +1,6 @@
 //! Promotion verdict (M104.2) — measures one parameter set of a candidate on every axis and writes pass, fail or unknown. Nothing beyond the verdict: no config, waiting list or ledger is written.
 //! Thresholds = the old validate_candidate and strategy_promotion (marked 'tool') and the skill strategy-validation ('skill'). Where the two differ none is picked: both lines must be passed.
+use crate::trials::{self, Book};
 use crate::candidates::{find, Candidate, Set};
 use crate::data::{load, Bars, No, Sym};
 use crate::matrix::{self, spread, Ask, State};
@@ -90,7 +91,7 @@ pub fn looks_ahead(signal: fn(&Bars, &[f64; 4]) -> Signals, b: &Bars, p: &[f64; 
 }
 
 /// Placebo: shifts the trade schedule of all symbols by the same amount (sides and bars held stay) and trades from open to open. p = share with a mean at or above the real one.
-pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64) -> Option<f64> {
+pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64, times: usize) -> Option<f64> {
     let n: usize = runs.iter().map(|r| r.trades.len()).sum();
     let real = runs.iter().flat_map(|r| &r.trades).map(|t| t.ret).sum::<f64>() / n as f64;
     if !real.is_finite() { return None }
@@ -103,7 +104,7 @@ pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64) -> Option<f64> {
     let short = coins.iter().map(|c| c.0.len() - c.2).min()?.saturating_sub(runs.iter().flat_map(|r| &r.trades).map(|t| t.bars).max()?.max(1)).max(2);
     let mut seed = SEED;
     let mut roll = || { seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15); let z = (seed ^ (seed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9); let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB); 1 + ((z ^ (z >> 31)) % (short as u64 - 1)) as usize };
-    let hit = (0..PLACEBOS).filter(|_| {
+    let hit = (0..times).filter(|_| {
         let u = roll();
         let total: f64 = coins.iter().zip(runs).flat_map(|((o, s, from), r)| r.trades.iter().map(move |t| {
             let long = t.bars.max(1);
@@ -112,7 +113,7 @@ pub fn placebo(syms: &[(String, Sym)], runs: &[Run], cost: f64) -> Option<f64> {
         })).sum();
         total / n as f64 >= real
     }).count();
-    Some((1 + hit) as f64 / (1 + PLACEBOS) as f64)
+    Some((1 + hit) as f64 / (1 + times) as f64)
 }
 
 /// Curve → the last value of each day of [a, z] (empty days take the one before, days before the start the first).
@@ -160,8 +161,8 @@ pub fn ops(rows: &[Value], end: f64, mut price: impl FnMut(&str, &str, &str) -> 
     }).collect()
 }
 
-/// Every axis of one parameter set. venues = (exchange, Calmar over the same period — None if it could not be measured), the first is where it would run. limit = highest correlation allowed with the operating engines.
-pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: &[(String, Option<f64>)], ops: &[Op], limit: f64, workers: usize) -> Res<Vec<Axis>> {
+/// Every axis of one parameter set. venues = (exchange, Calmar over the same period — None if it could not be measured), the first is where it would run. limit = highest correlation allowed with the operating engines. tried = things tried for this idea so far (trials.rs).
+pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: &[(String, Option<f64>)], ops: &[Op], limit: f64, tried: usize, workers: usize) -> Res<Vec<Axis>> {
     let mut out: Vec<Axis> = vec![];
     let sigs: Vec<Signals> = syms.iter().map(|(_, s)| (c.signal)(&s.sig, &set.p)).collect();
     let play = |slip: f64, late: usize| syms.iter().zip(&sigs).map(|((b, s), g)| simulate(s, g, &set.rules, 2.0 * fee + slip, late, s.span().0).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<Run>>>();
@@ -221,8 +222,11 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
     let top = near.iter().max_by(|a, b| a.0.total_cmp(&b.0));
     let ok = match top { None => None, Some(x) if x.0 >= limit => Some(false), _ => near.iter().all(|x| x.2).then_some(true) };
     put("correlation with operation", top.map_or("no settled trades".into(), |x| format!("{:.2} ({}){}", x.0, x.1, near.iter().filter(|x| !x.2).map(|x| format!(" / unknown: {}", x.1)).collect::<String>())), &format!("correlation of daily returns (absolute) < {limit}, realised and valued both"), "tool", ok);
-    let (p, bar) = (if enough { placebo(syms, &runs, 2.0 * fee + SLIP[0]) } else { None }, 0.05 / c.sets.len() as f64);
-    put("placebo", p.map_or("unknown".into(), |p| format!("p {p:.4} ({PLACEBOS} random shifts, seed {SEED})")), &format!("p < {bar:.4} (0.05 ÷ {} parameter sets)", c.sets.len()), "registration", p.map(|p| p < bar));
+    let many = tried.max(c.sets.len());
+    let bar = 0.05 / many as f64;
+    let times = PLACEBOS.max((4.0 / bar) as usize);      // with 1000 shifts p never gets below 0.001
+    let p = if enough { placebo(syms, &runs, 2.0 * fee + SLIP[0], times) } else { None };
+    put("placebo", p.map_or("unknown".into(), |p| format!("p {p:.5} ({times} random shifts, seed {SEED})")), &format!("p < {bar:.5} (0.05 ÷ {many}: parameter sets {}, tried for this idea so far {tried})", c.sets.len()), "registration", p.map(|p| p < bar));
 
     // the two below are looked at whatever the number of trades
     let ahead: Vec<String> = syms.iter().filter_map(|(b, s)| { let (n, k) = looks_ahead(c.signal, &s.sig, &set.p, workers); k.map(|k| format!("{b} {n} bars (first {})", iso_naive((s.sig.t[k] * 1e6) as i64))) }).collect();
@@ -265,13 +269,14 @@ fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec
 }
 
 /// Judges one parameter set, writes it to out and reads it back → (verdict, last line). The first of a.venues = the exchange where it would run.
-pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
+pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str, String)> {
     let c = find(&a.name).ok_or_else(|| format!("{}: not a candidate (at-lab list) — the replay of an operating strategy is the settlement's work{}", a.name, crate::plugins::refused(&a.name)))?;
     let ([market], [target], [tf]) = (&a.markets[..], &a.targets[..], &a.tfs[..]) else { return Err("a verdict takes one cell — only one of --markets, --targets, --tfs (a + within --targets is fine)".into()) };
     if let Some(w) = c.not_for(market, tf) { return Err(format!("{}: {w}", a.name)) }
     let fit: Vec<&Set> = c.sets.iter().filter(|s| (s.tf.is_empty() || s.tf == tf) && (a.sets.is_empty() || a.sets.iter().any(|x| x == s.name))).collect();
     let [set] = fit[..] else { return Err(format!("pick exactly one parameter set (--sets) — {} fit: {}", fit.len(), fit.iter().map(|s| s.name).collect::<Vec<_>>().join(" "))) };
-    let ask = Ask { name: a.name.clone(), root: a.root.clone(), data: a.data.clone(), venues: a.venues.clone(), markets: a.markets.clone(), targets: a.targets.clone(), tfs: a.tfs.clone(), sets: vec![set.name.into()], start: None, end: None, common: true, min_trades: MIN_TRADES, workers: a.workers, now: a.now };
+    let (cut, key) = (trials::cut(a.now), trials::key(c, set, market, target, tf)?);
+    let ask = Ask { name: a.name.clone(), root: a.root.clone(), data: a.data.clone(), venues: a.venues.clone(), markets: a.markets.clone(), targets: a.targets.clone(), tfs: a.tfs.clone(), sets: vec![set.name.into()], start: None, end: Some(cut), common: true, min_trades: MIN_TRADES, workers: a.workers, now: a.now };
     let rows = matrix::run(&ask)?;
     if rows.len() != a.venues.len() { return Err(format!("{} exchanges but {} cells", a.venues.len(), rows.len())) }
     // An exchange with too few trades does not count as one that was measured
@@ -280,14 +285,21 @@ pub fn run(a: &Ask, settle: &Path, out: &Path) -> Res<(&'static str, String)> {
     let cfg = at_runtime::yaml::config(&a.root.join("config.yaml"))?;
     let ops = settled(&cfg, &a.data, settle, a.now, &a.name)?;
     let limit = cfg["auto_promote"]["corr_threshold"].as_f64().filter(|x| *x > 0.0 && *x <= 1.0).ok_or("config auto_promote.corr_threshold is missing or not within 0~1")?;
-    let mut l = axes(c, set, &syms, fee(&a.venues[0], market), &venues, &ops, limit, a.workers)?;
+    let seen: Vec<(String, Sym)> = syms.iter().map(|(b, s)| (b.clone(), s.until(cut))).collect();
+    if let Some((b, s)) = seen.iter().find(|x| x.1.path.t.len() < 2) { return Err(format!("{b}: only {} bars before {} — the last year is kept for the end", s.path.t.len(), date(cut))) }
+    let tried = book.tried(&a.name, &[(key.clone(), format!("{} {market} {target} {tf}", set.name))], a.now)?;
+    let fee = fee(&a.venues[0], market);
+    let mut l = axes(c, set, &seen, fee, &venues, &ops, limit, tried, a.workers)?;
     l.extend(crate::plugins::axis(&a.name, &cfg[&a.name], &syms));
+    let sound = l.iter().all(|a| ["pass", "caution"].contains(&word(a)));
+    let (value, ok) = book.last_year(&a.name, &key, a.now, sound, &|from| trials::since(c, set, &syms, 2.0 * fee + SLIP[1], from))?;
+    l.push(Axis { name: "the closed last year", value, rule: "sum of trade returns > 0 at 0.4% round trip, opened once per idea".into(), from: "the user, 2026-12-31", ok });
     let v = verdict(&l);
     let list = |w: &str| l.iter().filter(|a| word(a) == w).map(|a| a.name).collect::<Vec<_>>().join(", ");
     let end = format!("verdict: {v} · fail [{}] · unknown [{}] · caution [{}]", list("fail"), list("unknown"), list("caution"));
     let mut md = vec![format!("# Promotion verdict {} {} — {} {}/{}/{}", a.name, set.name, target, a.venues[0], market, tf), String::new(), "| axis | value | condition to pass | written in | result |".into(), "|---|---|---|---|---|".into()];
     md.extend(l.iter().map(|a| format!("| {} | {} | {} | {} | {} |", a.name, a.value, a.rule, a.from, word(a))));
-    md.extend([String::new(), end.clone(), String::new(), "- It passes only when every axis passes. Unknown is no pass. Caution = only the concentration (20 trades) is missed — a person looks and decides.".into(),
+    md.extend([String::new(), end.clone(), String::new(), format!("- Everything but the last row was measured on data up to {}. Neither the matrix nor this verdict shows a result from the year after it.", date(cut)), "- It passes only when every axis passes. Unknown is no pass. Caution = only the concentration (20 trades) is missed — a person looks and decides.".into(),
         "- Not measured here: that the live input is the same (skill ⑦ — after moving it to the operating engine), the assumption that a take-profit fills as soon as it is touched. Registration and sizing are decided by a person.".into(), String::new(), "## Data".into(), String::new()]);
     md.extend(syms.iter().map(|(_, s)| format!("- {}", s.print)));
     md.push(format!("- settlement {} (up to {})", settle.display(), ops.iter().map(|o| o.end).min_by(f64::total_cmp).map_or("none — ".into(), |t| date(t - 1.0))));

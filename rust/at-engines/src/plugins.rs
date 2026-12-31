@@ -19,7 +19,7 @@ include!(concat!(env!("OUT_DIR"), "/candidates.rs"));
 /// Top-level config sections that are not strategies. A strategy file of that name would share the section.
 pub const SECTIONS: &[&str] = &["account", "accounts", "auto_promote", "data", "deployments", "equity", "isolation", "llm_ledgers", "manual", "mode", "modifiers", "paper_realism", "risk", "strategy_weights", "tick_engine"];
 /// First words of the at-lab command line — a strategy of that name could never be called.
-pub const COMMANDS: &[&str] = &["list", "plugins", "write", "judge", "data", "pine-survey", "import", "ledger", "llm"];
+pub const COMMANDS: &[&str] = &["list", "plugins", "write", "judge", "data", "pine-survey", "import", "ledger", "llm", "words"];
 /// Venue parts of engine names (`<id>_<venue>_<coin>_<interval>`, stock engines `<id>_us`).
 const VENUES: &[&str] = &["binance", "okx", "upbit-binance", "us"];
 

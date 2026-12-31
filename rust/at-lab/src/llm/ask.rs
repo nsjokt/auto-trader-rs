@@ -43,7 +43,7 @@ const CALLS: &str = "calls.jsonl";
 /// From 10 minutes before a ledger cycle (minute 02 every 4 hours) to 20 after it: seconds until that is over.
 pub fn quiet(now: i64) -> Option<f64> { let x = (now + 8 * MIN).rem_euclid(STEP); (x < 30 * MIN).then(|| (30 * MIN - x) as f64 / 1000.0) }
 
-fn add(p: &Path, row: J) -> Res<()> {
+pub(crate) fn add(p: &Path, row: J) -> Res<()> {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?;
     f.write_all(format!("{}\n", row.dumps()).as_bytes()).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", p.display()))
 }
