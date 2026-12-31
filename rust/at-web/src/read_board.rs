@@ -412,7 +412,7 @@ pub(crate) fn parity(cx: &Ctx) -> Res<BTreeMap<String, Value>> {
         let limit = if first(&r, &["calendar"]).is_null() || r["calendar"] == false { 2.0 * r["bar_seconds"].as_f64().filter(|b| *b > 0.0).unwrap_or(DAY) } else { 4.0 * DAY };      // an engine on a stock calendar passes over weekends and holidays
         let bad: i64 = if r["status"] == "ok" { ["exit_differs", "paper_only", "replay_only"].iter().filter_map(|k| r["counts"][*k].as_i64()).sum() } else { 0 };      // kinds with 0 are not written
         let e = r["engine"].as_str().unwrap_or(name(p).trim_end_matches(".json")).to_string();
-        Some((e, json!({"items": r["items"], "status": r["status"], "checked_at": r["checked_at"], "stale": dead || age(&r["checked_at"]) > limit + 3600.0, "bad": bad})))
+        Some((e, json!({"items": r["items"], "gap": r["gap"], "why": r["error"], "status": r["status"], "checked_at": r["checked_at"], "stale": dead || age(&r["checked_at"]) > limit + 3600.0, "bad": bad})))
     }).collect())
 }
 

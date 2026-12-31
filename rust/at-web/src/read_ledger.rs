@@ -154,6 +154,10 @@ fn detail(cx: &Ctx, e: &str, from: &str) -> Res<Option<Value>> {
         cx.memo.get(cx, &format!("judge {e}"), 30.0, || { let (js, ev, st) = led::book(cx, e)?; judge::detail(&js, &ev, &st, &led::lines(&cx.root.join("data").join(e).join("snapshots.jsonl"))?, cx.now(), e == "live_judge_us") })?
     };
     let (venue, tf) = if l.seat.is_some() { ("equity", "1d") } else { (strategy::venue(e), strategy::tf(e)) };
+    if let Some(p) = told(&mut v, "gap_error", parity(cx)).and_then(|mut p| p.remove(e)) {      // written by the comparison of paper with the replay (at-jobs parity)
+        if let Some(x) = p["error"].as_str().or(p["why"].as_str()) { v["gap_error"] = json!(x) }
+        if p["gap"].is_object() { v["gap"] = p["gap"].clone(); v["gap"]["at"] = p["checked_at"].clone(); v["gap"]["stale"] = p["stale"].clone() }
+    }
     let bt = told(&mut v, "backtest_error", led::settlement(cx)).map_or(Value::Null, |s| settled::row(&s, e));
     for (k, x) in [("engine", json!(e)), ("label", json!(l.label)), ("hedge", json!(hedge || crate::ledger::retired(e))),("exchange", json!(venue)), ("tf", json!(tf)), ("symbols", json!(syms)), ("backtest", bt), ("judge", judge), ("as_of", json!(cx.ago(0.0) + "Z"))] { v[k] = x }
     Ok(Some(v))

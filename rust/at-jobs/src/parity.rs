@@ -29,7 +29,22 @@ const DOWN_GAP: i64 = 900;
 
 /// Times = UTC µs. No `closed` = an open position.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Trade { pub engine: String, pub symbol: String, pub opened: i64, pub closed: Option<i64>, pub size: f64, pub pnl: Option<f64> }
+pub struct Trade { pub engine: String, pub symbol: String, pub opened: i64, pub closed: Option<i64>, pub size: f64, pub pnl: Option<f64>, pub how: Option<How> }
+/// How a trade came to its profit: profit = side × quantity × (exit − entry) + funding − fees. fees None = the record does not say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct How { pub side: f64, pub qty: f64, pub entry: f64, pub exit: f64, pub funding: f64, pub fees: Option<f64> }
+/// Read from a trade's metadata. None = it has no single side with an entry and an exit price (a strategy that trades two markets at once), or it cannot be read.
+pub fn how(meta: &Value, size: f64) -> Option<How> {
+    let (m, s) = (at_runtime::meta::meta(meta), |v: &Value| v.as_f64().filter(|x| x.is_finite()));
+    let side = match m["direction"].as_str().or(m["side"].as_str())? { "long" => 1.0, "short" => -1.0, _ => return None };
+    let price = |k: &str| s(&m[k]).filter(|x| *x > 0.0);
+    let (entry, exit) = (price("entry_price")?, price("exit_price")?);
+    let first = s(&m["entry_fee_usd"]).or(s(&m["entry_state"]["entry_fee_usd"])).or(s(&m["entry_state"]["entry_fee"]));
+    let qty = [&m["quantity"], &m["entry_state"]["quantity"], &m["entry_state"]["filled_qty"]].into_iter().find_map(|v| s(v).filter(|x| *x > 0.0)).unwrap_or(size / entry);      // the size of records before 2026-12-04 is the amount before rounding to lots
+    if qty.is_nan() || qty <= 0.0 { return None }
+    let funding = if m["funding_usd"].is_null() { 0.0 } else { s(&m["funding_usd"])? };      // not written = none was booked
+    Some(How { side, qty, entry, exit, funding, fees: first.map(|f| f + s(&m["exit_fee_usd"]).unwrap_or(f * exit / entry)) })      // no exit fee written = the same rate on the exit amount
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item { pub kind: &'static str, pub engine: String, pub symbol: String, pub bar: String, pub paper: Option<Trade>, pub replay: Option<Trade>, pub note: String }
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +103,33 @@ pub fn compare(paper: &[Trade], replay: &[Trade], bar: i64, daily: bool, blocks:
     out.extend(replay.iter().enumerate().filter(|(j, _)| !took_r.contains(j)).map(|(_, r)| item(if blocks.iter().any(|b| (key(*b) - key(r.opened)).abs() <= 1) { "risk_blocked" } else { "replay_only" }, None, Some(r))));
     out.sort_by(|a, b| (&a.engine, &a.symbol, &a.bar, a.kind).cmp(&(&b.engine, &b.symbol, &b.bar, b.kind)));
     out
+}
+
+/// Why paper made another profit than the replay, in dollars (closed trades only). The parts add up to the difference; what they do not explain stands in `rest`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gap { pub paper: f64, pub replay: f64, pub parts: BTreeMap<&'static str, f64>, pub pairs: i64, pub whole: i64 }
+pub const PARTS: [&str; 10] = ["size", "entry", "exit", "exit_time", "fees", "funding", "paper_only", "replay_only", "stopped", "rest"];
+pub fn gap(items: &[Item]) -> Gap {
+    let mut g = Gap { parts: PARTS.iter().map(|k| (*k, 0.0)).collect(), ..Default::default() };
+    for i in items {
+        let pnl = |t: &Option<Trade>| t.as_ref().and_then(|t| t.pnl);
+        let (p, r) = (pnl(&i.paper), pnl(&i.replay));
+        if p.is_none() && r.is_none() { continue }      // both still open
+        let (a, b) = (p.unwrap_or(0.0), r.unwrap_or(0.0));
+        (g.paper += a, g.replay += b);
+        let mut add = |k: &'static str, v: f64| *g.parts.get_mut(k).unwrap() += v;
+        let late = match i.kind { "risk_blocked" | "bot_down" => "stopped", "exit_differs" if i.note.is_empty() => "exit_time", _ => "exit" };
+        let (Some(x), Some(y)) = (&i.paper, &i.replay) else { add(match i.kind { "risk_blocked" | "bot_down" => "stopped", "paper_only" => "paper_only", _ => "replay_only" }, a - b); continue };
+        if p.is_none() || r.is_none() { add(late, a - b); continue }      // one side is still holding
+        g.pairs += 1;
+        let (Some(h), Some(k)) = (&x.how, &y.how) else { g.whole += 1; add("rest", a - b); continue };
+        if h.side != k.side { g.whole += 1; add("rest", a - b); continue }
+        let (q, n) = (h.qty, h.qty / k.qty);      // how many times the replay's quantity
+        let l = [("size", b * (n - 1.0)), ("entry", h.side * q * (k.entry - h.entry)), (late, h.side * q * (h.exit - k.exit)), ("funding", h.funding - n * k.funding), ("fees", h.fees.zip(k.fees).map_or(0.0, |(u, v)| n * v - u))];
+        for (k, v) in l { add(k, v) }
+        add("rest", a - b - l.iter().map(|x| x.1).sum::<f64>());
+    }
+    g
 }
 
 /// Stretches without a line in the bot's log (bot.log.1 + bot.log) = the bot had stopped. Silence after the last line is not judged. No file = skipped, unreadable = an error.
@@ -181,14 +223,14 @@ pub fn roster(db: &Path) -> Res<Vec<Eng>> {
 /// Trades and open positions of the ledger (entered after SINCE), and entries stopped by a risk limit (engine, time).
 pub fn paper(db: &Path) -> Res<(Vec<Trade>, Vec<(String, i64)>)> {
     let c = open(db)?;
-    type Raw = (String, String, f64, Option<f64>, String, Option<String>);
-    let raw = |r: &Row| -> rusqlite::Result<Raw> { Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)) };
-    let mut all: Vec<Raw> = rows(&c, "trades", "engine, symbol, size_usd, pnl_usd, opened_at, closed_at", raw)?.ok_or("no table trades")?;
-    all.extend(rows(&c, "open_positions", "engine, symbol, size_usd, NULL, opened_at, NULL", raw)?.ok_or("no table open_positions")?);
+    type Raw = (String, String, f64, Option<f64>, String, Option<String>, Option<String>);
+    let raw = |r: &Row| -> rusqlite::Result<Raw> { Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)) };
+    let mut all: Vec<Raw> = rows(&c, "trades", "engine, symbol, size_usd, pnl_usd, opened_at, closed_at, metadata", raw)?.ok_or("no table trades")?;
+    all.extend(rows(&c, "open_positions", "engine, symbol, size_usd, NULL, opened_at, NULL, NULL", raw)?.ok_or("no table open_positions")?);
     let from = parse_iso(SINCE)?;
     let mut out = vec![];
-    for (engine, symbol, size, pnl, o, z) in all {
-        let t = Trade { engine, symbol, size, pnl, opened: at(&o)?, closed: z.map(|z| at(&z)).transpose()? };
+    for (engine, symbol, size, pnl, o, z, m) in all {
+        let t = Trade { engine, symbol, size, pnl, opened: at(&o)?, closed: z.map(|z| at(&z)).transpose()?, how: m.and_then(|m| how(&m.into(), size)) };
         if t.opened >= from { out.push(t) }
     }
     let b = rows(&c, "risk_blocks", "engine, blocked_at", |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.unwrap_or_default();
@@ -311,11 +353,13 @@ impl Watch<'_> {
                 for i in &items { counts.set(i.kind, counts.get(i.kind).and_then(J::i).unwrap_or(0) + 1) }
                 let when = |t: i64| iso_utc(t).replace('T', " ");
                 let trade = |t: &Trade| obj! { "engine" => t.engine.clone(), "symbol" => t.symbol.clone(), "opened_at" => when(t.opened), "closed_at" => t.closed.map(when), "size_usd" => t.size, "pnl_usd" => t.pnl };
+                let g = gap(&items);
+                let why = (status == "ok" && e.aux.is_none()).then(|| obj! { "since" => &iso_utc(since(&name))[..10], "paper" => g.paper, "replay" => g.replay, "pairs" => g.pairs, "whole" => g.whole, "parts" => g.parts.iter().fold(obj! {}, |o, (k, v)| o.with(k, *v)) });      // a stock wallet is compared by its trades, not by profit
                 let r = obj! {
                     "strategy" => s, "checked_at" => iso_utc(self.now),
                     "items" => items.iter().map(|i| obj! { "kind" => i.kind, "engine" => i.engine.clone(), "symbol" => i.symbol.clone(), "entry_bar" => i.bar.clone(), "paper" => i.paper.as_ref().map(trade), "replay" => i.replay.as_ref().map(trade), "note" => i.note.clone() }).collect::<Vec<_>>(),
                     "replay_trades" => rep.iter().map(|t| obj! { "symbol" => t.symbol.clone(), "opened_at" => when(t.opened), "closed_at" => t.closed.map(when), "pnl_usd" => t.pnl }).collect::<Vec<_>>(),
-                    "error" => error.clone(), "engine" => name.clone(), "status" => status, "counts" => counts.clone(), "bar_seconds" => e.bar, "calendar" => e.aux.is_some(),
+                    "error" => error.clone(), "gap" => why, "engine" => name.clone(), "status" => status, "counts" => counts.clone(), "bar_seconds" => e.bar, "calendar" => e.aux.is_some(),
                 };
                 write(&self.out().join(format!("{name}.json")), &r)?;
                 history += &(obj! { "engine" => name.clone(), "checked_at" => iso_utc(self.now), "status" => status, "counts" => counts }.dumps() + "\n");
@@ -397,7 +441,7 @@ impl Bot<'_> {
         rows.iter().map(|r| (r, true)).chain(last["open_rows"].as_array().unwrap().iter().map(|r| (r, false))).map(|(r, closed)| {
             let bad = |k: &str| format!("a replayed trade has no {k}: {r}");
             let (s, n) = (|k: &str| r[k].as_str().ok_or_else(|| bad(k)), |k: &str| r[k].as_f64().ok_or_else(|| bad(k)));
-            Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: at(s("opened_at")?)?, closed: if closed { Some(at(s("closed_at")?)?) } else { None }, size: n("size_usd")?, pnl: if closed { Some(n("pnl_usd")?) } else { None } })
+            Ok(Trade { engine: s("engine")?.into(), symbol: s("symbol")?.into(), opened: at(s("opened_at")?)?, closed: if closed { Some(at(s("closed_at")?)?) } else { None }, size: n("size_usd")?, pnl: if closed { Some(n("pnl_usd")?) } else { None }, how: how(&r["metadata"], n("size_usd")?) })
         }).collect()
     }
     /// Runs a stock engine again from the bot's first day, amount and cash interest → its wallet. Dividends are taken as cash, like the bot does.

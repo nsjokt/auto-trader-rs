@@ -10,6 +10,7 @@ import PeriodPicker from '../components/PeriodPicker';
 import PositionCards from '../components/PositionCards';
 import StatsBar from '../components/StatsBar';
 import BacktestPanel from '../components/BacktestPanel';
+import GapPanel from '../components/GapPanel';
 import TradeTable from '../components/TradeTable';
 import JudgePanel from '../components/JudgePanel';
 import Lost from '../components/Lost';
@@ -135,6 +136,7 @@ export default function EnginePage() {
               <StatsBar stats={d.stats} equity={d.exchange === 'equity'} />
               <Lost what={t('Allocated capital')} why={d.alloc_error} />
               <BacktestPanel bt={d.backtest} live={d.stats} engine={showMore ? d.engine : undefined} error={d.backtest_error} />
+              <GapPanel gap={d.gap} error={d.gap_error} />
               <button className="more" aria-expanded={showMore} onClick={() => { setMore(!showMore); store.setItem(MORE_KEY, showMore ? '0' : '1'); if (showMore) setParam({ trade: null }); }}>
                 {showMore ? t('Hide the trade list, monthly table and curves') : t('Show the trade list, monthly table and curves ›')}</button>
               {showMore && <>

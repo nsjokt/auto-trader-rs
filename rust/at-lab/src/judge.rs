@@ -218,7 +218,7 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
     let lost: Vec<f64> = t.iter().map(|x| x.ret).filter(|x| *x < 0.0).collect();
     let r = if lost.is_empty() { 0.02 } else { -lost.iter().sum::<f64>() / lost.len() as f64 };
     let left = total(&runs) - 100.0 * r * ((0.05 * n as f64) as usize).max(1) as f64;
-    put("survivorship", format!("{} ({})", pct(left), if total(&runs) > 0.0 { format!("{:.0}% more of the trades would have to be delisted to break even", total(&runs) / n as f64 / r) } else { "a loss already".into() }), "sum > 0 even with an average loss added for 5% of the trades", "tool", Some(left > 0.0));
+    put("survivorship", if total(&runs) > 0.0 { format!("{} ({:.0}% more of the trades would have to be delisted to break even)", pct(left), total(&runs) / n as f64 / r) } else { format!("{} (a loss already)", pct(left)) }, "sum > 0 even with an average loss added for 5% of the trades", "tool", Some(left > 0.0));
     let mut year: BTreeMap<String, f64> = BTreeMap::new();
     for x in t { *year.entry(date(x.exit_t)[..4].into()).or_default() += x.ret }
     let won = year.values().filter(|x| **x > 0.0).count();

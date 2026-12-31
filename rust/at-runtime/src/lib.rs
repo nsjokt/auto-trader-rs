@@ -6,6 +6,7 @@ pub mod ledger;
 pub mod limits;
 pub mod live;
 pub mod market;
+pub mod meta;
 pub mod orders;
 pub mod quotes;
 pub mod registry;

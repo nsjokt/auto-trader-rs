@@ -50,7 +50,10 @@ export interface EngineDetail {
   backtest: Record<string, unknown> | null;   // that engine's row in the settlement snapshot (operating engine replay)
   judge: Judge | null;                        // LLM decision engines only (virtual ledger — outside the DB trades)
   alloc_error?: string; backtest_error?: string;
+  gap?: Gap; gap_error?: string;              // paper against the replay (coin strategies)
 }
+/** Dollars; parts add up to paper − replay. whole = pairs that could not be split (counted in parts.rest). */
+export interface Gap { paper: number; replay: number; pairs: number; whole: number; parts: Record<string, number>; at: string; since: string; stale: boolean }
 export interface Judge {
   open: { coin: string; side: string; mode: string; confidence: number | null; entry_at: string; entry_px: number; reason: string }[];
   exits: { coin: string; side: string; mode: string; entry_at: string; exit_at: string; exit_reason: string | null; pnl_usd: number; reason: string }[];
