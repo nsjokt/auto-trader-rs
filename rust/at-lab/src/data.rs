@@ -116,7 +116,7 @@ fn find(data: &Path, venue: &str, market: &str, base: &str, tf: &str) -> Result<
         let have = columns(&data.join(&f)).map_err(No::Bad)?;
         if COLS.iter().all(|c| have.iter().any(|h| h == c)) { return Ok((f, s)) }
     }
-    Err(No::Missing(format!("{venue}/{market} {base} no {tf} bars (nor shorter ones)")))
+    Err(No::Missing(format!("{venue}/{market} {base} no {tf} bars (nor shorter ones) — at-lab data --fetch --venues {venue} --markets {market} --targets {base} --tfs {tf} gets them")))
 }
 
 /// Funding history of a perpetual (ms, rate) — before its own history starts, that of binance.
@@ -230,9 +230,9 @@ const WATCH: [&str; 3] = ["BTC", "ETH", "SOL"];
 fn limit(venue: &str, market: &str) -> f64 { if venue == "okx" || (venue, market) == ("binance", "spot") { 2.0 } else { 7.0 } }
 const FUND_LIMIT: f64 = 3.0;
 
-/// One file checked. file = the one really read (may have shorter bars), end = end of the last bar or last settlement (s, NaN when unknown), cut = saved before its last bar closed, so its values are not complete (the next fetch corrects it — only said, not counted as failed), judged = do stale, missing and holes nobody asked the exchange about count as failed too, step = length of the bars in the file (0 = no bar file of ours).
+/// One file checked. file = the one really read (may have shorter bars), end = end of the last bar or last settlement (s, NaN when unknown), cut = saved before its last bar closed, so its values are not complete (the next fetch corrects it — only said, not counted as failed), judged = do stale, missing and holes nobody asked the exchange about count as failed too, step = length of the bars in the file (0 = no bar file of ours), start = not there, but asked for by name: --fetch makes it.
 #[derive(Clone, Debug)]
-pub struct Item { pub place: String, pub base: String, pub file: String, pub end: f64, pub gone: usize, pub step: f64, pub state: &'static str, pub why: String, pub cut: bool, pub judged: bool }
+pub struct Item { pub place: String, pub base: String, pub file: String, pub end: f64, pub gone: usize, pub step: f64, pub state: &'static str, pub why: String, pub cut: bool, pub judged: bool, pub start: bool }
 impl Item { pub fn fails(&self) -> bool { self.state == "defect" || self.judged && self.state != "ok" } }
 
 /// An empty list = all. With chosen symbols only those, and all of them are judged.
@@ -261,7 +261,7 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
     }
     if jobs.is_empty() { return Err("no data to look at — check exchange and market".into()) }
     Ok(crate::matrix::spread("data check", workers, &jobs, |(v, m, tf, b)| {
-        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, step: 0.0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || *m == "equity" || WATCH.contains(&b.as_str()) };
+        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, step: 0.0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || *m == "equity" || WATCH.contains(&b.as_str()), start: false };
         let look = |i: &mut Item| -> Result<f64, No> {
             if *m == "equity" {
                 i.file = format!("{COPY}/{v}/{m}/{b}/{tf}");
@@ -285,15 +285,18 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
             Ok(days) if now - i.end > days * DAY => (i.state, i.why) = ("stale", [format!("{:.1} days old (limit {days} days)", (now - i.end) / DAY), i.why.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")),
             Ok(_) => if !i.why.is_empty() { i.state = "holes" },
             Err(No::Bad(w)) => (i.state, i.why) = ("defect", w),
-            Err(No::Missing(w) | No::NotFor(w)) => (i.state, i.why) = ("none", w),
+            Err(No::Missing(w) | No::NotFor(w)) => {
+                (i.state, i.why, i.start) = ("none", w, !bases.is_empty() && *m != "equity");
+                if i.start && *tf != "funding" { (i.file, i.step) = (file(v, m, b, tf).unwrap_or_default(), secs(tf).unwrap_or(0.0)) }      // both are known: the job was made from the same lists
+            }
         }
         i
     }))
 }
 
-/// Continues stale files and those with an incomplete last bar (the judged ones) from the exchange, then asks it for the bars missing in between. Returns = why some were not received. Old bars whose values changed are named — earlier results measured on that data change.
+/// Makes the files that are missing for a symbol asked for by name, continues stale files and those with an incomplete last bar (the judged ones) from the exchange, then asks it for the bars missing in between. Returns = why some were not received. Old bars whose values changed are named — earlier results measured on that data change.
 pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::Duration, now: f64) -> Vec<String> {
-    let old: std::collections::BTreeMap<&str, (f64, bool)> = l.iter().filter(|i| i.judged && (["stale", "holes"].contains(&i.state) || i.cut)).map(|i| (i.file.as_str(), (i.step, i.state == "stale" || i.cut))).collect();
+    let old: std::collections::BTreeMap<&str, (f64, bool, bool)> = l.iter().filter(|i| i.start || i.judged && (["stale", "holes"].contains(&i.state) || i.cut)).map(|i| (i.file.as_str(), (i.step, i.state != "holes" || i.cut, i.start))).collect();
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
     let ask = |f: &str, step: f64| -> Res<()> {
         let new = unasked(data, f, &raw(&data.join(f), step, now)?)?;
@@ -306,7 +309,7 @@ pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::
         k.sort_unstable();
         at_ops::replace(&data.join(HOLES), &serde_json::to_string(&all).map_err(|e| e.to_string())?)
     };
-    old.into_iter().filter_map(|(f, (step, ext))| match if f.starts_with(COPY) { Err("stocks come from the copy of the quote store, which the running service makes once a day — not fetched here".into()) } else { if ext { src.file(f) } else { Ok(vec![]) }.and_then(|x| if step > 0.0 { ask(f, step).map(|_| x) } else { Ok(x) }) } {
+    old.into_iter().filter_map(|(f, (step, ext, start))| match if f.starts_with(COPY) { Err("stocks come from the copy of the quote store, which the running service makes once a day — not fetched here".into()) } else { if start { println!("starting {f}, from the first bar the exchange has (up to a few minutes)"); src.start(f).map(|_| vec![]) } else if ext { src.file(f) } else { Ok(vec![]) }.and_then(|x| if step > 0.0 { ask(f, step).map(|_| x) } else { Ok(x) }) } {
         Err(e) => Some(format!("{f}: {e}")),
         Ok(_) if !ext => None,
         Ok(x) => { println!("fetched {f}{}", x.first().map_or(String::new(), |t| format!(" · ⚠️ {} stored bars differed from the exchange and were replaced (the first {})", x.len(), iso_naive(t * 1000)))); None }

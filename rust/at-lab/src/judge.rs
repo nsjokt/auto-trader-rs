@@ -258,8 +258,10 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
 }
 
 /// Reads the settlement results of every enabled operating strategy. An error when even one is missing or empty — the correlation with a missing strategy is not written as 'low'.
+/// Without the folder nothing was ever settled in this copy (a fresh download): no strategy to compare with, and the correlation is unknown.
 /// own = the candidate: a strategy file already on paper is not compared with itself.
 fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec<Op>> {
+    if !dir.try_exists().map_err(|e| format!("{}: {e}", dir.display()))? { return Ok(vec![]) }
     let (mut coins, stocks) = strategies(cfg)?;
     coins.retain(|s| *s != own);
     let read = |f: String| -> Res<Value> { let p = dir.join(f); serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display())) };

@@ -98,6 +98,22 @@ fn every_defect_fails_wherever_it_is() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
+/// Only a symbol asked for by name gets a new file: looking at everything downloads nothing.
+#[test]
+fn a_new_file_only_for_a_symbol_asked_for() {
+    let d = dir("new");
+    write(d.join("ohlcv/BTCUSDT_1d.parquet"), &bars(9, DAY, NOW));
+    let start = |coins: &str| look(&d, "binance", "", coins, "1d").into_iter().filter(|i| i.start).map(|i| i.file).collect::<Vec<_>>();
+    assert_eq!(start(""), Vec::<String>::new());
+    assert_eq!(start("BTC,NEW"), ["ohlcv/NEWUSDT_1d.parquet", "futures/BTCUSDT_1d_fut.parquet", "futures/NEWUSDT_1d_fut.parquet", "futures/BTCUSDT_funding_full.parquet", "futures/NEWUSDT_funding_full.parquet"]);
+    let all = bars(9, DAY, NOW);
+    let net = |u: &str| { let q = |k: &str| -> f64 { u.split(['?', '&']).find_map(|x| x.strip_prefix(&format!("{k}="))).unwrap().parse::<f64>().unwrap() / 1000.0 };
+        Ok((200, serde_json::Value::from(all.iter().filter(|b| b.0 >= q("startTime") && b.0 <= q("endTime")).map(|b| serde_json::json!([(b.0 * 1000.0) as i64, "10", "11", "9", "10", "1", 0, "1", 1, "1", "1"])).collect::<Vec<_>>()).to_string())) };
+    assert_eq!(at_lab::data::fetch(&d, &look(&d, "binance", "spot", "NEW", "1d"), &net, std::time::Duration::ZERO, NOW), Vec::<String>::new());
+    assert_eq!(load(&d, ("binance", "spot", "NEW"), "1d", "", NOW).unwrap().sig.t.len(), 9);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// A missing bar is the exchange's or ours: until it was asked the cell stops, what it has is stored, what it does not have is written down.
 #[test]
 fn the_exchange_is_asked_about_every_hole() {

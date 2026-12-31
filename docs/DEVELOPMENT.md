@@ -66,6 +66,7 @@ One file in `strategies/` is one strategy. The file is the registration: no list
 mkdir -p strategies/private && cp my_rule.pine strategies/private/     # put in (strategies/ itself is public)
 (cd rust && cargo build --release -p at-lab)
 rust/target/release/at-lab plugins                                     # every file and what is known about it; exit code 1 if one is refused
+rust/target/release/at-lab data --fetch --venues binance,upbit --markets spot --targets BTC,ETH --tfs 1d      # the bars, from the first one the exchange has
 rust/target/release/at-lab my_rule --venues binance --markets spot --targets BTC,ETH --tfs 1d
 rust/target/release/at-lab judge my_rule --venues binance,upbit --markets spot --targets BTC --tfs 1d
 rm strategies/private/my_rule.pine                                     # take out, then build again
@@ -93,6 +94,7 @@ Two rules keep luck from looking like skill:
 - **Two numbers to read beside the verdict**, no part of it: how sure the result is better than the luckiest of that many tries (deflated Sharpe ratio, 95% is the usual bar), and how often the best parameter set of one half of the time is among the worse ones in the other (probability of backtest overfitting, 50% = coin toss).
 - **A bundle (`BTC+ETH+SOL`) has a purse for each symbol.** The table below the cells shows the same trades out of one capital, with equal shares and with equal swings. It is for reading: the verdict keeps the purses.
 - **Bars are checked before they are used.** A cell stops at times out of order, odd values, a step of 2 to 1 or more between two bars (a new unit, or another coin's data), and a missing bar nobody asked the exchange about. `at-lab data --fetch` asks: what the exchange has is stored, what it does not have either is written to `data/holes.json`, and the table then says how many are missing.
+- **In a fresh download no verdict says pass:** without a settlement (`results/settlement`) the correlation with the running strategies is unknown, and unknown is no pass.
 - **On the web:** every verdict also goes to `reports/judge/` and is shown under Tests, check by check. The screen only reads.
 - **Every try counts.** Each parameter set, symbol group, interval and market ever measured for an idea makes the placebo limit stricter. The book is `results/lab/trials.jsonl`; do not delete it. `dip`, `dip2` and `dip_v2` are the same idea, so name a changed version that way.
 

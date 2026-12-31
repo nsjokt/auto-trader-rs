@@ -113,5 +113,7 @@ it('(fixer) while the Pine list is loading it is not "No results"·"No watches" 
   expect(wait).not.toMatch(/No results|No watches/);
   const qc = new QueryClient();
   qc.setQueryData(['pine'], { results: [], watch: [], alert_log: [] });
-  expect(pine(qc)).toMatch(/No results[\s\S]*No watches/);
+  expect(pine(qc)).not.toMatch(/My Pine strategies|Alert watch/);      // records of tools that are gone: without a record there is nothing to show
+  qc.setQueryData(['pine'], { results: [], watch: [], alert_log: [{ at: '2026-12-20T00:00:00+00:00', lines: ['x'] }] });
+  expect(pine(qc)).toMatch(/Alert watch/);
 });

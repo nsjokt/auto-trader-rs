@@ -12,7 +12,7 @@
 //!     --targets: a comma = another cell, + = the symbols of one cell · --no-common = each cell uses all its own data instead of the common period · --trades = one line per trade
 //!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data folder] [--workers N] [--root repository]
 //!     Before measuring, looks at the bar and funding files the cells will read: end time · missing bars · bad values. Exit code 1 when one is stale, missing or faulty.
-//!     --fetch = continues stale files from the exchange, asks it for the bars missing in between (what it does not have either is written to data/holes.json) and looks again. A cell stops at a hole nobody asked about. When an overlapping bar differs from the exchange's value it says so and replaces it
+//!     --fetch = gets the files that are missing for the symbols named in --targets, continues stale files from the exchange, asks it for the bars missing in between (what it does not have either is written to data/holes.json) and looks again. A cell stops at a hole nobody asked about. When an overlapping bar differs from the exchange's value it says so and replaces it
 //!     Without chosen symbols, faults count in every file, but stale and missing only for BTC, ETH and SOL (files that stopped with a delisting are among them). The inputs for replaying operating strategies (copy of the quote store, 1m bars) are checked by at-ops settle
 //!   at-lab pine-survey <source folder> --bars bar folder --out table.csv [--gt TV results.json] [--only text] [--workers N] [--root repository]
 //!     A table of Pine files converted, built and run one by one. With TV results the net profit is compared (within 2 % or 1.0).
@@ -134,6 +134,7 @@ fn go() -> Res<(String, i32)> {
         let coins: Vec<String> = list("--targets").iter().flat_map(|t| t.split('+')).map(|x| x.trim().to_uppercase()).collect();
         let (data, bases) = (f.get("--data").map_or(root.join("data"), PathBuf::from), [&list("--venues")[..], &list("--markets"), &coins, &list("--tfs")]);
         let look = || at_lab::data::check(&data, bases, num("--workers", cores)?, now);
+        if fetch_data { for d in ["ohlcv", "futures"] { std::fs::create_dir_all(data.join(d)).map_err(|e| format!("{}: {e}", data.display()))? } }
         let mut l = look()?;
         if fetch_data {
             let bad = at_lab::data::fetch(&data, &l, &at_jobs::web::get, std::time::Duration::from_millis(250), now);
@@ -169,6 +170,7 @@ fn go() -> Res<(String, i32)> {
     matrix::save(&out, &a, &rows)?;
     if let Some(p) = f.get("--trades") { at_ops::replace(&PathBuf::from(p), &matrix::trades_csv(&rows))? }
     for r in rows.iter().filter(|r| r.pass).take(10) { println!("pass {} {}", r.at.join("/"), r.set) }
+    for r in rows.iter().filter(|r| r.state == matrix::State::Missing).take(10) { println!("no data {} {}: {}", r.at.join("/"), r.set, r.why) }
     for r in rows.iter().filter(|r| r.state == matrix::State::Failed).take(10) { println!("failed {} {}: {}", r.at.join("/"), r.set, r.why) }
     let line = format!("{} · {:.1} s → {}", matrix::counts(&rows), t0.elapsed().as_secs_f64(), out.display());
     if rows.iter().any(|r| r.state == matrix::State::Failed) || !rows.iter().any(|r| r.state == matrix::State::Ran) { return Err(line) }

@@ -218,15 +218,15 @@ impl Src<'_> {
     /// Returns the stored bars that differed from the exchange and were changed (times in ms; the last bar is left out because it used to be stored unfinished). Unfinished bars had once been frozen in when collected (11-22, 461 bars of OKX).
     pub fn file(&self, f: &str) -> Res<Vec<i64>> {
         let (p, stem) = (self.data.join(f), f.strip_suffix(".parquet").ok_or_else(|| format!("{f}: not a bar file"))?);
-        if !p.exists() { return Err(format!("{f}: a file that does not exist is not extended")) }
         let x: Vec<&str> = stem.split(['/', '_']).collect();
         let base = |s: &'_ str| s.strip_suffix("USDT").filter(|b| !b.is_empty()).map(String::from).ok_or_else(|| format!("{f}: unknown symbol"));
         match x[..] {
             ["futures", "OKX", s, "funding"] => return self.okx_funding(&base(s)?).map(|_| vec![]),
             ["futures", "BYBIT", s, "funding"] => return self.bybit_funding(&p, &base(s)?).map(|_| vec![]),
-            ["futures", s, "funding", "full"] => return self.funding(&p, &base(s)?, 0).and_then(|_| self.paid(&p)).map(|_| vec![]),
+            ["futures", s, "funding", "full"] => return self.funding(&p, &base(s)?, self.now / DAY).and_then(|_| self.paid(&p)).map(|_| vec![]),
             _ => {}
         }
+        if !p.exists() { return Err(format!("{f}: a file that does not exist is not extended")) }
         let (step, get) = self.source(f)?;
         let shut = self.now.div_euclid(step) * step;
         let old = ohlc(&p)?;
@@ -238,6 +238,25 @@ impl Src<'_> {
         let new: BTreeMap<i64, [f64; 4]> = ohlc(&p)?.into_iter().collect();
         if new.len() < old.len() { return Err(format!("{f}: fewer bars after the fetch {} → {}", old.len(), new.len())) }
         Ok(old.into_iter().filter(|(t, x)| Some(*t) != last && new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect())
+    }
+
+    /// A file that is not there yet, from the first bar the exchange has. Read backwards, an empty page (200) in the middle looks like the beginning → what lies before the oldest bar is asked for once more.
+    pub fn start(&self, f: &str) -> Res<()> {
+        let p = self.data.join(f);
+        if p.exists() { return Ok(()) }      // the funding of Binance may have come with that of another exchange
+        if f.contains("_funding") {
+            // before the history of another exchange begins, that of Binance is read
+            let all = format!("futures/{}_funding_full.parquet", f.trim_end_matches("_funding_full.parquet").trim_end_matches("_funding.parquet").rsplit(['/', '_']).next().unwrap_or_default());
+            if all != f && !self.data.join(&all).exists() { self.file(&all)?; }
+            return self.file(f).map(|_| ())
+        }
+        let (step, get) = self.source(f)?;
+        let shut = self.now.div_euclid(step) * step;
+        let mut r = get(0, shut)?;
+        r.only(|t| t < shut);
+        let first = *r.t.iter().min().ok_or_else(|| format!("{f}: the exchange has no bars of it"))?;
+        if let Some(t) = get(0, first)?.t.iter().min() { return Err(format!("{f}: the answer stopped at {}, but there are bars from {} — nothing stored, try again", stamp(first), stamp(*t))) }
+        merge(&p, "open_time", &r, false).map(|_| ())
     }
 
     /// Asks the exchange for the bars missing in a file. holes = (first missing bar, the next one there), ms, in order. What it has is stored; returned are the spans it does not have either.

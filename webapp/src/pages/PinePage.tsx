@@ -19,13 +19,14 @@ export default function PinePage() {
   return (
     <div className="page" style={{ padding: 12 }}>
       <Verdicts />
-      <div className="panel" style={{ marginTop: 10 }}>
+      {/* both are records of tools that are gone (2026-12-26): a copy without such records does not show them */}
+      {(wait || rows.length > 0) && <div className="panel" style={{ marginTop: 10 }}>
         <b>{t('My Pine strategies')}</b>
         <div className="muted" style={{ marginTop: 4 }}>
           {t('Run = in the archive branch')} <code>archive/python-20261226</code> {t('the command')} <code>scripts/pine_run.py {t('file.pine')} --coin BTC</code> · {t('supported = market entries and exits only (limit, stop, pyramiding and partial exits are refused)')} ·
           {t('fills = the same path as ops paper (market order right after bar close, fee, slippage, funding) · sizing = fixed amount (differs from live)')}
         </div>
-        {wait ?? (rows.length === 0 && <div className="muted" style={{ marginTop: 8 }}>{t('No results')}</div>)}
+        {wait}
         <div style={{ overflowX: 'auto' }}><table className="trades" style={{ marginTop: 8, width: '100%' }}>
           <tbody>{rows.map(r => (
             <tr key={r.script + r.tag} className={r.script === script && r.tag === tag ? 'on' : ''}>
@@ -34,17 +35,16 @@ export default function PinePage() {
               <td style={{ textAlign: 'right' }} className={pnlClass(r.pnl_usd)}>{r.pnl_usd == null ? '' : usd(r.pnl_usd)}</td>
               <td className="muted" style={{ whiteSpace: 'nowrap' }}>{r.made_at ? kstFull(r.made_at) : ''}</td></tr>))}</tbody>
         </table></div>
-      </div>
-      <div className="panel" style={{ marginTop: 10 }}>
+      </div>}
+      {((list.data?.watch ?? []).length > 0 || (list.data?.alert_log ?? []).length > 0) && <div className="panel" style={{ marginTop: 10 }}>
         <b>{t('Alert watch')}</b>
         <div className="muted" style={{ marginTop: 4 }}>
           {t('Turned off on 2026-12-26. Below is the past record')}
         </div>
-        {wait ?? ((list.data?.watch ?? []).length === 0 ? <div className="muted" style={{ marginTop: 6 }}>{t('No watches')}</div> :
-          <div style={{ marginTop: 6 }}>{list.data!.watch.map(w => <div key={w.script + w.coin + w.interval + w.market}>{w.script} · {w.coin} {w.interval} {w.market === 'perp' ? t('perpetual') : t('spot')}</div>)}</div>)}
+        <div style={{ marginTop: 6 }}>{(list.data?.watch ?? []).map(w => <div key={w.script + w.coin + w.interval + w.market}>{w.script} · {w.coin} {w.interval} {w.market === 'perp' ? t('perpetual') : t('spot')}</div>)}</div>
         {(list.data?.alert_log ?? []).map((a, i) => (
           <div key={i} className="muted" style={{ marginTop: 4, fontSize: 12 }}>{kstFull(a.at)} {a.lines.join(' / ')}</div>))}
-      </div>
+      </div>}
       {script && tag && !d && <div className={`panel ${one.isError ? 'down' : 'muted'}`} style={{ marginTop: 10 }}>{one.isError ? t('Could not read this result — {why}', { why: (one.error as Error).message }) : t('Loading result…')}</div>}
       {d && (
         <div className="panel" style={{ marginTop: 10 }}>

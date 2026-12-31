@@ -33,7 +33,7 @@ Write down when to buy and when to sell, in any language. What comes out is a sc
 |---|---|
 | 1. Write | A file `<name>.idea.md` in the folder `strategies`: a name, the market, the bar length, and your rule in a few sentences |
 | 2. Turn into code | `at-lab write <name>`: a language model writes a Pine script, once. What it had to decide by itself stands in the comments at the top. Read it and change it like any other script |
-| 3. Try to break it | `at-lab judge <name> …`: higher costs, entry one bar late, the last two years alone, the best trades taken out, the same trades at random times, a look into the future. Every try for the same idea is counted and makes the limit stricter. The last year of prices stays closed until all else has passed, and is opened once |
+| 3. Try to break it | `at-lab data --fetch …` gets the prices, `at-lab judge <name> …` tests: higher costs, entry one bar late, the last two years alone, the best trades taken out, the same trades at random times, a look into the future. Every try for the same idea is counted and makes the limit stricter. The last year of prices stays closed until all else has passed, and is opened once |
 | 4. Trade on paper | Only after you switch it on. The program that trades it is the one it was tested with, and its paper trades are compared with a replay |
 
 Expect most ideas to fail step 3. That is what it is for: writing strategies has become easy, and with it finding ones that only look good by chance. A pass means "not refuted", not "makes money", and the model may have learned from the very years the test covers.
