@@ -5,7 +5,7 @@
 
 ## 1. At a glance
 
-auto_trader paper-trades crypto and US stocks. Everything is Rust; only the web UI is TypeScript (React). Nine Docker services run as one stack. Korean stocks are collected and shown on the chart; no engine trades them. There is no code path that sends an order to a real exchange.
+auto_trader is built to trade any market on paper: crypto and stocks of any country, each market one file behind the same interface (`rust/at-data/src/venue.rs`). Today it trades crypto and US stocks. Everything is Rust; only the web UI is TypeScript (React). Nine Docker services run as one stack. Korean stocks are collected and shown on the chart; no engine trades them. There is no code path that sends an order to a real exchange.
 
 This public copy carries the frame and one example strategy, the trend satellite (`directional`), plus the manual paper order. The operating repository adds more strategies the same way (section 5); they are not published.
 
@@ -160,6 +160,6 @@ Run a tool with no arguments to see its usage.
 
 ## 12. Good to know
 
-- Code comments are written in Korean. Headers that say "same as Python `…py`" record where the code was ported from. Python was deleted on 2026-12-26; today the reference is `tests/golden/` and the trade-by-trade settlement diff.
+- Headers that say "same as Python `…py`" record where the code was ported from. Python was deleted on 2026-12-26; today the reference is `tests/golden/` and the trade-by-trade settlement diff.
 
 - Documents dated before 2026-12-28 are in Korean and are kept as a record.

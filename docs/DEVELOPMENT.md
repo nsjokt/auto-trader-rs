@@ -220,7 +220,7 @@ What the comparison already forgives, so the gate does not fail on data alone (2
 
 ## 7. Documentation rules
 
-- **Language**: new documents are written in English. Documents dated before 2026-12-28 are in Korean and stay as a record. Code comments are in Korean.
+- **Language**: new documents are written in English. Documents dated before 2026-12-28 are in Korean and stay as a record. Code comments are in English.
 - **Names**: `docs/YYYY-MM-DD-topic.md`. Suffixes carry meaning: `-design` (a design), `-plan` (steps), `-prereg` (criteria written before seeing results), `-result` / `-verdict` (what was measured and decided), `-review` (an independent review), `-audit`.
 - **A design document** says: the problem, the decision, what was rejected and why, how it will be verified, what is left out. When the code lands, the document's first lines say so.
 - **Register it**: every design and plan is listed in `docs/README.md`. CI fails if one is missing or if a path quoted in the main documents does not exist (`.github/docs-check.sh`).

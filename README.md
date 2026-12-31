@@ -1,6 +1,17 @@
-# auto_trader
+# auto_trader — automated trading for any market, on paper
 
-An automated trading program for crypto and US stocks, built by one individual in Korea for personal use. Everything is written in Rust (the web UI is TypeScript) and runs in Docker.
+One program meant for every market: crypto and stocks, Korea, the US and other countries. Every market plugs in the same way, as one file that answers the same questions (trading calendar, currency, time zone, price source). Everything is written in Rust (the web UI is TypeScript) and runs in Docker. Built by one individual for personal use.
+
+> **Trading with real money has not been tested yet.** Everything so far is paper trading: real prices, simulated orders. The program cannot send an order to a real exchange.
+
+Where it stands today:
+
+| Market | Prices and charts | Testing a strategy | Paper trading |
+|---|---|---|---|
+| Crypto (Binance, OKX, Upbit) | yes | yes | yes — what is published here trades on Binance |
+| US stocks | daily bars | not yet | yes, but its strategies are not published |
+| Korean stocks (KOSPI) | daily bars | not yet | not yet |
+| Another country or exchange | [one file to add](docs/DEVELOPMENT.md) | — | — |
 
 ![Home — is everything OK, how much was made, what it is doing now](docs/img/home.png)
 
@@ -8,7 +19,6 @@ An automated trading program for crypto and US stocks, built by one individual i
 
 Both pictures are the demo below, a minute after its first start: nothing bought, because the price is under its average.
 
-- **Paper trading only.** There is no code path that sends an order to a real exchange.
 - **One example strategy.** This repository carries the frame and one basic strategy — the trend satellite (`directional`: hold spot while the close is above a moving average) — plus manual paper orders from the screen.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
 
@@ -64,10 +74,10 @@ The stack file of the operating copy (nine services) is not published; `compose.
 | `docs/DEVELOPMENT.md` | Commands, where to change what, the change procedure |
 | `docs/README.md` | Documentation index |
 
-Many code comments are still in Korean; the move to English is in progress.
+Design documents from before 2026-12-28 are in Korean. Everything else is in English; the screens can be switched to Korean.
 
 ## Notices
-- Built by one person for their own use. Running a crypto trading bot with other people's money may fall under Virtual Asset Service Provider (VASP) regulation in South Korea. Past performance does not guarantee future results.
+- Built by one person for their own use. Running a crypto trading bot with other people's money may fall under Virtual Asset Service Provider (VASP) regulation in South Korea. Past performance does not guarantee future results, and paper results do not show how real orders would fill.
 - This is not investment advice. Users are responsible for their own losses (`LICENSE` = MIT, no warranty).
 - Market data and the ledger (most of `data/`) are not in the repository. Tests that need data do not run without it (`.github/ci-rust.sh` filters them out).
 - Report security problems through GitHub's private vulnerability reporting, not a public issue.
