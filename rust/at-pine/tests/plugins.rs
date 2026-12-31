@@ -26,6 +26,26 @@ fn good(name: &str) -> String { head(name) + BODY }
 fn ind(more: &str) -> String { format!("//@version=6\n// name: x\n// what: a test\n// market: perp\n// interval: 4h\n{more}\nindicator('t')\nplot(ta.rsi(close, 14), 'RSI')\n") }
 fn names(l: &[Entry]) -> Vec<(&str, bool)> { l.iter().map(|x| (x.file.as_str(), x.why.is_empty())).collect() }
 
+/// A Python file goes the way of a Pine file; the comment sign is Python's.
+#[test]
+fn a_python_file_is_a_strategy_file() {
+    let d = Dir::new("python");
+    let py = |body: &str| format!("# name: x\n# what: a test\n# market: spot\n# interval: 1d\n\n{body}\n");
+    d.put("x.py", py("if close > open:\n    strategy.entry('L', strategy.long)\nelse:\n    strategy.close('L')"));
+    let l = d.with(true, "rustc");
+    assert_eq!(names(&l), [("x.py", true)], "{:?}", l[0].why);
+    assert!(l[0].strategy && l[0].paper.is_empty() && d.list().contains("mod p_x;") && d.list().contains("file: \"x.py\""), "{}", d.list());
+    for (body, want) in [("import pandas", "line 6: import pandas"), ("x = request.security('SPY', '1D', close)", "line 6: names the symbol \"SPY\""), ("x = 'BINANCE:BTCUSDT'  # any", "line 6: names the symbol"), ("indicator('t')\nplot(close, 'c')", "line 1: this is an indicator()")] {
+        d.put("x.py", py(body));
+        let l = d.go();
+        assert!(l[0].why.iter().any(|w| w.contains(want)), "{body}: {:?}", l[0].why);
+    }
+    // one name, one strategy — whatever the language
+    d.put("x.py", py("strategy.close('L')"));
+    d.put("x.pine", good("x"));
+    assert!(d.go().iter().all(|x| x.why.iter().any(|w| w.contains("another file of the same name"))));
+}
+
 /// A file for stocks can be tested, but no engine trades one.
 #[test]
 fn a_file_for_stocks_is_for_tests_only() {
@@ -169,7 +189,7 @@ fn the_header_is_the_comment_block_at_the_top() {
 
 #[test]
 fn symbols_written_in_a_file_are_found() {
-    let lines = |s: &str| symbols(&format!("//@version=6\nstrategy('t')\n{s}\n")).iter().map(|f| f.line).collect::<Vec<_>>();
+    let lines = |s: &str| symbols("x.pine", &format!("//@version=6\nstrategy('t')\n{s}\n")).iter().map(|f| f.line).collect::<Vec<_>>();
     for s in ["x = request.security('SPY', '1D', close)", "x = request.security(symbol = \"SPY\", timeframe = '1D', expression = close)", "x = request.security(true ? 'SPY' : syminfo.tickerid, '1D', close)", "s = input.symbol('SPY')", "s = input.symbol(title = 'Pair', defval = 'SPY')",
               "s = 'BINANCE:BTCUSDT'", "s = 'ETHUSD'", "if syminfo.ticker == 'SOLUSDT.P'", "s = 'KRX:005930'"] { assert_eq!(lines(s), [3], "{s}") }
     for s in ["x = request.security(syminfo.tickerid, '1D', close)", "x = request.security('', '1D', close)", "s = input.symbol('', 'SPY')", "plot(close, 'RSI')", "plot(close, 'TP:2')", "s = 'USD'", "s = str.format_time(time, 'yyyy-MM-dd HH:mm')", "// BINANCE:BTCUSDT", "s = input.string('EMA', 'Type')", "x = f('SPY')"] { assert_eq!(lines(s), [0; 0], "{s}") }

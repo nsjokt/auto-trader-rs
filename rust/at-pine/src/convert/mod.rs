@@ -1,10 +1,11 @@
-//! Converter Pine v5, v6 → Rust. Source → tokens (lex) → tree (parse) → statements with types, state, reads and writes (lower) → code of only what reaches a decision (emit).
+//! Converter Pine v5, v6 or Python → Rust. Source → tokens (lex) → tree (parse; python for a .py file, the same tree) → statements with types, state, reads and writes (lower) → code of only what reaches a decision (emit).
 //! Decision = strategy.* orders and the values of plot, plotshape, plotchar, alertcondition. Drawings, tables and texts that do not reach one are dropped and listed.
 //! Unknown names, syntax or arguments, and a dropped value that flows into a decision, are refused with line number and reason.
 mod emit;
 mod lex;
 mod lower;
 mod parse;
+mod python;
 mod table;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,11 +36,18 @@ pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
     let l = lower::lower(tree, version).map_err(|e| vec![e])?;
     emit::emit(l, origin)
 }
+pub fn is_python(file: &str) -> bool { file.ends_with(".py") }
+/// The same for a file of the plug-in folder: its name says which language it is in.
+pub fn convert_file(file: &str, src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
+    if !is_python(file) { return convert(src, origin) }
+    let tree = python::lex(src).and_then(python::parse).map_err(|e| vec![e])?;
+    emit::emit(lower::lower(tree, 6).map_err(|e| vec![e])?, origin)
+}
 /// Symbols the text names, one Fail each: a text in the symbol place of `request.*(…)` or `input.symbol(…)`, or one shaped like a ticker ("EXCHANGE:SYMBOL", "ABCUSDT").
 /// It does not see a symbol put together while running or passed through a variable — a symbol asked for that way stops the run, because only the chart's own bars are given.
-pub fn symbols(src: &str) -> Vec<Fail> {
+pub fn symbols(file: &str, src: &str) -> Vec<Fail> {
     use lex::T;
-    let Ok((_, t)) = lex::lex(src) else { return vec![] };      // convert refuses the same text and says why
+    let Ok(t) = (if is_python(file) { python::lex(src) } else { lex::lex(src).map(|x| x.1) }) else { return vec![] };      // convert refuses the same text and says why
     let word = |k: Option<usize>| match k.and_then(|k| t.get(k)).map(|x| &x.t) { Some(T::Name(n)) => n.as_str(), _ => "" };
     let (mut open, mut out): (Vec<(String, usize, &str)>, Vec<Fail>) = (vec![], vec![]);      // the brackets we stand in: called name, argument number, argument name
     for (i, x) in t.iter().enumerate() {

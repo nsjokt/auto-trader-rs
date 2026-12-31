@@ -34,5 +34,5 @@ fn candidates(private: bool, out: &Path) -> Result<(), String> {
     std::fs::write(out.join("candidates.rs"), format!("/// Names of the candidates written in Rust (rust/at-lab/src/candidates).\npub const CANDIDATES: &[&str] = &{names:?};\n")).map_err(|e| e.to_string())
 }
 fn convert(f: &Path) -> i32 {
-    match std::fs::read_to_string(f) { Ok(s) => i32::from(at_pine::convert::convert(&s, "").is_err()), Err(e) => { eprintln!("{}: {e}", f.display()); 2 } }
+    match std::fs::read_to_string(f) { Ok(s) => i32::from(at_pine::convert::convert_file(&f.to_string_lossy(), &s, "").is_err()), Err(e) => { eprintln!("{}: {e}", f.display()); 2 } }
 }

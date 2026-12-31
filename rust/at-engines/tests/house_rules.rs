@@ -22,7 +22,7 @@ fn strategies() -> Vec<(String, String)> {
 }
 /// Strategy files put into strategies/ (M107 step 4) — private/ too. No folder = none.
 fn plugins() -> Vec<(String, String)> {
-    at_pine::plugins::files(&root().join("strategies"), true).unwrap().into_iter().filter(|f| at_pine::plugins::is_pine(&f.0)).map(|(n, p)| (n, String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).into_owned())).collect()      // an unreadable file is refused by the build
+    at_pine::plugins::files(&root().join("strategies"), true).unwrap().into_iter().filter(|f| at_pine::plugins::is_script(&f.0)).map(|(n, p)| (n, String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).into_owned())).collect()      // an unreadable file is refused by the build
 }
 fn symbols(v: &Value, out: &mut BTreeSet<String>) {
     match v {
@@ -49,9 +49,10 @@ fn no_symbol_in_strategy_code() {
     let mut l = strategies();
     l.extend(plugins());      // the build refuses only what looks like a symbol or stands in a symbol's place; here also a bare "BTC"
     let named = |n: &str, t: &str| t.lines().enumerate().flat_map(|(i, l)| {
-        let l = l.split("//").next().unwrap();
-        s.iter().filter(|x| l.contains(&format!("\"{x}\"")) || n.ends_with(".pine") && l.contains(&format!("'{x}'"))).map(|x| format!("{n}:{} {x}", i + 1)).collect::<Vec<_>>()
+        let l = l.split(if n.ends_with(".py") { "#" } else { "//" }).next().unwrap();
+        s.iter().filter(|x| l.contains(&format!("\"{x}\"")) || (n.ends_with(".pine") || n.ends_with(".py")) && l.contains(&format!("'{x}'"))).map(|x| format!("{n}:{} {x}", i + 1)).collect::<Vec<_>>()
     }).collect::<Vec<_>>();
+    assert_eq!(named("a.py", "x = 'BTC'\n# 'BTC'\ny = \"ETH\""), ["a.py:1 BTC", "a.py:3 ETH"]);
     assert_eq!(named("a.pine", "x = 'BTC'\n// 'BTC'\ny = \"ETH\""), ["a.pine:1 BTC", "a.pine:3 ETH"]);
     let bad: Vec<String> = l.iter().flat_map(|(n, t)| named(n, t)).collect();
     assert!(bad.is_empty(), "a symbol in strategy code — move it to the config: {bad:?}");

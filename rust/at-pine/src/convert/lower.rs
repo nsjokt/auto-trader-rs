@@ -73,7 +73,7 @@ const DRAWN: &str = "the value of a dropped drawing, color or alert is used in t
 const STRATEGY: [&str; 33] = ["title", "shorttitle", "overlay", "format", "precision", "scale", "pyramiding", "calc_on_order_fills", "calc_on_every_tick", "max_bars_back", "backtest_fill_limits_assumption", "default_qty_type", "default_qty_value", "initial_capital", "currency", "slippage", "commission_type", "commission_value", "process_orders_on_close", "close_entries_rule", "margin_long", "margin_short", "explicit_plot_zorder", "max_lines_count", "max_labels_count", "max_boxes_count", "calc_bars_count", "risk_free_rate", "use_bar_magnifier", "fill_orders_on_standard_ohlc", "max_polylines_count", "dynamic_requests", "behind_chart"];
 
 // ── Walking the tree ──
-fn each<'a>(b: &'a [St], f: &mut dyn FnMut(&'a X), s: &mut dyn FnMut(&'a St)) {
+pub fn each<'a>(b: &'a [St], f: &mut dyn FnMut(&'a X), s: &mut dyn FnMut(&'a St)) {
     for t in b {
         s(t);
         let mut x = |e: &'a X, s: &mut dyn FnMut(&'a St)| inside(e, f, s);
@@ -827,7 +827,7 @@ impl Low {
             let ph = format!("{{{n}}}");
             let c = num(x);
             if lift { pre += &format!("let a{i}_ = {c}; "); code = code.replace(&ph, &format!("a{i}_")) }
-            else if code.contains(&format!("{ph}.")) || code.contains(&format!("{ph}).")) { code = code.replace(&ph, &if x.konst && x.ty.num() { format!("({c} as f64)") } else { bare(&c).to_string() }) }
+            else if code.contains(&format!("{ph}.")) || code.contains(&format!("{ph}).")) { code = code.replace(&ph, &if x.ty.num() && (x.konst || c.contains("(if ")) { format!("({c} as f64)") } else { bare(&c).to_string() }) }
             else { code = code.replace(&ph, &c) }
         }
         e.code = if lift { format!("{{ {pre}{code} }}") } else { code };

@@ -10,7 +10,8 @@ pub use at_engines::plugins::{refused, why};
 use at_engines::plugins::{find, words_why, Plugin, Words, BUILT, PRIVATE};
 use at_engines::spec::iso_day;
 use at_pine::play::Span;
-use at_pine::plugins::{files, hash, is_pine, IDEA, LLM};
+use at_pine::convert::is_python;
+use at_pine::plugins::{files, hash, is_script, IDEA, LLM};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -47,7 +48,7 @@ fn same(p: &Plugin, sec: &serde_json::Value, syms: &[(String, Sym)]) -> Res<(Str
         n += e.len();
         let (c, d) = differ(&e, &l, p.market == "spot", &s.sig.t);
         cut += c;
-        bad.extend(d.into_iter().map(|w| format!("{base} {w}")));
+        bad.extend(d.into_iter().map(|w| format!("{base}: {w}")));
     }
     let cut = format!(" · emergency stops {cut}{}", if on { "" } else { " (off)" });
     Ok(if bad.is_empty() { (format!("all {n} holdings the same{cut}"), true) } else { (format!("different {} (engine holdings {n}{cut}) — {}", bad.len(), bad.iter().take(3).cloned().collect::<Vec<_>>().join(" · ")), false) })
@@ -113,7 +114,7 @@ pub fn state(p: &Plugin, results: &Path) -> (String, String) {
 /// Files put in, edited or taken out after this program was built — the table would not be about the folder.
 pub fn moved(l: &[Plugin], words: &[Words], dir: &Path) -> Res<Vec<String>> {
     let mut have: BTreeMap<String, String> = BTreeMap::new();
-    for (f, p) in files(dir, PRIVATE)?.into_iter().filter(|f| is_pine(&f.0) || f.0.ends_with(LLM)) { have.insert(f, std::fs::read(&p).map_or(String::new(), |b| hash(&b))); }      // unreadable = the same empty hash the build gave it
+    for (f, p) in files(dir, PRIVATE)?.into_iter().filter(|f| is_script(&f.0) || f.0.ends_with(LLM)) { have.insert(f, std::fs::read(&p).map_or(String::new(), |b| hash(&b))); }      // unreadable = the same empty hash the build gave it
     let mut out: Vec<String> = l.iter().map(|p| (p.file, p.hash)).chain(words.iter().map(|w| (w.file, w.hash))).filter(|p| !p.0.is_empty()).filter_map(|(f, was)| match have.remove(f) { None => Some(format!("{f} taken out")), Some(h) if h != was => Some(format!("{f} edited")), _ => None }).collect();
     out.extend(have.into_keys().map(|f| format!("{f} put in")));
     Ok(out)
@@ -125,15 +126,15 @@ pub fn table(l: &[Plugin], words: &[Words], root: &Path) -> Res<(String, bool)> 
     let on = if words.is_empty() { serde_json::Value::Null } else { at_runtime::yaml::config(&root.join("config.yaml"))?["llm_ledgers"].clone() };
     let worded: Vec<(&Words, Vec<String>)> = words.iter().map(|w| (w, words_why(w))).collect();
     let mut out = "| file | form | market | interval | state | why | paper trading |\n|---|---|---|---|---|---|---|\n".to_string();
-    for (p, (s, w)) in &rows { out += &format!("| strategies/{} | {} | {} | {} | {s} | {} | {} |\n", p.file, if p.why.is_empty() { if p.strategy { "pine strategy()" } else { "pine indicator()" } } else { "pine" }, p.market, p.interval, w.replace(['|', '\n'], " "), if s == "refused" { "—".into() } else if p.paper.is_empty() { "yes".into() } else { format!("no — {}", p.paper.join(" · ").replace(['|', '\n'], " ")) }) }
+    for (p, (s, w)) in &rows { out += &format!("| strategies/{} | {} | {} | {} | {s} | {} | {} |\n", p.file, format!("{}{}", if is_python(p.file) { "python" } else { "pine" }, if !p.why.is_empty() { "" } else if p.strategy { " strategy()" } else { " indicator()" }), p.market, p.interval, w.replace(['|', '\n'], " "), if s == "refused" { "—".into() } else if p.paper.is_empty() { "yes".into() } else { format!("no — {}", p.paper.join(" · ").replace(['|', '\n'], " ")) }) }
     for (w, bad) in &worded {
         let state = if !bad.is_empty() { "refused" } else if on.as_array().is_some_and(|l| l.iter().any(|n| n == w.name)) { "switched on" } else { "ready" };
         out += &format!("| strategies/{} | instruction to the model | perp | 4h | {state} | {} | never — virtual ledger only |\n", w.file, bad.join(" / ").replace(['|', '\n'], " "));
     }
     let all = files(&dir, PRIVATE)?;
     for l in crate::idea::open(root, &all)? { out += &format!("{l}\n") }
-    let other: Vec<String> = all.into_iter().map(|f| f.0).filter(|f| !is_pine(f) && !f.ends_with(IDEA) && !f.ends_with(LLM)).collect();
-    if !other.is_empty() { out += &format!("not read (only .pine, .idea.md and .llm.md are): {}\n", other.join(" · ")) }
+    let other: Vec<String> = all.into_iter().map(|f| f.0).filter(|f| !is_script(f) && !f.ends_with(IDEA) && !f.ends_with(LLM)).collect();
+    if !other.is_empty() { out += &format!("not read (only .pine, .py, .idea.md and .llm.md are): {}\n", other.join(" · ")) }
     if !moved.is_empty() { out += &format!("files changed after this program was built — build it again: {}\n", moved.join(" · ")) }
     let n = |w: &str| rows.iter().filter(|r| r.1 .0.starts_with(w)).count();
     let refused = n("refused") + worded.iter().filter(|w| !w.1.is_empty()).count();

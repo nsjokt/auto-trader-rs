@@ -18,7 +18,7 @@ The four diagrams in this document (`docs/img/*.svg`) are plain hand-written SVG
 | Crate | What it does | Internal deps |
 |---|---|---|
 | `at-core` | Pure math: paper-fill slippage (`fill.rs`), the shared guard verdict (`guard.rs`), performance metrics (`perf.rs`) | none |
-| `at-pine` | Converter from Pine Script to Rust and the runtime its output uses | none |
+| `at-pine` | Converter from Pine Script and Python to Rust and the runtime its output uses | none |
 | `at-runtime` | The floor engines stand on: clock, replay driver, live loop, ledger, paper wallets (spot and perpetual), order states, risk limits, market-data reads, config reader | `at-core` |
 | `at-engines` | Strategies (decisions) and assembly: the registration table (`registry.rs`), config into engine specs (`spec.rs`, `boot.rs`), an engine picked by the spec's `strategy` through the table. `plugins.rs` = the strategy files of `strategies/`, converted at build time; `plugin.rs` = the one engine that trades them on paper once switched on | `at-core` `at-pine` `at-runtime` |
 | `at-bot` | The trading binary: `run` (live), `replay`, `spec` (build specs), `desk` (alerts and account watch) | `at-engines` `at-runtime` |
@@ -131,7 +131,7 @@ Times are Korea time. Each job runs as a child process, so one job dying does no
 |---|---|
 | `at-ops` | `gate` (all tests → settlement → trade-by-trade diff against the previous settlement) · `tests` · `settle` · `release` · `status` · `logs` · `screen` · `mutate` · `clock` · `drill` · `lock` · `tree` · `trades` · `watchdog` |
 | `at-lab` | Measures strategy candidates with costs and gives a verdict (`judge`). Pine import. LLM indicator registration check (`llm check`) |
-| `at-pine` | `convert` = Pine source → Rust |
+| `at-pine` | `convert` = Pine or Python source → Rust |
 
 Run a tool with no arguments to see its usage.
 

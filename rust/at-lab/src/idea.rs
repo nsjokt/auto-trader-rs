@@ -69,7 +69,7 @@ pub fn file(i: &Idea, pine: &str, notes: &[String], day: &str) -> String {
 /// Why the file could not be used: the same questions the build asks, apart from the compiler.
 pub fn check(src: &str) -> Result<Vec<String>, Vec<String>> {
     let mut bad: Vec<_> = header(src).err().unwrap_or_default();
-    bad.extend(symbols(src));
+    bad.extend(symbols("x.pine", src));
     let made = std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, || convert(src, "")).map_err(|e| e.to_string())?.join().map_err(|_| "the converter stopped".to_string()));
     let o = match made { Err(e) => return Err(vec![e]), Ok(Err(v)) => { bad.extend(v); None } Ok(Ok(o)) => Some(o) };
     let mut bad: Vec<String> = bad.iter().map(|f| f.to_string()).collect();

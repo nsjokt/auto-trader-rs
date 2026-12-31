@@ -1,6 +1,6 @@
 //! The plug-in folder `strategies/` (M107 step 4): one file = one strategy, and the file is the registration. at-engines' build.rs calls `build` here.
 //! A file that cannot be used never stops that build: it stays in the list as refused, with line numbers and reasons.
-use crate::convert::{convert, symbols, Fail, Out};
+use crate::convert::{convert_file, is_python, symbols, Fail, Out};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -38,12 +38,12 @@ pub fn test(names: &[&str], s: &str) -> Result<Test, String> {
 /// What a file says about itself. line = where `name` is written, pick_line = the first of long·short·exit·hold (else line).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Header { pub name: String, pub what: String, pub market: String, pub interval: String, pub pick: Pick, pub line: u32, pub pick_line: u32 }
-/// The header = the comment lines at the top, `key: value` each, up to the first blank line. `//@version` lines are not part of it.
+/// The header = the comment lines (`//`, in Python `#`) at the top, `key: value` each, up to the first blank line. `//@version` lines are not part of it.
 pub fn header(src: &str) -> Result<Header, Vec<Fail>> {
     let (mut got, mut bad): (BTreeMap<&str, (u32, &str)>, Vec<Fail>) = (BTreeMap::new(), vec![]);
     for (n, l) in src.lines().enumerate().map(|(i, l)| (i as u32 + 1, l.trim_start_matches('\u{feff}').trim())) {
-        if l.starts_with("//@") || matches!(l, "" | "//") && got.is_empty() && bad.is_empty() { continue }
-        let Some(l) = l.strip_prefix("//").map(str::trim).filter(|l| !l.is_empty()) else { break };
+        if l.starts_with("//@") || matches!(l, "" | "//" | "#") && got.is_empty() && bad.is_empty() { continue }
+        let Some(l) = l.strip_prefix("//").or(l.strip_prefix('#')).map(str::trim).filter(|l| !l.is_empty()) else { break };
         match l.split_once(':').map(|(k, v)| (k.trim(), v.trim())) {
             Some((k, _)) if !KEYS.contains(&k) => bad.push(Fail::new(n, format!("unknown header line {k:?} — known ones: {}. Other notes go below the empty line that ends the header", KEYS.join(" · ")))),
             Some((k, v)) if v.is_empty() || v.contains(char::is_control) => bad.push(Fail::new(n, format!("{k}: the value is empty or holds characters that are not text"))),
@@ -53,7 +53,7 @@ pub fn header(src: &str) -> Result<Header, Vec<Fail>> {
     }
     let text = |k: &str| got.get(k).map_or(String::new(), |x| x.1.to_string());
     let line = |k: &str| got.get(k).map(|x| x.0);
-    for k in &KEYS[..4] { if line(k).is_none() { bad.push(Fail::new(1, format!("the header has no {k} — add `// {k}: value` at the top"))) } }
+    for k in &KEYS[..4] { if line(k).is_none() { bad.push(Fail::new(1, format!("the header has no {k} — add the comment line `{k}: value` at the top"))) } }
     for (k, all) in [("market", &MARKETS[..]), ("interval", &INTERVALS)] { if let Some((n, v)) = got.get(k).filter(|x| !all.contains(&x.1)) { bad.push(Fail::new(*n, format!("{k}: {v:?} cannot be used — {}", all.join(" · ")))) } }
     if let (Some("equity"), Some((n, v))) = (got.get("market").map(|x| x.1), got.get("interval").filter(|x| x.1 != "1d")) { bad.push(Fail::new(*n, format!("interval: {v:?} cannot be used — stocks have daily bars only, 1d"))) }
     if let Some((n, v)) = got.get("name") { if !v.starts_with(|c: char| c.is_ascii_lowercase()) || !v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') || v.len() > 40 { bad.push(Fail::new(*n, format!("name: {v:?} — starts with a small letter; small letters, digits and _, at most 40"))) } }
@@ -121,7 +121,8 @@ pub fn files(dir: &Path, private: bool) -> Result<Vec<(String, PathBuf)>, String
     out.sort();
     Ok(out)
 }
-pub fn is_pine(file: &str) -> bool { file.ends_with(".pine") }
+/// A script: Pine or Python.
+pub fn is_script(file: &str) -> bool { file.ends_with(".pine") || is_python(file) }
 /// An instruction the model judges by (virtual ledger only) and a description it writes a script from.
 pub const LLM: &str = ".llm.md";
 pub const IDEA: &str = ".idea.md";
@@ -178,11 +179,11 @@ fn read(file: &str, path: &Path, probe: &[&OsStr], work: &Path) -> Entry {
     let src = match std::str::from_utf8(&b) { Ok(s) => s, Err(e) => { x.why = whole(b[..e.valid_up_to()].iter().filter(|c| **c == b'\n').count() as u32 + 1, "not UTF-8 text".into()); return x } };
     let mut bad = match header(src) { Ok(h) => { x.head = h; vec![] } Err(v) => v };
     if bad.is_empty() && x.head.name != x.name { bad.push(Fail::new(x.head.line, format!("name: {:?} differs from the file name {:?}", x.head.name, x.name))) }
-    bad.extend(symbols(src));
+    bad.extend(symbols(file, src));
     let made = match run(Command::new(probe[0]).args(&probe[1..]).arg(path), &work.join("convert.log"), 60) {
         Ok((Some(0 | 1), _)) => {      // the probe survived on a main thread's stack; here the same work gets a far larger one
             let (text, origin) = (src.to_string(), file.to_string());
-            std::thread::Builder::new().stack_size(256 << 20).spawn(move || convert(&text, &origin)).map_err(|e| format!("no room could be made for the conversion: {e}")).and_then(|t| t.join().map_err(|_| "the converter stopped".into())).unwrap_or_else(|e| Err(vec![Fail::new(1, e)]))
+            std::thread::Builder::new().stack_size(256 << 20).spawn(move || convert_file(&origin, &text, &origin)).map_err(|e| format!("no room could be made for the conversion: {e}")).and_then(|t| t.join().map_err(|_| "the converter stopped".into())).unwrap_or_else(|e| Err(vec![Fail::new(1, e)]))
         }
         Ok((code, log)) => Err(vec![Fail::new(1, format!("the converter did not survive it (brackets or conditions nested too deep, or a fault of the converter): {} — {}", ended(code), log.lines().find(|l| !l.trim().is_empty()).unwrap_or("")))]),
         Err(e) => Err(vec![Fail::new(1, format!("the conversion could not be run: {e}"))]),
@@ -223,7 +224,7 @@ pub fn build(dir: &Path, private: bool, out: &Path, rustc: &OsStr, probe: &[&OsS
     let mut told: Vec<(String, String)> = files(dir, private).unwrap_or_default().iter().filter(|f| f.0.ends_with(LLM)).map(|(f, p)| instruction(f, p)).collect();      // a folder that cannot be read is told below
     told.sort();
     let mut l: Vec<Entry> = match files(dir, private) {
-        Ok(f) => f.iter().filter(|f| is_pine(&f.0)).map(|(f, p)| read(f, p, probe, &out)).collect(),
+        Ok(f) => f.iter().filter(|f| is_script(&f.0)).map(|(f, p)| read(f, p, probe, &out)).collect(),
         Err(e) => vec![Entry { why: vec![e], ..Default::default() }],
     };
     l.sort_by(|a, b| (&a.name, &a.file).cmp(&(&b.name, &b.file)));
@@ -241,6 +242,6 @@ pub fn build(dir: &Path, private: bool, out: &Path, rustc: &OsStr, probe: &[&OsS
         let (h, p) = (&x.head, &x.head.pick);
         rows += &format!("    Plugin {{ file: {:?}, name: {:?}, what: {:?}, market: {:?}, interval: {:?}, long: {:?}, short: {:?}, exit: {:?}, hold: {}, strategy: {}, line: {}, hash: {:?}, why: &{:?}, paper: &{:?}, make: {make} }},\n", x.file, x.name, h.what, h.market, h.interval, p.long, p.short, p.exit, p.hold, x.strategy, h.line.max(1), x.hash, x.why, x.paper);
     }
-    write("list.rs", &format!("{mods}/// Every .pine file of the folder when this program was built, in name order.\npub static BUILT: &[Plugin] = &[\n{rows}];\n/// Every .llm.md file, in name order.\npub static WORDS: &[Words] = &[\n{}];\n/// Was strategies/private/ read (built without AT_NO_PRIVATE)?\npub const PRIVATE: bool = {private};\n", told.iter().map(|t| t.1.as_str()).collect::<String>()))?;
+    write("list.rs", &format!("{mods}/// Every .pine and .py file of the folder when this program was built, in name order.\npub static BUILT: &[Plugin] = &[\n{rows}];\n/// Every .llm.md file, in name order.\npub static WORDS: &[Words] = &[\n{}];\n/// Was strategies/private/ read (built without AT_NO_PRIVATE)?\npub const PRIVATE: bool = {private};\n", told.iter().map(|t| t.1.as_str()).collect::<String>()))?;
     Ok(l)
 }

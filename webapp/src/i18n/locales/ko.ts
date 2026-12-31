@@ -1068,6 +1068,8 @@ const ko: Locale = {
     'all {1} holdings the same{2}': '보유 {1}건 모두 같음{2}',
     'emergency stops {1}': '비상 손절 {1}',
     'different {1} (engine holdings {2}) — {3}': '다른 것 {1}건(엔진 보유 {2}) — {3}',
+    'engine only {1}': '엔진만 {1}',
+    'script only {1}': '스크립트만 {1}',
     'cannot be traded on paper — {1}': '모의매매로 돌릴 수 없음 — {1}',
     'stays closed: it is opened only when everything else has passed': '닫아 둠: 나머지를 모두 통과해야 연다',
     'stays closed: {1} trades since {2}, at least {3} are needed': '닫아 둠: {2} 뒤 거래 {1}건, 적어도 {3}건 필요',
