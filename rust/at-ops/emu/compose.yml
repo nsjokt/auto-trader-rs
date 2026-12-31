@@ -1,4 +1,4 @@
-# 봉 마감 에뮬레이터(at-ops clock)의 덮어쓰기: 운영 배선 그대로, 시계와 curl 과 자료 볼륨만 바꾼다. 볼륨 이름은 at-ops 가 환경 변수로 주고, 뜨기 전에 운영 것이 아닌지 확인한다.
+# Override for the bar-close emulator (at-ops clock): wired as in operation, only the clock, curl and the data volumes differ. at-ops passes the volume names in the environment and checks before the start that they are not the operating ones.
 x-emu: &emu
   build: !reset null
   image: at-emu
@@ -18,7 +18,7 @@ services:
   rustdesk: *emu
   rustbot: *emu
   rustguard: *emu
-  # 띄우지 않는다. .env 가 없는 사본에서도 배선이 읽히게
+  # not started. So that the wiring can be read in a copy without .env too
   dashboard: {env_file: !reset null}
   scheduler: {env_file: !reset null}
   messenger: {env_file: !reset null}

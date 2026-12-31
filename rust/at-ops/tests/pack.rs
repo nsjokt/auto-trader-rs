@@ -1,4 +1,4 @@
-//! M106: a language pack's `server` part names the texts as the Rust programs write them. A reworded message leaves its entry behind — found here.
+//! M106: a language pack's `server` part names the texts as the Rust programs (and the event list in config/) write them. A reworded message leaves its entry behind — found here.
 use std::{collections::HashSet, fs, path::{Path, PathBuf}};
 
 /// String literals of Rust source, escapes undone, comments skipped.
@@ -89,6 +89,8 @@ fn every_server_text_of_a_pack_is_still_written_by_a_program() {
     for c in fs::read_dir(root.join("rust")).unwrap() { let src = c.unwrap().path().join("src"); if src.is_dir() { files(&src, "rs", &mut rs) } }
     let mut lits: Vec<String> = rs.iter().flat_map(|p| literals(&fs::read_to_string(p).unwrap())).collect();
     lits.push(fs::read_to_string(root.join("rust/at-ops/src/settle/page.html")).unwrap());
+    let events = at_runtime::yaml::read(&root.join("config/market_events.yaml")).unwrap();      // the calendar card shows the titles written there as they are
+    lits.extend(events["events"].as_array().unwrap().iter().map(|e| e["title"].as_str().unwrap().to_string()));
     let shown: Vec<String> = lits.iter().filter(|l| l.contains(['<', '"'])).flat_map(|l| page_texts(l)).collect();
     lits.extend(shown);
     assert!(rs.len() > 50 && lits.len() > 5000, "{} files, {} texts", rs.len(), lits.len());

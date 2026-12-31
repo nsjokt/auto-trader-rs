@@ -18,7 +18,7 @@ jobs:
           cache: npm
           cache-dependency-path: webapp/package-lock.json
 
-      - name: 화면 — 타입 검사·시험·빌드
+      - name: Screens — types, tests, build
         working-directory: webapp
         run: |
           npm ci
@@ -26,16 +26,16 @@ jobs:
           npx vitest run --no-file-parallelism
           npm run build
 
-      # 시세 자료(data/snapshots)는 git 에 없다 → 그것을 쓰는 시험 파일은 내용으로 골라 빼고, 뺀 것을 적는다. 7년 거래 대조를 포함해 전부는 맥에서 at-ops gate 로 돈다.
-      - name: Rust 시험(시세 자료가 필요한 파일은 뺌)
+      # The market data (data/snapshots) is not in git → test files that use it are found by their content, left out and listed. All of them, the 7-year trade comparison included, run on the Mac with at-ops gate.
+      - name: Rust tests (without the files that need market data)
         working-directory: rust
         run: bash ../.github/ci-rust.sh
 
-      # 설계·계획 문서는 모두 docs/README.md 색인에 있고, 주 문서가 적은 경로는 실제로 있다.
-      - name: 문서 — 색인과 경로
+      # Every design and plan document is in the index docs/README.md, and the paths the main documents name exist.
+      - name: Documents — index and paths
         run: bash .github/docs-check.sh
 
-      - name: .env 가 올라오지 않았는지
+      - name: No .env was committed
         run: |
           grep -qx '\.env' .gitignore
           test ! -e .env

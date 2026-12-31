@@ -5,4 +5,4 @@ edition = "2021"
 publish = false
 
 [dev-dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }   # 기본 파서는 마지막 자리 1단위 틀릴 수 있다(12-21 동률 28건)
+serde_json = { version = "1", features = ["float_roundtrip"] }   # the default parser can be off by one in the last digit (28 ties on 12-21)

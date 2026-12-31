@@ -1898,6 +1898,15 @@ const ko: Locale = {
     'uses the value of a function that has none': '값이 없는 함수의 값을 씀',
     'uses values from inside the bar': '봉 안의 값을 쓴다',
     'varip (a value that changes inside the bar)': 'varip(봉 안에서 바뀌는 값)',
+    // titles of config/market_events.yaml
+    'Bank of Korea base rate decision': '한국은행 기준금리 결정',
+    'Bitcoin halving (estimate)': '비트코인 반감기 (추정)',
+    'BTC halving (expected)': 'BTC 반감기 (예상)',
+    'FOMC rate decision': 'FOMC 금리 결정',
+    'Quad witching day': '네 마녀의 날(quad witching)',
+    'Quarterly crypto expiry (CME, Deribit)': '크립토 분기 만기(CME·Deribit)',
+    'US midterm election (cycle year 2)': '미국 중간선거 (Y2 사이클)',
+    'US presidential election (cycle year 4)': '미국 대선 (Y4 사이클)',
   },
 };
 export default ko;

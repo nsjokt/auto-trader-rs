@@ -1,6 +1,6 @@
 #!/bin/bash
-# 푸시 전에 GitHub 자동 시험(ci.yml)을 이 맥의 도커에서 똑같이: 커밋된 것만 새로 받은 사본 · 리눅스 · Node 22 · 일반 계정 · 방금 켜진 기계. 마지막 줄 = 판정.
-# 맥에서 다 통과해도 GitHub 에서만 깨지던 것(12-28 하루에 셋): Node 판의 계산 차이 · 시험을 끄는 명령 · 기계가 켜진 시간.
+# Before a push: the GitHub tests (ci.yml) in this Mac's docker, under the same conditions — a fresh clone of what is committed, Linux, Node 22, an ordinary user, a machine just switched on. Last line = the verdict.
+# Why: three things in one day (12-28) passed on the Mac and broke only on GitHub — a calculation that comes out differently in another Node version, a command that stops the tests, the uptime of the machine.
 set -eo pipefail
 root=$(git rev-parse --show-toplevel)
 d=$(mktemp -d /private/tmp/at_ci.XXXXXX)
@@ -16,7 +16,7 @@ run rust:1-bookworm bash -ec 'apt-get -qq update; apt-get -qq install -y sqlite3
   su runner -c "export PATH=/usr/local/cargo/bin:\$PATH RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/home/runner/.cargo; cd /w/rust; timeout 5400 bash ../.github/ci-rust.sh"' > "$d/rust.out" 2>&1 || { bad=1; grep -aE 'FAILED|panicked|^error' "$d/rust.out" | head -20 || tail -20 "$d/rust.out"; }
 run node:22-bookworm-slim bash -ec 'cd /src && bash .github/docs-check.sh' > "$d/docs.out" 2>&1 || { bad=1; tail -20 "$d/docs.out"; }
 grep -aE '^verdict' "$d/docs.out" | sed 's/^verdict/documents/' || true      # if missing it was already counted as a failure above
-# 공개본(M107.3): 내보낼 것만 풀어 비공개 이름 검사 + 그것만으로 빌드·시험 — 공개 모양이 썩지 않게
+# The public copy (M107.3): unpacks only what is exported, looks for private names, then builds and tests it on its own — so that it does not rot
 bash "$root/.github/public-check.sh" "$d/public" > "$d/public.out" 2>&1 || { bad=1; tail -20 "$d/public.out"; }
 grep -aE '^verdict' "$d/public.out" | sed 's/^verdict/public copy/' || bad=1      # no verdict line = a failure
 n=$(grep -aoE 'ok\. [0-9]+ passed' "$d/rust.out" | awk '{s+=$2} END{print s+0}')

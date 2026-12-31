@@ -1,32 +1,28 @@
-# 자동매매 설정 — 읽는 곳 = rust/at-engines/src/spec.rs(엔진 명세). 이름이 코드 어디에도 없는 칸(잘못 쓴 이름)은 시험이 막는다. 다른 절에서만 쓰는 이름을 엉뚱한 절에 적은 것은 못 잡는다(rust/at-engines/tests/house_rules.rs).
-# 주석에 나오는 파이썬 파일(core/·scripts/·engines/)은 12-26 에 지웠다 — 보관 가지 archive/python-20261226 에 있다.
-# 비공개 전략의 절·종목·비중·지갑 몫은 config/private.yaml 에 있다(M107.2) — 모든 프로그램이 at_runtime::yaml::config 로 두 파일을 합쳐 읽는다. 한 키는 한 파일에만.
+# Trading settings, read by rust/at-engines/src/spec.rs (engine specs). A test (rust/at-engines/tests/house_rules.rs) refuses a key whose name is nowhere in the code (a typo); it does not catch a known name written in the wrong section.
+# Sections, coins, weights and wallet shares of the private strategies are in config/private.yaml (M107.2). Every program reads the two files as one (at_runtime::yaml::config); a key may be in only one of them.
 
 account:
   initial_capital_usd: 4748.28     # paper capital (history of changes = config/private.yaml)
-  # idle-cash 바닥 이자(연, salvage 2026-06-26). 0.0=OFF=byte-identical.
-  # 0.03=KRW 예금 ~3%(post-tax). 사용자 "라이브 on"(2026-06-26) → ON. 끄기=0.0.
-  # 라이브 배선: coordinator._floor_loop(일1회 accrue) → risk.record_floor_income(trades 행 영속).
-  floor_apr_annual: 0.03           # 코드 상수(rust/at-runtime/src/desk/account.rs)와 같이 바꾼다 — 다르면 시험이 막는다. ON (유휴=북−포지션노셔널, 휴면 시 풀북)
+  # Yearly interest on idle cash, on since 2026-06-26 (user decision): 3% = about what a won deposit pays after tax.
+  # The desk adds it once a day as a row of its own in the ledger. Idle = capital − the size of the open positions.
+  floor_apr_annual: 0.03           # change it together with the constant in rust/at-runtime/src/desk/account.rs — a test fails when they differ
 
-# === 엔진별 지갑 격리 (2026-11-21 사용자 결정) — core/isolation.py · docs/2026-11-21-engine-isolation.md ===
-#   엔진마다 자기 paper 지갑 묶음 + 자기 장부(시드 + 자기 실현손익). 시드 = base_capital_usd × strategy_weights(아래).
-#   시드는 지갑 상태가 없을 때 1회만 들어간다 → 이후 비중을 바꿔도 지갑은 안 변함. 재배분 = 자본 이동 = 사용자 결정.
+# === One wallet per engine (user decision 2026-11-21) — docs/2026-11-21-engine-isolation.md ===
+#   Every engine has paper wallets and a book of its own (seed + its realised P&L). Seed = base_capital_usd × strategy_weights (below).
+#   The seed goes in once, when there is no wallet yet — changing a weight later does not change the wallet. Moving capital between engines = user decision.
 isolation:
   enabled: true
-  base_capital_usd: 5034.34        # 전환 시점 계좌 자본(11-21)
-  since: "2026-11-21T14:20:00"     # 이 시각 이후 실현손익이 엔진 장부에 쌓임(UTC)
-  # 전략 유형별 지갑 정의(M77.5 — 코드의 고정 표 두 개를 여기 한 곳으로). 값 변경 = 주문 크기 변경 = 사용자 결정
-  #   wallets: 엔진의 지갑 이름 → 자산·시드 분할(합 1). deploy_frac = 자본 중 주문에 쓰는 비율(수수료 몫 2%를 빼기 전).
+  base_capital_usd: 5034.34        # capital of the account at the switch (11-21)
+  since: "2026-11-21T14:20:00"     # P&L realised after this time (UTC) counts in the engine's book
+  # The wallets of each kind of strategy (M77.5). Changing a value changes the order size = user decision.
+  #   wallets: wallet name → asset and share of the seed (adding up to 1). deploy_frac = share of the capital used for orders (before the 2% kept for fees).
   sleeves:
     directional: {deploy_frac: 1, wallets: {binance: {asset: USDT, seed: 1}}}
 
-# === Phase 68 + 94 자본 분배 (합 1.00 — 2026-10-07 정규화, 사용자 승인) ===
-#   정규화 전 합 1.19 (과배분, 정규화 로직 없음) → 전 키 ÷1.19 비례 축소, 상대비중 유지.
+# === Share of the capital per engine ===
+#   The code does not scale the shares to 1: above 1.02 in total it only prints a note. On 2026-10-07 they added up to 1.19 and were scaled down (user approval).
 strategy_weights:
-  # salvage 2026-06-26 (사용자 "위성도 라이브 @10%"): directional 위성 — 100일선 추세, BTC/ETH
-  #   각 0.042 (50/50, 합 0.084). long-only spot·1x. 추세 OFF(선 아래)면 현금(=바닥 이자). glide
-  #   미관리 독립 키(other weights untouched).
+  # Trend satellite (user decision 2026-06-26: 10% in total), half BTC and half ETH.
   directional_btc: 0.0500
   directional_eth: 0.0500
 
@@ -36,78 +32,61 @@ strategy_weights:
 manual:
   coins: [BTC, ETH]
 
-# === 새 전략 후보의 판정(at-lab judge) ===
-# 자동 등록은 하지 않는다(12-27 사용자 결정 31, 06-24 자동 승격을 대신함): 판정이 합격이면 사용자에게 묻고 올린다.
+# === Judging a new strategy candidate (at-lab judge) ===
+# Nothing is registered automatically (user decision 31 of 12-27, in place of the automatic promotion of 06-24): when the verdict is pass, the user is asked first.
 auto_promote:
-  corr_threshold: 0.5      # 운영 엔진과 |일별수익 corr| < 0.5 만 분산으로 인정(같은 베타 증폭 차단)
+  corr_threshold: 0.5      # only |correlation of daily returns| < 0.5 with every running engine counts as diversification (more of the same beta does not)
 
 tick_engine:
-  bar_close_delay_sec: 8      # 봉이 닫히고 이만큼 뒤에 읽는다. 3초에는 거래소 값이 아직 안 굳는다(1시간봉 30%·2시간봉 25% 의 종가가 뒤에 바뀜) — 실측 12-26~27 results/settle_probe, 12-27 사용자 결정 25. 시세 서비스의 at-data store.rs GRACE_MS 와 같아야 한다
+  bar_close_delay_sec: 8      # a bar is read this long after its close. At 3 s the exchange's value has not settled (30% of the 1h closes and 25% of the 2h closes still changed) — measured 12-26~27 in results/settle_probe, user decision 25 of 12-27. Must equal GRACE_MS of the quote service (at-data store.rs)
 
 
-# 운영 모드 (.env의 TRADING_MODE로 오버라이드 가능)
-mode: paper  # mock | paper | testnet | canary | production  (testnet=거래소 샌드박스·가짜자금·라이브직전 리허설)
+# TRADING_MODE in .env comes before this value
+mode: paper  # only paper is accepted — with any other value no engine spec is made
 
-# Paper 현실성 모델 (2026-05-31, 사용자 "paper에 임의동작으로 live 근사").
-#   체인: OrderBookSlippage(호가깊이 walk) → TimeBasedLiquidity(KST 시간대/주말 호가 thinning)
-#         → LatencyAware(네트워크 지연 페널티, deterministic). paper를 live에 더 가깝게.
-#   🔑 재현성: 지연 페널티 = CRC32(symbol,봉시각,side) → 같은 봉=같은 값 (random.seed 오염 X).
-#   🛡️ 보수성: 페널티 항상 불리 방향 → paper가 live보다 낙관적이지 않음(parity 원칙 유지).
-#   enabled=false면 기존 OrderBookSlippage만 (이전 동작). 운영 paper trades=0이라 전환 안전.
+# Paper fills close to real ones (2026-05-31, user decision): walk the order book → thinner book by hour (KST) and on weekends → a penalty for network delay.
+#   The penalty comes from CRC32(symbol, bar time, side), so the same bar always gives the same fill, and it always goes against us, so that paper is not better than live.
+#   enabled, futures_fidelity and funding_accrual must be true — the programs know no other way and refuse false.
 paper_realism:
   enabled: true
-  latency_mean_bps: 2.0     # 평균 지연 페널티 0.02% (대형코인 ~1틱 수준)
-  latency_jitter_bps: 1.5   # deterministic 지터 ±0.015%
-  # PaperFutures 충실도(2026-06-28): ON이면 선물 가상체결도 spot처럼 슬리피지 모델(호가/스프레드) +
-  # 거래소별 실 taker 수수료(OKX 0.05%/Bybit 0.055%) 적용 → 라이브와 동일(외부서 paper 구별 불가).
-  # OFF면 기존 무마찰 중간가 + 단일 0.04% (byte-identical).
-  # G1 qty 정밀도 내림(-1111) + G2 최소 노셔널 거부(-1013)도 이 플래그에 게이트(2026-06-28 task#6).
+  latency_mean_bps: 2.0     # delay penalty 0.02% on average (about one tick of a large coin)
+  latency_jitter_bps: 1.5   # ±0.015% around it, fixed per bar
+  # Futures fills use the same model as spot, the taker fee of the exchange, its quantity step and its minimum order amount (2026-06-28).
   futures_fidelity: true
-  # G5(2026-06-28 task#6): 보유기간 funding 정산(라이브 perp 8h). 기본 OFF — opt-in(byte-identical).
-  # ON이면 close 시 entry~exit funding을 지갑(balances)에 반영(SHORT +수취/LONG 지급). 거래소 레벨만.
-  # 윈도우 ts 정확성 = 컨테이너 TZ=UTC 전제(Dockerfile:7·the same assumption as the hedge engines).
-  # ⚠️ 활성화 전 인지(적대검증):
-  #  · hedge engines: 자체 _accumulate로 RiskManager 원장 계상 + 지갑(별도 원장) = 이중계상 아님.
-  #    오히려 /api/reconciliation 갭(paper_value↔risk_capital)을 funding만큼 줄임(정확도 ↑).
-  #  · perp trend engines: 11-22(fb3d07f)부터 청산 시 보유 중 펀딩을 장부(record_close pnl)에도 포함
-  #    (회계만 — 신호·사이징·연승연패 무변경). teeth = tests/unit/ops/test_uncovered_ops_paths.py.
-  # #387 frozen engines untouched. 활성화 = 사용자 결정(라이브 paper 지갑 거동 변경).
-  # 2026-06-28 사용자 명시 결정(AskUserQuestion "켜서 재배포 ON") → ON. 끄기=false+재배포(가역).
+  # Funding of the holding time is settled in the futures wallet at the close, and since 11-22 in the engine's book too (accounting only: signals and sizing do not change).
+  # On by user decision (2026-06-28). The settlement times rely on the containers running in UTC (Dockerfile).
   funding_accrual: true
 
-# 전략 기간(12-20): 어느 전략 절·deployments 항목의 params 에든 start_date / end_date (ISO, UTC, 시작 포함·끝 제외).
-#   시작 전 = 판단만 돌려 데이터·실행기를 데우고 진입 안 함 · 끝 뒤 = 새 진입 없음, 보유분은 원래 청산 규칙대로. 리플레이도 같은 날짜.
-#   예) start_date: "2027-01-01"   end_date: "2027-06-30T00:00"
+# Period of a strategy (12-20): any coin strategy section takes start_date / end_date (ISO, UTC, start included, end not).
+#   Before the start it only judges, to warm up, and does not enter. After the end there is no new entry; what is held closes by its own rules. Replays use the same dates.
+#   e.g. start_date: "2027-01-01"   end_date: "2027-06-30T00:00"
 
-# salvage 2026-06-26 (사용자 "위성도 라이브 거래 엔진 @10%"): directional 위성 엔진.
-#   100일선 추세 추종 long-only spot, BTC/ETH 각 인스턴스(strategy_weights.directional_btc/eth 0.05).
-#   완성봉 close>SMA100 보유, <SMA100 청산. leverage=1 강제. 추세 OFF면 현금(=바닥 이자).
-#   오늘 BTC/ETH 둘 다 100일선 아래 → 진입 안 함(현금). 끄기=enabled:false. engines/directional.py.
+# Trend satellite (user decision 2026-06-26): long-only spot at 1x, one engine each for BTC and ETH.
+#   Holds while the last finished bar closes above its 100-day average, otherwise cash (which earns the interest above). Off = enabled: false.
 directional:
   enabled: true
   runtime: rust                 # rust only (the Python runtime was removed 12-26)
   coins: [BTC, ETH]
   interval: "1d"
   sma_period: 100
-  leverage: 1                   # 절대 변경 X
-  max_position_pct: 1.0         # 추세 ON 시 sleeve(=capital_weight) 전액 진입
-                                # (실효는 L1 50% 캡 + 엔진 0.5 선제축소 — directional.py 참조)
-  catastrophic_sl_pct: 0.20     # 2026-10-08 재난 SL (진입가 −20%, wide·미검증). 0=off.
+  leverage: 1                   # never change
+  max_position_pct: 1.0         # share of the engine's capital per entry — the code caps it at 0.5,
+                                # so half of it goes in (rust/at-engines/src/directional.rs)
+  catastrophic_sl_pct: 0.20     # emergency stop 20% below the entry (2026-10-08; wide, not backtested). 0 = off
   exchange: binance
   active_regimes: [bull, neutral, bear]
 
-# === 리스크 매니저 (5단계) ===
+# === Order limits ===
 risk:
   initial_capital_usd: 4748.28   # same as account.initial_capital_usd
 
-  # Layer 0 pre-trade 한도 (2026-10-08 명시 — 이전엔 기본값 500/30이 음수 적용).
-  #   Guards against a mistyped size.
+  # Limits per order, against a mistyped size (written out since 2026-10-08; without them the defaults 500 and 30 apply silently).
   layer_0:
     max_notional_per_coin_usd: 2000
     max_orders_per_minute: 30
 
   layer_2:
-    # max_positions_total 삭제(2026-11-21 사용자 결정): 엔진별 지갑 격리 후 전체 한도는 엔진 간 결합만 만든다. 엔진별·섹터별 한도는 아래 유지.
+    # No limit over all engines (user decision 2026-11-21): each has a wallet of its own, and a common limit would only tie them together.
     max_positions_per_strategy: 5
-    # L1·L3·L4·L5 도 같은 날 삭제(docs/2026-12-19-risk-layer-audit.md). 필요해지면 새로 만든다.
+    # Layers 1, 3, 4 and 5 were removed (docs/2026-12-19-risk-layer-audit.md). Make them anew when they are needed.
 

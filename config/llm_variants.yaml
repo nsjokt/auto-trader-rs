@@ -1,6 +1,6 @@
-# LLM 매매 연구(M105)의 변형 — docs/2026-12-28-m105-llm-rnd-design.md 4절(고정: 결과를 보고 늘리거나 바꾸지 않는다). 읽는 곳 = at-lab llm
-# 줄 하나 = calc 계산 이름 · tf 봉 · period 기간 · show 보여 줄 개수. note = 모델에게 보이는 칸 설명.
-calls_total: 10      # 지금까지 모두 합친 모델 부름(맞히기·실패도 셈)의 상한. 올리는 것은 사용자
+# The variants of the LLM trading study (M105) — section 4 of docs/2026-12-28-m105-llm-rnd-design.md (fixed: nothing is added or changed after seeing results). Read by at-lab llm
+# A line = calc: what is calculated · tf: bar · period · show: how many values. note = the explanation of the fields the model sees.
+calls_total: 10      # cap on all model calls so far together (rehearsals and failures count). Only the user raises it
 bundles:
   - name: base
     note: ""
@@ -50,10 +50,10 @@ bundles:
       - {calc: kimp, tf: 1h, period: [7], show: 1}
 variants:
   - {name: base, show: [base], shuffled: false}
-  - {name: base2, show: [base], shuffled: false}      # 글자까지 같은 물음을 한 번 더 — 모델이 스스로 흔들리는 크기
+  - {name: base2, show: [base], shuffled: false}      # the same question to the letter once more — shows how much the model wavers by itself
   - {name: trend, show: [base, trend], shuffled: false}
   - {name: momentum, show: [base, momentum], shuffled: false}
   - {name: range, show: [base, range], shuffled: false}
   - {name: flow, show: [base, flow], shuffled: false}
   - {name: relative, show: [base, relative], shuffled: false}
-  - {name: noise, show: [base, trend, momentum, range, flow, relative], shuffled: true}      # base 뺀 묶음을 다른 회차의 값으로
+  - {name: noise, show: [base, trend, momentum, range, flow, relative], shuffled: true}      # every bundle but base, with the values of another round

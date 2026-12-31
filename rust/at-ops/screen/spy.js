@@ -1,4 +1,4 @@
-// 화면이 받은 관제판 응답을 종목·시각과 함께 적어 둔다(화면 값과 견주려고) — fetch 를 감싼다
+// Wraps fetch and keeps the board's answers with coin and time, to compare them with the values on the screen
 window.__seen = {};
 const f0 = window.fetch;
 window.fetch = async (...a) => {

@@ -1,5 +1,5 @@
 # ════════════════════════════════════════════
-# Secrets (절대 commit 금지)
+# Secrets (never commit)
 # ════════════════════════════════════════════
 .env
 .env.local
@@ -30,7 +30,7 @@ build/
 dist/
 
 # ════════════════════════════════════════════
-# 데이터 + 로그 (대용량)
+# Data and logs (large)
 # ════════════════════════════════════════════
 data/ohlcv/
 data/market_snapshot/
@@ -66,14 +66,14 @@ data/alert_outbox/
 logs/
 *.log
 
-# 사용자별 Python 버전 (pyenv)
+# Python version of each user (pyenv)
 .python-version
 
-# 참고 자료 (commit 비대상)
+# Reference material (not committed)
 ref/
 
 # ════════════════════════════════════════════
-# 참고 자료 (대용량 영상)
+# Reference material (large videos)
 # ════════════════════════════════════════════
 ref/videos/
 ref/pine_scripts/
@@ -119,16 +119,16 @@ htmlcov/
 *.pid
 *.sock
 
-# Backups (created by scripts/backup_storage.py)
+# Backups
 backups/
 
-# Task #282: Dashboard에서 동적 추가된 pending instance (각 환경별)
+# Instances once added from the dashboard (#282)
 config/pending_changes.yaml
 reports/
 .claude/checkpoints/
 .claude/*.lock
 
-# 런타임 출력 (스크리너 후보 JSON, ablation 결과 등)
+# Runtime output (screener candidates, study results …)
 results/
 data/universe/
 data/dvol/
@@ -141,10 +141,10 @@ data/price_alerts.json
 results/strategy_backtest/
 data/price_alerts.lock
 
-# Docker dev 런타임 (비-코드·재생성, 추적 금지)
+# Docker dev runtime (no code, can be made again)
 data-dev/
 
-# 로컬 아카이브·손상 venv (push 금지)
+# Local archives and broken venvs (never push)
 venv.broken-*/
 *.archive-*/
 .superpowers/
@@ -154,16 +154,16 @@ data/m22_b_1h/
 data/m23/
 data/announcements/
 data/liquidations_m25/
-# 12-05 연구 데이터(관례대로 폴더별 명시 — parquet를 커밋하지 않는다)
+# Research data of 12-05 (one line per folder, as usual — parquet is not committed)
 data/m38/
 data/equity_divs/
 data/us_auctions/
 data/m22_b_1h_bak_open_only_20261205/
-# 12-04: 자동 따라잡기(data_doctor)가 매일 갱신 → 추적 해제
+# Updated every day → no longer tracked since 12-04
 data/futures/*_fut.parquet
 data/tradingagents_shadow/
 
-# Gemini 협업 본문(일시적)
+# Working text of the Gemini sessions (temporary)
 handoff.md
 .claude/settings.local.json.backup-*
 webapp/node_modules
@@ -176,7 +176,7 @@ data/live_judge/
 data/live_judge_us/
 data/live_judge_pos/
 data/live_judge_sns/
-# M67·M68 연구 수집 자료(재수집 가능, 판정 입력은 results/*/inputs에 보존)
+# Research data of M67 and M68 (can be collected again; what the verdicts used is kept in results/*/inputs)
 data/defillama_revenue/
 data/defillama_tvl/
 data/m68_5/
@@ -202,6 +202,6 @@ data/lev1m/
 data/lev1m_mark/
 data/spot1m/
 
-# ops.py wt add 가 만드는 링크(폴더용 규칙은 링크를 못 거른다)
+# Links inside a git worktree (a rule for a folder does not match a link)
 /venv
 /data/snapshots

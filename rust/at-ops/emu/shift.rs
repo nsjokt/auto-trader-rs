@@ -1,5 +1,5 @@
-//! 봉 마감 에뮬레이터(at-ops clock): 벽시계만 EMU_AHEAD_S 초 앞당긴다(LD_PRELOAD). 단조 시계·잠은 그대로 — Rust 의 잠과 기다림은 단조 시계를 쓴다.
-//! Dockerfile 의 emu 단계가 rustc 로 바로 빌드한다(크레이트가 아니다). 운영 이미지에는 없다.
+//! Bar-close emulator (at-ops clock): moves only the wall clock forward, by EMU_AHEAD_S seconds (LD_PRELOAD). The monotonic clock and sleeps stay as they are — Rust sleeps and waits by the monotonic clock.
+//! The emu stage of the Dockerfile builds it directly with rustc (it is no crate). It is not in the operating images.
 use std::ffi::{c_char, c_int, c_long, c_void};
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 

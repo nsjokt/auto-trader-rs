@@ -1,4 +1,4 @@
-# 빌드컨텍스트 제외 — 거대 디렉터리/상태/시크릿은 이미지에 넣지 않음(볼륨 마운트).
+# Left out of the build context — large folders, state and secrets do not go into the image (they are mounted as volumes).
 venv/
 data/
 data-dev/
@@ -19,7 +19,7 @@ __pycache__/
 .claude/
 node_modules/
 *.parquet
-# 비-코드 대용량(이미지에 불필요) — ref/는 35GB 참조영상, reports/backups 산출물
+# Large and no code: ref/ = 35 GB of reference videos, reports and backups = output
 ref/
 reports/
 backups/
@@ -32,5 +32,5 @@ backups/
 webapp/node_modules/
 webapp/dist/
 webapp/.vitest/
-# M89 Rust 빌드 산출물(호스트 cargo 캐시)
+# Rust build output (cargo cache of the host)
 rust/target/

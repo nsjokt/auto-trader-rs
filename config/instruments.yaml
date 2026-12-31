@@ -1,5 +1,5 @@
-# M80 종목 마스터 1차 등록부 — 만들던 도구는 12-26 에 지웠다 → 이제 손으로 고친다.
-# 형식·검사 = rust/at-data. ct_val·tick = 거래소 공개 시장 정보.
+# First list of instruments (M80) — the tool that made it was deleted 12-26 → edited by hand.
+# Format and checks = rust/at-data. ct_val and tick = public market information of the exchanges.
 instruments:
 - inst_id: BINANCE:AAVEUSDT.PERP
   venue: binance

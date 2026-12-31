@@ -1,9 +1,9 @@
-# LLM 에게 보여 줄 새 지표 묶음을 시험 삼아 등록하는 곳. 확인 = at-lab llm check (모델은 부르지 않는다). 고정된 비교 목록 llm_variants.yaml 은 고치지 않는다.
-# 묶음 하나 = name 이름 · note 모델에게 보이는 영어 설명(칸 이름이 모두 나와야 한다, _4h·_1d 는 빼고) · lines 계산 줄 · rule 견줄 단순 규칙.
-# 쓸 수 있는 calc: 4h·1d 봉 = bars[평균] ema_gap[기간, 기간] supertrend[기간, 배수] adx[기간] rsi[기간] macd[빠름, 느림, 신호] atr[기간] bollinger[기간, 배수] volume[평균]
-#   8h funding[1] · 5m oi_level[일] long_short[1] oi_change[시간 셋] long_short_change[시간, 평균] taker_change[시간, 평균] · 1h vs_avg[일 셋] kimp[일]
-#   show 를 2 이상으로 둘 수 있는 것 = bars·funding·rsi·macd. 여기 없는 지표는 rust/at-lab/src/llm/ 의 CALCS(mod.rs)와 line(prompt.rs)에 한 줄씩 + 시험.
-# rule: cell = 볼 칸(목록이면 마지막 값, vs_avg_pct.7d 처럼 안쪽도 됨) · long·short = "> 55" · "< 45" · "= up". 둘 다 아니면 쉼.
+# New indicator bundles for the LLM, registered here for a trial. Check = at-lab llm check (calls no model). The fixed list of the comparison, llm_variants.yaml, is not changed.
+# A bundle = name · note: the English explanation the model sees (must name every field, without _4h and _1d) · lines: what is calculated · rule: a simple rule to compare with.
+# calc on 4h and 1d bars = bars[average] ema_gap[length, length] supertrend[length, factor] adx[length] rsi[length] macd[fast, slow, signal] atr[length] bollinger[length, factor] volume[average]
+#   8h funding[1] · 5m oi_level[days] long_short[1] oi_change[three times in hours] long_short_change[hours, average] taker_change[hours, average] · 1h vs_avg[three times in days] kimp[days]
+#   show may be 2 or more for bars, funding, rsi and macd. Another indicator = one line each in CALCS (mod.rs) and in line (prompt.rs) of rust/at-lab/src/llm/ + a test.
+# rule: cell = the field to look at (of a list the last value; an inner one as in vs_avg_pct.7d) · long, short = "> 55" · "< 45" · "= up". Neither = no trade.
 bundles:
   - name: fast
     note: "fast (_4h = bar size): ema10_gap_pct and ema30_gap_pct = last close vs that EMA in percent, rsi7 = 5 latest values, oldest first"
