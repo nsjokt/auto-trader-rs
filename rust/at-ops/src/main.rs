@@ -53,10 +53,11 @@ fn cmd_settle(a: &[String]) -> Res<()> {
     let data = std::env::var("AT_DATA_ROOT").map_or(root.join("data"), PathBuf::from);
     let to = a.flags.get("out").map_or(root.clone(), PathBuf::from);
     let (raw, now) = (to.join("results/settlement"), at_ops::now_s());
+    let mut odd = Default::default();
     if !on("reuse") {
         let cfg = at_runtime::yaml::config(&root.join("config.yaml"))?;
         let (coins, stocks) = settle::strategies(&cfg)?;
-        if !on("no-fetch") { settle::feed::refresh(&root, &data, &cfg, &coins, &get("start", "2020-01-01"))? }
+        if !on("no-fetch") { odd = settle::feed::refresh(&root, &data, &cfg, &coins, &get("start", "2020-01-01"))? }
         let minute_end = settle::feed::minute_end(&data, &cfg)?;
         if let Some(d) = minute_end.map(|e| settle::feed::age_days(e, now)).filter(|d| *d > 2.0) { eprintln!("⚠️ the 1-minute bars end {d:.1} days ago — strategies that watch the stop on 1-minute bars run only up to there") }
         let store_end = settle::feed::store_end(&data, &cfg, &coins)?;
@@ -65,6 +66,7 @@ fn cmd_settle(a: &[String]) -> Res<()> {
         let (start, eq_start, end, code) = (get("start", "2020-01-01"), get("eq-start", "2015-01-02"), get("end", &settle::today(now)), settle::run::code_hash(&root)?);
         settle::run::all(&settle::run::Job { root: &root, data: &data, raw: &raw, bot: &bot, start: &start, eq_start: &eq_start, end: &end, full: on("full"), fetch: !on("no-fetch"), jobs: None, minute_end, store_end, code: &code }, &coins, &stocks, &cfg)?;
     }
+    for l in odd { println!("{l}") }      // at the end, where the results are read
     println!("{}", settle::collect(&root, &data, &raw, &to.join("reports"), now)?);
     Ok(())
 }

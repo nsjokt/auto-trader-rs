@@ -11,12 +11,8 @@ const FUND_S: f64 = 8.0 * 3600.0;
 const MIN_MS: i64 = 60_000;
 const DAY: f64 = 86400.0;
 /// The copy of the quote store the running service leaves here every day (at-data snapshot.rs).
+use at_jobs::replay_data::{asked, unasked, HOLES, JUMP};
 const COPY: &str = "market_snapshot/market";
-/// The holes the exchange has no bars for either: file → [first missing bar, next bar] (ms). `at-lab data --fetch` asks and writes it.
-const HOLES: &str = "holes.json";
-/// A bar that opens this many times above or below the close before it is another unit or another coin's data. In the 1,116 coin files of 2026-12-31 the widest real step was 1.97 and the next ones 10 and 1000, two coins with a new unit.
-/// shortcut: a new unit of less than 2 to 1 passes, look closer when one turns up.
-const JUMP: f64 = 2.0;
 const COLS: [&str; 6] = ["open_time", "open", "high", "low", "close", "volume"];
 
 /// Finished bars, oldest first. t = bar start (s), tf = bar length (s). rate = the last funding rate settled before that bar closes (spot, or before the first settlement = NaN).
@@ -71,18 +67,6 @@ fn faults(b: &Bars) -> Vec<String> {
         if o > 0.0 && before > 0.0 && (o / before).max(before / o) > JUMP { out.push(format!("bar {} opens at {o}, the one before closed at {before} — another unit, or another coin's data", at(b.t[i]))) }
     }
     out
-}
-type Spans = std::collections::BTreeMap<String, Vec<(i64, i64)>>;
-fn asked(data: &Path) -> Res<Spans> {
-    let p = data.join(HOLES);
-    if !p.exists() { return Ok(Spans::new()) }
-    std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display()))
-}
-/// The holes nobody has asked the exchange about.
-fn unasked(data: &Path, f: &str, b: &Bars) -> Res<Vec<(i64, i64)>> {
-    let (mut l, known) = (b.holes(), asked(data)?);
-    l.retain(|h| !known.get(f).is_some_and(|k| k.iter().any(|k| k.0 <= h.0 && h.1 <= k.1)));
-    Ok(l)
 }
 fn count(l: &[(i64, i64)], tf: f64) -> usize { l.iter().map(|h| ((h.1 - h.0) as f64 / 1000.0 / tf) as usize).sum() }
 fn never(l: &[(i64, i64)], tf: f64) -> String { format!("{} missing bars the exchange was never asked about, the first {}", count(l, tf), l.first().map_or(String::new(), |h| iso_naive(h.0 * 1000))) }
@@ -176,7 +160,7 @@ pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, pa
         fund = funding(data, venue, base)?;
         print += &format!(" · funding {} times last {}{}", fund.len(), iso_naive(fund[fund.len() - 1].0 * 1000), if venue == "binance" { "" } else { " (binance's before its own history starts)" });
     }
-    let new = unasked(data, &f, &raw).map_err(No::Bad)?;
+    let new = unasked(data, &f, raw.holes()).map_err(No::Bad)?;
     if !new.is_empty() { return Err(No::Bad(format!("{f}: {} — at-lab data --fetch --venues {venue} --markets {market} --targets {base} --tfs {look}", never(&new, step)))) }
     let gone = count(&raw.holes(), step);
     if gone > 0 { print += &format!(" · missing bars {gone}, not on the exchange either") }
@@ -278,7 +262,7 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
             i.cut = saved < std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(i.end.max(0.0));
             let l = faults(&bars);
             if let Some(e) = l.first() { return Err(No::Bad(format!("{} places, the first = {e}", l.len()))) }
-            i.why = Some(unasked(data, &i.file, &bars).map_err(No::Bad)?).filter(|l| !l.is_empty()).map_or(String::new(), |l| never(&l, step));
+            i.why = Some(unasked(data, &i.file, bars.holes()).map_err(No::Bad)?).filter(|l| !l.is_empty()).map_or(String::new(), |l| never(&l, step));
             Ok(limit(v, m))
         };
         match look(&mut i) {
@@ -299,7 +283,7 @@ pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::
     let old: std::collections::BTreeMap<&str, (f64, bool, bool)> = l.iter().filter(|i| i.start || i.judged && (["stale", "holes"].contains(&i.state) || i.cut)).map(|i| (i.file.as_str(), (i.step, i.state != "holes" || i.cut, i.start))).collect();
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
     let ask = |f: &str, step: f64| -> Res<()> {
-        let new = unasked(data, f, &raw(&data.join(f), step, now)?)?;
+        let new = unasked(data, f, raw(&data.join(f), step, now)?.holes())?;
         if new.is_empty() { return Ok(()) }
         let none = src.fill(f, &new)?;
         println!("{f}: {}. It has {} of them, now stored; the rest are not there either", never(&new, step), count(&new, step) - count(&none, step));

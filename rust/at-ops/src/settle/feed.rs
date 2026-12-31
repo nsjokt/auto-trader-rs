@@ -17,9 +17,11 @@ use crate::private::LOGS;
 const LOGS: &[&str] = &[];      // signal logs of private strategies
 const MIN: i64 = 60_000_000;
 
-fn fetch(root: &Path, data: &Path, a: &str, b: &str) -> Res<()> {
+/// The lines of the fetch that say something about the data (at-jobs replay_data.rs WARN).
+pub fn told(out: &str) -> Vec<String> { out.lines().filter(|l| l.starts_with(at_jobs::replay_data::WARN)).map(String::from).collect() }
+fn fetch(root: &Path, data: &Path, a: &str, b: &str) -> Res<Vec<String>> {
     let bot = super::run::build(root, "at-jobs")?;
-    run(Command::new(bot).args(["replaydata", a, b]).current_dir(root).env("AT_DATA_ROOT", data)).map(|_| ())
+    run(Command::new(bot).args(["replaydata", a, b]).current_dir(root).env("AT_DATA_ROOT", data)).map(|o| told(&o))
 }
 /// Replaces a file with the one from the container. Refused when its history is shorter — copying everything once cut the Mac's long histories in 115 files (12-23).
 pub fn take(new: &Path, old: &Path) -> Res<()> {
@@ -61,12 +63,13 @@ fn pull(data: &Path, cfg: &Value) -> Res<()> {
     std::fs::remove_dir_all(&tmp).ok();      // a temp folder
     r
 }
-/// An error when even one cannot be fetched — no settlement on stale data.
-pub fn refresh(root: &Path, data: &Path, cfg: &Value, coins: &[&str], start: &str) -> Res<()> {
+/// An error when even one cannot be fetched — no settlement on stale data. Returns what the fetch found odd in the bars, each once: strategies share files.
+pub fn refresh(root: &Path, data: &Path, cfg: &Value, coins: &[&str], start: &str) -> Res<std::collections::BTreeSet<String>> {
+    let mut odd = std::collections::BTreeSet::new();
     eprintln!("[settlement] fetching stock daily bars and listing records from the operating volume");
     pull(data, cfg)?;
-    for s in coins { eprintln!("[settlement] fetching the data of {s}"); fetch(root, data, s, start).map_err(|e| format!("fetching the data failed (to go on with what is there: --no-fetch): {e}"))? }
-    Ok(())
+    for s in coins { eprintln!("[settlement] fetching the data of {s}"); odd.extend(fetch(root, data, s, start).map_err(|e| format!("fetching the data failed (to go on with what is there: --no-fetch): {e}"))?) }
+    Ok(odd)
 }
 
 fn times(f: &Path) -> Res<Vec<i64>> { Ok(read_cols(f, &["open_time"])?.remove(0).i()?.into_iter().map(|t| t.div_euclid(1000)).collect()) }

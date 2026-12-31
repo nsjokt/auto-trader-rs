@@ -12,7 +12,7 @@ use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter}
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 const MIN: i64 = 60_000;
@@ -24,6 +24,15 @@ const HOLE: i64 = 5 * MIN;
 const HOLE_BACK: i64 = 45 * DAY;
 const SPOT: &str = "https://api.binance.com/api/v3";
 const PERP: &str = "https://fapi.binance.com/fapi/v1";
+
+/// The holes the exchange has no bars for either: file → [first missing bar, next bar] (ms). `at-lab data --fetch` asks and writes it.
+pub const HOLES: &str = "holes.json";
+/// A bar that opens this many times above or below the close before it is another unit or another coin's data. In the 1,116 coin files of 2026-12-31 the widest real step was 1.97 and the next ones 10 and 1000, two coins with a new unit.
+/// shortcut: a new unit of less than 2 to 1 passes, look closer when one turns up.
+pub const JUMP: f64 = 2.0;
+/// What the settlement has to say about the hour and day bars it reads — the fetch goes on. Printed by `main`, one line each behind WARN; at-ops passes the lines on.
+pub static TOLD: Mutex<Vec<String>> = Mutex::new(vec![]);
+pub const WARN: &str = "⚠️ ";
 
 #[cfg(private)]
 #[path = "private/listing_data.rs"]
@@ -231,13 +240,13 @@ impl Src<'_> {
         let shut = self.now.div_euclid(step) * step;
         let old = ohlc(&p)?;
         let last = old.last().map(|x| x.0);
-        self.bars(&p, step, 0, &|a| { let mut r = get(a, shut)?;
+        self.extend(&p, step, 0, &|a| { let mut r = get(a, shut)?;
             // when an exchange that is read backwards gives an empty answer (200) for a page in the middle, it reads like the 'end of the data' — without reaching the saved end a hole would stay, so nothing is written
             if r.t.iter().min() > last.as_ref() || r.t.is_empty() { return Err(format!("{f}: does not reach back to the saved end ({}) — fetched again next time", last.map_or("none".into(), stamp))) }
             r.only(|t| (a..shut).contains(&t)); Ok(r) })?;
-        let new: BTreeMap<i64, [f64; 4]> = ohlc(&p)?.into_iter().collect();
+        let new = ohlc(&p)?;
         if new.len() < old.len() { return Err(format!("{f}: fewer bars after the fetch {} → {}", old.len(), new.len())) }
-        Ok(old.into_iter().filter(|(t, x)| Some(*t) != last && new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect())
+        Ok(changed(&old, &new))
     }
 
     /// A file that is not there yet, from the first bar the exchange has. Read backwards, an empty page (200) in the middle looks like the beginning → what lies before the oldest bar is asked for once more.
@@ -298,12 +307,30 @@ impl Src<'_> {
     }
 
     /// One bar file up to now: if the bar that has just closed is there and was saved after its close, leave it; otherwise from two days before the last bar (a missing file: `days` days).
-    fn bars(&self, p: &Path, step: i64, days: i64, fetch: &dyn Fn(i64) -> Res<Rows>) -> Res<()> {
+    fn extend(&self, p: &Path, step: i64, days: i64, fetch: &dyn Fn(i64) -> Res<Rows>) -> Res<()> {
         let (last, closed) = (times(p, "open_time")?.last().copied(), self.now.div_euclid(step) * step);
         let saved = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);      // 0 when the time of saving is unknown = fetch again
         if last.is_some_and(|l| l >= closed || l == closed - step && saved >= closed) { return Ok(()) }
         merge(p, "open_time", &fetch(last.map_or(self.now - days * DAY, |l| l - 2 * DAY))?, false)?;
         reached(p, "open_time", closed - step)
+    }
+    /// extend, and what the file then shows goes to TOLD: stored bars that changed, holes nobody asked the exchange about, a step that is no price move. The bars stay as they came.
+    fn bars(&self, p: &Path, step: i64, days: i64, fetch: &dyn Fn(i64) -> Res<Rows>) -> Res<()> {
+        let old = if p.exists() { ohlc(p) } else { Ok(vec![]) };
+        self.extend(p, step, days, fetch)?;
+        let f = p.strip_prefix(self.data).unwrap_or(p).display().to_string();
+        let l = old.and_then(|old| self.odd(&f, step, &old, &ohlc(p)?)).unwrap_or_else(|e| vec![format!("could not be checked — {e}")]);
+        TOLD.lock().unwrap_or_else(|e| e.into_inner()).extend(l.into_iter().map(|x| format!("{f}: {x}")));      // a list of lines is whole even after a panic elsewhere
+        Ok(())
+    }
+    fn odd(&self, f: &str, step: i64, old: &[Bar], new: &[Bar]) -> Res<Vec<String>> {
+        let (mut l, was) = (vec![], changed(old, new));
+        if let Some(t) = was.first() { l.push(format!("{} stored bars differed from the exchange and were replaced, the first {} — earlier results change", was.len(), stamp(*t))) }
+        let holes = unasked(self.data, f, new.windows(2).filter(|w| w[1].0 - w[0].0 > step).map(|w| (w[0].0 + step, w[1].0)).collect())?;
+        if let Some(h) = holes.first() { l.push(format!("{} missing bars the exchange was never asked about, the first {}{}", holes.iter().map(|h| (h.1 - h.0) / step).sum::<i64>(), stamp(h.0), asks(f))) }
+        let steps: Vec<_> = new.windows(2).filter(|w| { let (c, o) = (w[0].1[3], w[1].1[0]); !((o / c).max(c / o) <= JUMP) }).collect();
+        if let Some(w) = steps.last() { l.push(format!("{} places where a bar does not go on from the one before, the last {}: closed at {}, opens at {} — another unit, or another coin's data", steps.len(), stamp(w[1].0), w[0].1[3], w[1].1[0])) }
+        Ok(l)
     }
     fn spot(&self, coin: &str, iv: &str, step: i64, days: i64) -> Res<()> {
         self.bars(&self.data.join(format!("ohlcv/{coin}USDT_{iv}.parquet")), step, days, &|a| self.binance(SPOT, &format!("{coin}USDT"), iv, step, a, self.now))
@@ -478,8 +505,38 @@ impl Src<'_> {
 
 /// Bybit too gives refusals with HTTP 200 — a retCode other than 0 is an error.
 fn bybit_list<'a>(coin: &str, v: &'a Value) -> Res<&'a Vec<Value>> { v["result"]["list"].as_array().filter(|_| v["retCode"] == 0).ok_or_else(|| format!("Bybit {coin}: {v}")) }
-/// (time ms, open, high, low, close) of the file, in order.
-fn ohlc(p: &Path) -> Res<Vec<(i64, [f64; 4])>> {
+type Spans = BTreeMap<String, Vec<(i64, i64)>>;
+pub fn asked(data: &Path) -> Res<Spans> {
+    let p = data.join(HOLES);
+    if !p.exists() { return Ok(Spans::new()) }
+    std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", p.display()))
+}
+/// Of these holes (first missing bar, next bar) those nobody has asked the exchange about.
+pub fn unasked(data: &Path, f: &str, mut holes: Vec<(i64, i64)>) -> Res<Vec<(i64, i64)>> {
+    let known = asked(data)?;
+    holes.retain(|h| !known.get(f).is_some_and(|k| k.iter().any(|k| k.0 <= h.0 && h.1 <= k.1)));
+    Ok(holes)
+}
+/// The command that asks about the holes of this one file. A bare `--targets` would also start every file of the coin that is not there. Empty = at-lab does not read such a file.
+fn asks(f: &str) -> String {
+    let x: Vec<&str> = f.strip_suffix(".parquet").unwrap_or(f).split(['/', '_']).collect();
+    let (venue, market, coin, tf) = match x[..] {
+        ["ohlcv", s, tf] => ("binance", "spot", s, tf), ["futures", s, tf, "fut"] => ("binance", "perp", s, tf),
+        ["ohlcv", s, "KRW", tf, "upbit"] => ("upbit", "spot", s, tf), ["ohlcv", "OKX", s, "USDT", "SWAP", tf] if tf != "5m" => ("okx", "perp", s, tf),
+        _ => return String::new(),
+    };
+    format!(" — at-lab data --fetch --venues {venue} --markets {market} --targets {} --tfs {} asks", coin.trim_end_matches("USDT"), tf.to_lowercase())
+}
+/// Time (ms) and open, high, low, close.
+type Bar = (i64, [f64; 4]);
+/// Times of the stored bars whose values are others now. The last one is left out: it may have been stored unfinished.
+fn changed(old: &[Bar], new: &[Bar]) -> Vec<i64> {
+    let new: BTreeMap<i64, [f64; 4]> = new.iter().copied().collect();
+    let old = &old[..old.len().saturating_sub(1)];
+    old.iter().filter(|(t, x)| new.get(t).is_none_or(|y| x.iter().zip(y).any(|(a, b)| !((a - b).abs() <= 1e-9 * b.abs())))).map(|x| x.0).collect()
+}
+/// The bars of the file, in order.
+fn ohlc(p: &Path) -> Res<Vec<Bar>> {
     let mut c = read_cols(p, &["open_time", "open", "high", "low", "close"])?;
     let t = c.remove(0).i()?;
     let v: Vec<Vec<f64>> = c.into_iter().map(|x| x.f()).collect::<Res<_>>()?;
@@ -498,5 +555,6 @@ pub fn main(strategy: &str, start: &str, now: f64) -> Res<()> {
     let src = Src { data: &data, now: (now * 1000.0) as i64, get: &crate::web::get, pause: Duration::from_millis(250) };
     if strategy == "kimp-windows" { return src.kimp_windows(start) }
     let bad = src.ready(&at_runtime::yaml::config(Path::new("config.yaml"))?, strategy, parse_iso(&format!("{start}T00:00:00"))? / 1000);
+    for l in TOLD.lock().unwrap_or_else(|e| e.into_inner()).drain(..) { println!("{WARN}{l}") }      // as above
     if bad.is_empty() { println!("{strategy}: replay data fetched up to now"); Ok(()) } else { Err(format!("{strategy}: not fetched — {}", bad.join(" · "))) }
 }
