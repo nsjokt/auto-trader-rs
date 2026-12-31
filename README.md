@@ -74,7 +74,7 @@ first (until 2026-12-26):   Pine → Python → Rust
 now:                        Pine → Rust
 ```
 
-**Why Python came first.** Both converters were written for this project; what ran the Python is [PyneCore](https://github.com/PyneSys/pynecore), an open-source Pine runtime by PyneSys (Apache-2.0). That gave a right answer to hold the Rust code against, and a difference showed which half of the way was wrong. The first strategy was moved like this until every trade was the same.
+**Why Python came first.** Both converters were written for this project, and the first half can be used by itself: [pine2pyne](https://github.com/nsjokt/pine2pyne). What ran the Python is [PyneCore](https://github.com/PyneSys/pynecore), an open-source Pine runtime by PyneSys (Apache-2.0). That gave a right answer to hold the Rust code against, and a difference showed which half of the way was wrong. The first strategy was moved like this until every trade was the same.
 
 **Why Python is gone.** The direct converter gave the same decisions as the older route on every bar of the five test series. After that the step in the middle was one more place for mistakes, and a second language to install and keep up to date.
 
@@ -95,6 +95,9 @@ The limits: not all of Pine is supported, and conversion only makes sure the rul
 | `docs/README.md` | Documentation index |
 
 Design documents from before 2026-12-28 are in Korean. Everything else is in English; the screens can be switched to Korean.
+
+## Related project
+**[pine2pyne](https://github.com/nsjokt/pine2pyne)** converts Pine Script (v4, v5, v6) to Python that runs in PyneCore, on your own computer. It came out of this program and was the first half of its way from Pine to Rust. Take it when you want a TradingView script in Python; this program itself no longer needs it.
 
 ## Notices
 - Built by one person for their own use. Running a crypto trading bot with other people's money may fall under Virtual Asset Service Provider (VASP) regulation in South Korea. Past performance does not guarantee future results, and paper results do not show how real orders would fill.
