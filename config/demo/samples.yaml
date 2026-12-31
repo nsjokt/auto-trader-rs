@@ -1,0 +1,17 @@
+# The two sample strategy files on paper in the demo (compose.demo.yml lays this over config.yaml as config/private.yaml).
+# Your own copy: put such a section into config/private.yaml — docs/DEVELOPMENT.md, "From the file to paper".
+sma_trend:            # strategies/sma_trend.pine
+  enabled: true
+  coins: [BTC, ETH]
+pullback:             # strategies/pullback.py
+  enabled: true
+  coins: [BTC, ETH]
+isolation:
+  sleeves:
+    sma_trend: {deploy_frac: 1, wallets: {binance: {asset: USDT, seed: 1}}}
+    pullback: {deploy_frac: 1, wallets: {binance: {asset: USDT, seed: 1}}}
+strategy_weights:
+  sma_trend_btc: 0.05
+  sma_trend_eth: 0.05
+  pullback_btc: 0.05
+  pullback_eth: 0.05

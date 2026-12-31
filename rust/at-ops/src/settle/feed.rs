@@ -23,12 +23,20 @@ fn fetch(root: &Path, data: &Path, a: &str, b: &str) -> Res<Vec<String>> {
     let bot = super::run::build(root, "at-jobs")?;
     run(Command::new(bot).args(["replaydata", a, b]).current_dir(root).env("AT_DATA_ROOT", data)).map(|o| told(&o))
 }
+/// The first name ours has and the new table lacks. Lists may get shorter (an exchange changes its tiers).
+fn lost(new: &Value, old: &Value, at: &str) -> Option<String> {
+    let Value::Object(o) = old else { return None };
+    o.iter().find_map(|(k, v)| { let at = format!("{at}/{k}"); match new.get(k) { Some(n) if n.is_object() == v.is_object() => lost(n, v, &at), _ => Some(at) } })
+}
 /// Replaces a file with the one from the container. Refused when its history is shorter — copying everything once cut the Mac's long histories in 115 files (12-23).
 pub fn take(new: &Path, old: &Path) -> Res<()> {
     let io = |e: std::io::Error| format!("{}: {e}", old.display());
     let bars = new.extension().is_some_and(|x| x == "parquet");
     if bars && times(new)?.is_empty() { return Err(format!("{}: the bar file received is empty — not put in place", old.display())) }
-    if old.exists() {
+    if old.exists() && new.extension().is_some_and(|x| x == "json") {      // written anew each time, so its size says nothing
+        let read = |f: &Path| -> Res<Value> { serde_json::from_slice(&std::fs::read(f).map_err(io)?).map_err(|e| format!("{}: not readable, not written over: {e}", f.display())) };
+        if let Some(k) = lost(&read(new)?, &read(old)?, "") { return Err(format!("{}: what came from operation has no {k} — not written over", old.display())) }
+    } else if old.exists() {
         let shorter = if bars {
             let (n, o) = (times(new)?, times(old)?);
             n.len() < o.len() || n.iter().min() > o.iter().min() || n.iter().max() < o.iter().max()

@@ -169,7 +169,7 @@ fn go() -> Res<(String, i32)> {
     }
     matrix::save(&out, &a, &rows)?;
     if let Some(p) = f.get("--trades") { at_ops::replace(&PathBuf::from(p), &matrix::trades_csv(&rows))? }
-    for r in rows.iter().filter(|r| r.pass).take(10) { println!("pass {} {}", r.at.join("/"), r.set) }
+    for l in rows.iter().filter_map(matrix::told).take(10) { println!("{l}") }
     for r in rows.iter().filter(|r| r.state == matrix::State::Missing).take(10) { println!("no data {} {}: {}", r.at.join("/"), r.set, r.why) }
     for r in rows.iter().filter(|r| r.state == matrix::State::Failed).take(10) { println!("failed {} {}: {}", r.at.join("/"), r.set, r.why) }
     let line = format!("{} · {:.1} s → {}", matrix::counts(&rows), t0.elapsed().as_secs_f64(), out.display());

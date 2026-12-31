@@ -38,8 +38,8 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops ship
 
 | Task | Where | Also required |
 |---|---|---|
-| Try a new strategy idea | A candidate file in `rust/at-lab/src/candidates/` (signals only) | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
-| Put in or take out a strategy as a file | `strategies/<name>.pine`, see below | `at-lab plugins`, then the same verdict path as any candidate |
+| Try a new strategy idea in Rust | A candidate file in `rust/at-lab/src/candidates/` (signals only; sample: `channel.rs`) and its line in `mod.rs` | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
+| Put in or take out a strategy as a file | `strategies/<name>.pine` or `strategies/<name>.py`, see below. Three samples with their results: [`EXAMPLES.md`](EXAMPLES.md) | `at-lab plugins`, then the same verdict path as any candidate |
 | Put in a strategy written in words | `strategies/<name>.idea.md` (the model writes the Pine file) or `strategies/<name>.llm.md` (the model judges by the text), see below | `at-lab write`, `at-lab plugins` |
 | Try someone else's Pine script without committing it | `at-lab import` | Same verdict path as any candidate |
 | Fix a bug in a live strategy | `rust/at-engines/src/<strategy>.rs` | Failing test first · settlement diff before and after · mutation check |
@@ -72,16 +72,34 @@ rust/target/release/at-lab judge my_rule --venues binance,upbit --markets spot -
 rm strategies/private/my_rule.pine                                     # take out, then build again
 ```
 
-The sample is `strategies/sma_trend.pine`. The file is Pine v5 or v6 as TradingView runs it, with a header: the comment lines at the top, one `key: value` each, ended by the first blank line.
+The samples are `strategies/sma_trend.pine` and `strategies/pullback.py`. The file is Pine v5 or v6 as TradingView runs it, or Python as described below, with a header: the comment lines at the top (`//` in Pine, `#` in Python), one `key: value` each, ended by the first blank line.
 
 | Key | Value | Needed |
 |---|---|---|
-| `name` | The file name without `.pine`: lower-case letters, digits, `_`; not the name of an engine, a candidate, a config section or an `at-lab` command | always |
+| `name` | The file name without its ending: lower-case letters, digits, `_`; not the name of an engine, a candidate, a config section or an `at-lab` command | always |
 | `what` | One line for a beginner | always |
 | `market` | `spot`, `perp`, or `equity` (stocks: daily bars only, for tests only — no paper trading) | always |
 | `interval` | `1h`, `2h`, `4h`, `8h` or `1d` | always |
 | `long`, `short`, `exit` | When an `indicator()` buys, sells and closes: a plot name, `plot>number`, `plot<number` or `plot>plot2` | `indicator()` only: `long` or `short`; with only one of them also `exit` or `hold` |
 | `hold` | Close after this many bars | see above |
+
+**In Python.** The file is translated like a Pine file, never run by Python, so no Python has to be installed and nothing can be imported. It uses Pine's own names (`close`, `ta.rsi`, `strategy.entry`, `input.int`) in Python's grammar, the form [PyneCore](https://github.com/PyneSys/pynecore) scripts have: most of what [pine2pyne](https://github.com/nsjokt/pine2pyne) writes from a Pine v6 script goes in as it is.
+
+| You write | It means |
+|---|---|
+| `x[1]` | The value one bar ago |
+| `n: Persistent[int] = 0` | Keeps its value from bar to bar (`var` in Pine). Every other variable starts anew on each bar |
+| `if`, `elif`, `else`, `a if c else b`, `and`, `or`, `not`, `+=` | As in Python |
+| `for k in range(a, b, step)`, `while`, `break`, `continue` | As in Python: the end is not reached. The step is a number written out |
+| `def f(x): … return y` | As in Python, also with a `return` in the middle, but not inside a loop. Each place that calls it has its own memory, as in Pine |
+| `a, b, c = ta.macd(close, 12, 26, 9)` | Several results at once. `ta.macd(…)[0]` does not work: `[0]` is a bar |
+| `%` | As in Pine: the sign of the left side |
+| `strategy("title", default_qty_type=strategy.percent_of_equity, default_qty_value=10)` | The size of an order, as in Pine. Write it (see "Size" below). `indicator("title")` makes it an indicator, with `long`, `short`, `exit`, `hold` in the header |
+| `from pynecore…`, `@script.strategy(…)` over `def main(…)`, `"""@pyne"""` | Accepted and not needed |
+
+Refused with the line and what to write instead: every other `import`, classes, lists and dictionaries in Python's own brackets (`array.new_float()` works), `lambda`, `try`, `with`, `print`, f-strings, `**`, `//`, `a < b < c`, and a variable that may have no value where it is read (set it before the block).
+
+**Size.** Give `strategy()` a `default_qty_value` well under 100, in both languages. Without it TradingView's rule holds: an order takes all of the capital, and when the next bar opens a little above the close it cannot be paid for and is left out. The script then misses trades that the paper engine makes, and the check "same as the paper engine" fails. The number has no effect on the returns `at-lab` prints or on the size on paper.
 
 **Stocks** (`market: equity`, exchanges `us` and `kr`, `1d` only): the bars come from the copy of the quote store (`data/market_snapshot`, made once a day by the running service). Prices are without splits and dividends, so holding through one earns what it really earned. A trading day without a bar stops the cell and is named (KODEX 200 has 16 such days and cannot be measured). A halted day (volume 0) is seen by the signal but nothing fills on it. Korea's tax on sales is in the cost; ETFs pay none in reality, so theirs come out too low.
 A script that buys with all of its capital (`default_qty_value = 100`) loses most entries on stocks: TradingView cancels an order that opens above yesterday's close for lack of money. Write 10; `at-lab` measures with the whole capital anyway.
@@ -136,7 +154,7 @@ What the engine does with the script:
 **Never edit a file that is switched on.** An edited file is another strategy under an old name: give it a new name and judge it again. The settlement notices the edit and runs everything anew, but the ledger keeps the trades of both.
 
 Not seen before it happens: what a script does with bars that have not come yet (a rare branch that adds or trails), and the exchange's own price step, which is guessed from the bars.
-- The public copy carries the sample only: the check of the public export fails on any other file directly in `strategies/`.
+- The public copy carries the two samples only: the check of the public export fails on any other file directly in `strategies/`.
 
 ### A strategy in words
 

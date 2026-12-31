@@ -278,6 +278,12 @@ pub fn trades_csv(rows: &[Row]) -> String {
     s
 }
 
+/// A measured cell in one line, as it is printed: at the highest cost, on all of the capital. None = not measured.
+pub fn told(r: &Row) -> Option<String> {
+    let s = r.scores.last().filter(|_| r.state == State::Ran)?;
+    let pc = |x: f64| if x.is_finite() { format!("{x:+.1}%") } else { "unknown".into() };
+    Some(format!("{} {} {}: {} trades · {} a year · deepest fall {} · just holding {} a year", if r.pass { "pass" } else { "fail" }, r.at.join("/"), r.set, s.trades.len(), pc(s.cagr), pc(s.mdd), pc(r.hold)))
+}
 pub fn counts(rows: &[Row]) -> String {
     let n = |s: State| rows.iter().filter(|r| r.state == s).count();
     format!("cells {} · ran {} · passed {} · not applicable {} · no data {} · failed {}", rows.len(), n(State::Ran), rows.iter().filter(|r| r.pass).count(), n(State::NotFor), n(State::Missing), n(State::Failed))

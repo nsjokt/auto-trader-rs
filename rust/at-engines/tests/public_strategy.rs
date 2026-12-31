@@ -213,6 +213,23 @@ fn every_switched_on_engine_is_in_the_compose_list_and_its_bars_are_collected() 
     if compose.is_some() && sample() { assert_eq!(missing(&with(SAMPLE, json!({"enabled": true, "coins": ["BTC", "NOCOIN"]}), &["BTC", "NOCOIN"])), ["docker-compose.yml --specs: sma_trend_binance_btc_1d", "docker-compose.yml --specs: sma_trend_binance_nocoin_1d", "config/instruments.yaml: BINANCE:NOCOINUSDT.SPOT 1d"]) }
 }
 
+/// The demo (compose.demo.yml): both sample files are switched on, every engine the config makes is in its list, and its bars are collected.
+#[test]
+fn the_demo_trades_the_samples() {
+    if !["sma_trend", "pullback"].iter().all(|n| at_engines::plugins::find(n).is_some()) { return }      // taken out by the owner
+    let mut c = yaml::read(&root().join("config.yaml")).unwrap();
+    yaml::merge(&mut c, yaml::read(&root().join("config/demo/samples.yaml")).unwrap(), "").unwrap();
+    let p = plans(&c).unwrap();
+    let compose = std::fs::read_to_string(root().join("compose.demo.yml")).unwrap();
+    let mut listed: Vec<&str> = compose.split("/app/data/rust/").skip(1).filter_map(|x| x.split_once(".spec.json")).map(|x| x.0).collect();
+    let mut made: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
+    listed.sort();
+    made.sort();
+    assert_eq!(listed, made);
+    let list = yaml::read(&root().join("config/demo/instruments.yaml")).unwrap();
+    for p in &p { let id = format!("BINANCE:{}USDT.SPOT", p.coin); assert!(list["instruments"].as_array().unwrap().iter().any(|i| i["inst_id"] == json!(id) && i["tfs"].as_array().unwrap().contains(&json!(p.interval))), "{id} {}", p.interval) }
+}
+
 // ── live loop on bar close (virtual clock over a golden trade) ──
 fn golden_trade() -> (Value, Value) {
     let v = read(root().join("tests/golden/m89/directional_spec.json"));

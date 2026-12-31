@@ -19,10 +19,10 @@ Where it stands today:
 
 Both pictures are the demo below, a minute after its first start: nothing bought, because the price is under its average.
 
-- **One example strategy.** This repository carries the frame and one basic strategy — the trend satellite (`directional`: hold spot while the close is above a moving average) — plus manual paper orders from the screen.
+- **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, plus manual paper orders from the screen.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
 
-> Backtest and paper-trading results do not guarantee future returns. No performance numbers are written here — read the current values from the screens and from the settlement (`at-ops settle`).
+> Backtest and paper-trading results do not guarantee future returns. The only performance numbers in this repository are the backtests of the three samples in [docs/EXAMPLES.md](docs/EXAMPLES.md), printed by a command you can run yourself.
 
 ![System — nine services and where data flows](docs/img/system.svg)
 
@@ -55,8 +55,8 @@ How to use both: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), section 3.
 | `rust/at-data` | Fetching and storing market data |
 | `rust/at-web` · `webapp` | Web server · web UI |
 | `rust/at-jobs` | Scheduled jobs · messenger · LLM judgement ledgers |
-| `rust/at-lab` · `at-pine` | Strategy-candidate testing · Pine-to-Rust conversion |
-| `strategies/` | Strategies as files, one Pine file each |
+| `rust/at-lab` · `at-pine` | Strategy-candidate testing · Pine and Python to Rust |
+| `strategies/` | Strategies as files, one Pine or Python file each |
 | `rust/at-ops` | Tests · settlement · deploy · checks |
 
 ## Try it
@@ -64,7 +64,13 @@ Needed: Docker. No keys, no account.
 ```bash
 docker compose -f compose.demo.yml up --build
 ```
-Then open `http://127.0.0.1:8000/app/`. The first build takes a few minutes. It fetches the daily bars of BTC and ETH from Binance's public addresses (they do not answer from every country), judges them with the example strategy at once and at every daily close (00:00 UTC), and trades on paper only. An empty list of holdings means the price is below its average. Other port: `DASH_PORT=8017` in front. Remove everything it stored: `docker compose -f compose.demo.yml down -v`.
+Then open `http://127.0.0.1:8000/app/`. The first build takes a few minutes. It fetches the daily and 4-hour bars of BTC and ETH from Binance's public addresses (they do not answer from every country), judges them with the example strategy at once and at every daily close (00:00 UTC), and trades on paper only. The Pine and the Python sample trade next to it, from their next own signal on. An empty list of holdings means the price is below its average. Other port: `DASH_PORT=8017` in front. Remove everything it stored: `docker compose -f compose.demo.yml down -v`.
+
+### What would the samples have earned?
+```bash
+docker compose -f compose.demo.yml run --rm samples
+```
+Three strategies, written in Pine, Python and Rust, over the whole history of BTC and ETH on two exchanges, costs included. It prints the return of a year, the deepest fall and what just holding the coin gave, then the verdict of a test that is built to reject. The first time it builds for some minutes, then it takes two or three. The code, the output and how to read it: **[docs/EXAMPLES.md](docs/EXAMPLES.md)**.
 
 ## Working on it
 Needed: Docker, Rust (rustup), Node 22.
@@ -78,7 +84,7 @@ rust/target/release/at-ops status                      # the last line is the ve
 The stack file of the operating copy (nine services) is not published; `compose.demo.yml` runs the five that trading and the screens need. Run a tool with no arguments to see its usage (`at-ops`, `at-lab`).
 
 ## Adding a strategy
-**As a file, to test an idea:** put one Pine file in `strategies/` (sample: `strategies/sma_trend.pine`), build, and `at-lab plugins` lists it; `at-lab <name>` measures it and `at-lab judge <name>` gives a verdict. Header and commands: `docs/DEVELOPMENT.md` section 3. A general engine can then trade it on paper: switched on in the config, never by itself.
+**As a file, to test an idea:** put one Pine or Python file in `strategies/` (samples: `sma_trend.pine`, `pullback.py`), build, and `at-lab plugins` lists it; `at-lab <name>` measures it and `at-lab judge <name>` gives a verdict. Header and commands: `docs/DEVELOPMENT.md` section 3. A general engine can then trade it on paper: switched on in the config, never by itself.
 
 **As an engine that trades on paper:** write its engine file next to `rust/at-engines/src/directional.rs`, add one record to the table in `rust/at-engines/src/registry.rs` (id, label, legs, config translation, live and replay builders, data feed, judgement rule, chart plan), and give it a section in `config.yaml`. Nothing else names a strategy — `rust/at-engines/tests/house_rules.rs` checks that strategy files hold no symbol names and never write the ledger.
 
@@ -87,12 +93,14 @@ Trading ideas are mostly shared as Pine, TradingView's language. The program con
 
 ```
 first (until 2026-12-26):   Pine → Python → Rust
-now:                        Pine → Rust
+now:                        Pine → Rust,  Python → Rust
 ```
 
 **Why Python came first.** Both converters were written for this project, and the first half can be used by itself: [pine2pyne](https://github.com/nsjokt/pine2pyne). What ran the Python is [PyneCore](https://github.com/PyneSys/pynecore), an open-source Pine runtime by PyneSys (Apache-2.0). That gave a right answer to hold the Rust code against, and a difference showed which half of the way was wrong. The first strategy was moved like this until every trade was the same.
 
-**Why Python is gone.** The direct converter gave the same decisions as the older route on every bar of the five test series. After that the step in the middle was one more place for mistakes, and a second language to install and keep up to date.
+**Why Python is gone as a step.** The direct converter gave the same decisions as the older route on every bar of the five test series. After that the step in the middle was one more place for mistakes, and a second language to install and keep up to date.
+
+**Why it is back as a way to write.** Many people know Python and not Pine. A strategy file may be written in either; both become the same tree inside the converter, and from there on there is one way. Nothing is run by Python.
 
 **What it brings:**
 - **One source.** The Pine file stays the original: open it in TradingView, change it there, build again. Nobody copies rules by hand, which is where our own earlier hand-made version differed from the original.
@@ -108,12 +116,13 @@ The limits: not all of Pine is supported, and conversion only makes sure the rul
 | `docs/ARCHITECTURE.md` | Structure: services, crates, the path of one bar, order states |
 | `docs/PRINCIPLES.md` | Invariants, what we aim for, what we avoid |
 | `docs/DEVELOPMENT.md` | Commands, where to change what, the change procedure |
+| `docs/EXAMPLES.md` | Three small strategies from the file to the returns |
 | `docs/README.md` | Documentation index |
 
 Design documents from before 2026-12-28 are in Korean. Everything else is in English; the screens can be switched to Korean.
 
 ## Related project
-**[pine2pyne](https://github.com/nsjokt/pine2pyne)** converts Pine Script (v4, v5, v6) to Python that runs in PyneCore, on your own computer. It came out of this program and was the first half of its way from Pine to Rust. Take it when you want a TradingView script in Python; this program itself no longer needs it.
+**[pine2pyne](https://github.com/nsjokt/pine2pyne)** converts Pine Script (v4, v5, v6) to Python that runs in PyneCore, on your own computer. It came out of this program and was the first half of its way from Pine to Rust. Take it when you want a TradingView script in Python; this program itself no longer needs it, and reads most of what it writes as a strategy file.
 
 ## Notices
 - Built by one person for their own use. Running a crypto trading bot with other people's money may fall under Virtual Asset Service Provider (VASP) regulation in South Korea. Past performance does not guarantee future results, and paper results do not show how real orders would fill.

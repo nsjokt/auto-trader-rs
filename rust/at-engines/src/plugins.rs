@@ -72,7 +72,7 @@ mod tests {
         }
         assert!(taken("two", &[], &["two_binance_x"]).is_some() && taken("two_binance_x", &[], &["two"]).is_some());      // both files are told
         for c in CANDIDATES { assert!(taken(c, &[], &[]).is_some_and(|w| w.contains("candidate")), "{c}") }
-        assert_eq!(CANDIDATES.is_empty(), !cfg!(private));
+        assert!(CANDIDATES.contains(&"channel"));      // the build found the list
     }
     /// A section of the config that is neither a strategy nor listed here could be taken over by a file of that name.
     #[test]

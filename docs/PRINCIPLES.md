@@ -77,7 +77,7 @@ Heavy work (tests, builds, settlement, deploys) runs one at a time through `at-o
 | A second path that does the same job | Only one side gets fixed | One door (2.5) |
 | Split shared code into small modules | The places to fix scatter | Keep it in the engine floor |
 | Leave unused code around | Readers think it is alive | Delete it (history is in git) |
-| Write performance numbers in documents | Wrong the next day | Read them from the screens and the settlement |
+| Write performance numbers in documents | Wrong the next day | Read them from the screens and the settlement. One exception: `docs/EXAMPLES.md`, the dated output of the three samples and the command that prints it |
 | Peek at research data early, or change rules on interim results | The verdict is contaminated | Once, as pre-registered |
 | Get around a blocking guard by another route | The guard loses its meaning | Fix the cause or ask a person |
 | Wait by polling | Costs without progress | Leave it to notifications and background jobs, do other work |

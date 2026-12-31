@@ -1,6 +1,8 @@
-# The whole program on paper with the example strategy, without keys or accounts:
+# The whole program on paper with the sample strategies, without keys or accounts:
 #   docker compose -f compose.demo.yml up --build      then http://127.0.0.1:8000/app/
 # The first build takes several minutes. Stop: Ctrl+C. Start over from nothing: docker compose -f compose.demo.yml down -v
+# How would the samples have done? Two or three minutes, prints the yearly returns and puts the verdicts on the screen "Tests":
+#   docker compose -f compose.demo.yml run --rm samples
 # Left out: the other scheduled jobs, messenger, collectors, the guard program — the screens call what they feed missing.
 name: auto-trader-demo
 
@@ -12,6 +14,8 @@ x-common: &common
     - data:/app/data
     - logs:/app/logs
     - reports:/app/reports
+    - results:/app/results            # here too, or `down -v` leaves it: it skips what only a profile uses
+    - ./config/demo/samples.yaml:/app/config/private.yaml:ro            # switches the two sample files on
     - ./config/demo/maint_tiers.json:/app/data/maint_tiers.json:ro      # Binance's margin steps for manual orders
 
 services:
@@ -30,7 +34,7 @@ services:
     <<: *common
     environment:
       TRADING_MODE: paper
-    command: ["at-bot", "desk", "--specs", &specs "/app/data/rust/directional_binance_btc_1d.spec.json,/app/data/rust/directional_binance_eth_1d.spec.json,/app/data/manual/manual.spec.json", "--state", "/app/data", "--logs", "/app/logs", "--owner", "desk", "--md", "http://marketdata:8090", "--duties", "tell,account,alive", "--config", "/app/config.yaml"]
+    command: ["at-bot", "desk", "--specs", &specs "/app/data/rust/directional_binance_btc_1d.spec.json,/app/data/rust/directional_binance_eth_1d.spec.json,/app/data/rust/sma_trend_binance_btc_1d.spec.json,/app/data/rust/sma_trend_binance_eth_1d.spec.json,/app/data/rust/pullback_binance_btc_4h.spec.json,/app/data/rust/pullback_binance_eth_4h.spec.json,/app/data/manual/manual.spec.json", "--state", "/app/data", "--logs", "/app/logs", "--owner", "desk", "--md", "http://marketdata:8090", "--duties", "tell,account,alive", "--config", "/app/config.yaml"]
     depends_on:
       marketdata: {condition: service_healthy}
     healthcheck:
@@ -64,7 +68,22 @@ services:
     depends_on:
       desk: {condition: service_healthy}
 
+  # past returns of the three samples; runs only when it is asked for
+  samples:
+    <<: *common
+    build: {context: ., target: lab}
+    image: auto-trader-demo-lab
+    profiles: [samples]
+    restart: "no"
+    volumes:
+      - data:/app/data
+      - reports:/app/reports
+      - results:/app/results
+      - ./config/demo/samples.yaml:/app/config/private.yaml:ro
+    command: ["sh", "config/demo/samples.sh"]
+
 volumes:
   data:
   logs:
   reports:
+  results:

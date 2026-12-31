@@ -4,7 +4,8 @@ use crate::data::Bars;
 use crate::sim::{Rules, Signals};
 
 /// Public candidates; `all()` lists the private ones (private/, M107.2) first, then these.
-pub static ALL: &[&Candidate] = &[];
+pub static ALL: &[&Candidate] = &[&channel::IT];
+mod channel;
 #[cfg(private)]
 mod private;
 #[cfg(private)]

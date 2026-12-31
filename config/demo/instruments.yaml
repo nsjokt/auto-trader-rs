@@ -7,6 +7,7 @@ instruments:
   venue_symbol: BTCUSDT
   tfs:
   - 1d
+  - 4h
   ct_val: 1.0
   tick_size: 0.01
   calendar_id: 24x7
@@ -24,6 +25,7 @@ instruments:
   venue_symbol: ETHUSDT
   tfs:
   - 1d
+  - 4h
   ct_val: 1.0
   tick_size: 0.01
   calendar_id: 24x7

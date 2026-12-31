@@ -44,6 +44,13 @@ COPY --from=claude /usr/local/bin/claude /usr/local/bin/claude
 RUN claude --version
 ENV DISABLE_AUTOUPDATER=1
 
+# Only for the samples of compose.demo.yml: measures strategies on past bars. at-lab knows its folder by config.yaml and rust/, and calls sha1sum by its name on a Mac
+FROM run AS lab
+COPY --from=rust /src/target/release/at-lab /usr/local/bin/
+USER root
+RUN mkdir rust && ln -s /usr/bin/sha1sum /usr/local/bin/shasum
+USER trader
+
 # Only for the bar-close emulator (at-ops clock) — operation picks run and llm
 FROM rust AS shift
 RUN rustc -O --edition 2021 --crate-type cdylib -o /shift.so at-ops/emu/shift.rs
