@@ -37,6 +37,10 @@ fn volume_is_in_coins_and_a_shifted_row_is_refused() {
     let good = r#"[[1798156800000,"60.94","61.5","59.7","59.94","1234.5",1798243199999,"74000.1",99,"600.1","36000.2","0"]]"#;
     assert_eq!(bn(good).unwrap()[0].base_vol, 1234.5);
     assert!(bn(&good.replace(r#""0"]"#, "\"0\",1]")).is_err() && bn(&good.replace(r#""60.94","#, "")).is_err());      // a wrong number of fields, or shifted by one
+    // Binance's own answer for 2017-09-06T16:00: nobody traded, and the bar closes the moment it opens. It is a bar — refusing it stops the collection of every series that starts before it.
+    let still = r#"[[1504713600000,"4619.43000000","4619.43000000","4619.43000000","4619.43000000","0.00000000",1504713600000,"0.00000000",0,"0.00000000","0.00000000","0"]]"#;
+    assert_eq!(x(BnSpot).read_bars(&v(still), false, 7).unwrap()[0].open_time, 1_504_713_600_000);
+    assert!(x(BnSpot).read_bars(&v(&still.replace(r#""0.00000000",1504713600000"#, r#""0.00000000",1504713599999"#)), false, 7).is_err());      // closed before it opened
     assert!(bn(&good.replace("1798243199999", "1798156800000")).is_err() && bn(&good.replace("61.5", "x")).is_err());
     assert!(bn(r#"{"code":-1121,"msg":"Invalid symbol."}"#).is_err());
     assert_eq!(bn("[]").unwrap(), []);

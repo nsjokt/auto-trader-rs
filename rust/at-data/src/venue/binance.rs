@@ -34,8 +34,10 @@ impl Exchange for Binance {
     }
     /// open_too is not used: the answer has no "finished" mark, so the collecting side tells by the closing time.
     fn read_bars(&self, v: &Value, _open_too: bool, now_ms: i64) -> Res<Vec<Row>> {
-        // There must be 12 fields with the closing time after the opening time — an answer shifted by one field looks plausible enough to pass the gate
-        rows(v, v, |x| (x.as_array().is_some_and(|a| a.len() == 12) && ms(&x[6]) > ms(&x[0])).then(|| row(ms(&x[0])?, [&x[1], &x[2], &x[3], &x[4], &x[5]], now_ms)).flatten().map(Some))
+        // There must be 12 fields with the closing time after the opening time — an answer shifted by one field looks plausible enough to pass the gate.
+        // Equal only without a trade: that is how Binance answers for 2017-09-06T16:00
+        let whole = |x: &Value| x.as_array().is_some_and(|a| a.len() == 12) && (ms(&x[6]) > ms(&x[0]) || ms(&x[6]) == ms(&x[0]) && x[8] == 0);
+        rows(v, v, |x| whole(x).then(|| row(ms(&x[0])?, [&x[1], &x[2], &x[3], &x[4], &x[5]], now_ms)).flatten().map(Some))
     }
     fn answers_window_only(&self) -> bool { false }
     fn clock_of(&self) -> Place { if self.perp { Place::BnPerp } else { Place::BnSpot } }
