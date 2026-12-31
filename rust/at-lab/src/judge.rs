@@ -20,6 +20,7 @@ const MIN_BARS: usize = 260;
 /// Round-trip slippage on top of the fee: normal · the tool's stress · the upper end of the skill's 'real cost' (0.3 % per side).
 const SLIP: [f64; 3] = [0.002, 0.004, 0.006];
 const PLACEBOS: usize = 1000;
+const LOOKS: usize = 50;
 const SEED: u64 = 52;
 
 /// One axis. ok = None is unknown (could not be measured) — not a pass.
@@ -82,12 +83,28 @@ pub fn looks_ahead(signal: fn(&Bars, &[f64; 4]) -> Signals, b: &Bars, p: &[f64; 
         (*a..(a + step).min(n)).filter(|k| {
             x.push(b.t[*k], b.row(*k));
             x.rate.extend(b.rate.get(*k));
-            let g = signal(&x, p);
-            g.fills.is_none() && g.dir.len() != k + 1 || g.dir.last() != all.dir.get(*k) || g.exit.get(*k) != all.exit.get(*k)
-                || g.stop != all.stop || [&g, &all].map(|g| g.fills.as_ref().map(|f| f.iter().filter_map(|f| f.upto(*k)).collect::<Vec<_>>())).windows(2).any(|w| w[0] != w[1])
+            differs(&signal(&x, p), &all, *k)
         }).collect::<Vec<_>>()
     }).concat();
     (bad.len(), bad.first().copied())
+}
+
+/// Is the signal of bar k, made from the bars up to it (g), another one than from all bars?
+fn differs(g: &Signals, all: &Signals, k: usize) -> bool {
+    g.fills.is_none() && g.dir.len() != k + 1 || g.dir.last() != all.dir.get(k) || g.exit.get(k) != all.exit.get(k)
+        || g.stop != all.stop || [g, all].map(|g| g.fills.as_ref().map(|f| f.iter().filter_map(|f| f.upto(k)).collect::<Vec<_>>())).windows(2).any(|w| w[0] != w[1])
+}
+/// The same question asked at a few bars only, for the matrix: where the signal acts (a peek shows there) and evenly over the rest. → first bar that saw the future.
+/// shortcut: finding nothing here proves nothing, the verdict asks at every bar.
+pub fn peeks(signal: fn(&Bars, &[f64; 4]) -> Signals, b: &Bars, p: &[f64; 4], all: &Signals) -> Option<usize> {
+    let n = b.t.len();
+    let mut act: Vec<usize> = (0..n).filter(|k| all.dir.get(*k).is_some_and(|d| *d != 0) || all.exit.get(*k) == Some(&true)).collect();
+    for f in all.fills.iter().flatten() { for i in [Some(f.entry.0), f.exit.map(|x| x.0)].into_iter().flatten() { act.extend([i.saturating_sub(1), i]) } }
+    let some = |l: Vec<usize>| -> Vec<usize> { let step = l.len().div_ceil(LOOKS).max(1); l.into_iter().step_by(step).collect() };
+    let mut at = [some(act), some((0..n).collect())].concat();
+    at.sort_unstable();
+    at.dedup();
+    at.into_iter().filter(|k| *k < n).find(|k| { let mut x = b.clone(); x.cut(k + 1); differs(&signal(&x, p), all, *k) })
 }
 
 /// Placebo: shifts the trade schedule of all symbols by the same amount (sides and bars held stay) and trades from open to open. p = share with a mean at or above the real one.

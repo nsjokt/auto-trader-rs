@@ -126,6 +126,25 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
         t.row
     }).collect())
 }
+/// One candidate cell: (a score per cost, simply holding, note).
+pub fn lab(c: &Candidate, set: &Set, l: &[(String, Sym)], (start, end): (f64, f64)) -> Res<(Vec<Score>, f64, String)> {
+    let cut: Vec<(&str, Sym)> = l.iter().map(|(b, s)| (b.as_str(), s.until(end))).collect();
+    let sigs: Vec<sim::Signals> = cut.iter().map(|(_, s)| (c.signal)(&s.sig, &set.p)).collect();
+    // before any number: a signal that saw later bars earns whatever it likes
+    for ((b, s), g) in cut.iter().zip(&sigs).filter(|x| x.1.stop.is_empty()) {
+        if let Some(k) = crate::judge::peeks(c.signal, &s.sig, &set.p, g) { return Err(format!("{b}: the signal of bar {} is another one without the bars after it — it looks ahead", iso_naive((s.sig.t[k] * 1e6) as i64))) }
+    }
+    let play = |cost: f64, late: usize| cut.iter().zip(&sigs).map(|((b, s), g)| sim::simulate(s, g, &set.rules, cost, late, start).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<_>>>();
+    let scores = COSTS.iter().map(|cost| {
+        let runs = play(*cost, 0)?;
+        let (all, late) = (sim::pool(&runs), sim::stats(&sim::pool(&play(*cost, 1)?)));
+        let s = sim::stats(&all);
+        let mut trades: Vec<Done> = cut.iter().zip(&runs).flat_map(|((b, _), r)| r.trades.iter().map(|t| Done { symbol: b.to_string(), side: t.side, opened: t.entry_t, closed: t.exit_t, entry: t.entry, exit: t.exit, reason: t.reason.into(), ret: t.ret, gain: t.ret / runs.len() as f64, mae: t.mae })).collect();
+        trades.sort_by(|x, y| x.closed.total_cmp(&y.closed));
+        Ok(Score { cost: *cost, trades, curve: all.realized, cagr: s.apr, mdd: s.mdd_mtm, mdd_realized: s.mdd_realized, calmar: s.calmar, sharpe: s.sharpe, sortino: s.sortino, exposure: s.exposure, late: late.apr })
+    }).collect::<Res<Vec<_>>>()?;
+    Ok((scores, hold(cut.iter().map(|x| &x.1), start, end), String::new()))
+}
 
 /// Passed = enough trades and a profit even at the highest cost. A candidate must also earn when it enters one bar late (this sifts out signals that saw the future).
 pub fn passes(s: &[Score], min_trades: usize, late: bool) -> bool { s.last().is_some_and(|x| x.trades.len() >= min_trades.max(1) && x.cagr > 0.0 && (!late || x.late > 0.0)) }
@@ -137,20 +156,7 @@ fn years(a: f64, z: f64) -> f64 { (z - a) / DAY / 365.25 }
 fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
     let (start, end) = row.span;
     match w {
-        Work::Lab(c, set, l) => {
-            let cut: Vec<(&str, Sym)> = l.iter().map(|(b, s)| (b.as_str(), s.until(end))).collect();
-            let sigs: Vec<sim::Signals> = cut.iter().map(|(_, s)| (c.signal)(&s.sig, &set.p)).collect();
-            let play = |cost: f64, late: usize| cut.iter().zip(&sigs).map(|((b, s), g)| sim::simulate(s, g, &set.rules, cost, late, start).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<_>>>();
-            let scores = COSTS.iter().map(|cost| {
-                let runs = play(*cost, 0)?;
-                let (all, late) = (sim::pool(&runs), sim::stats(&sim::pool(&play(*cost, 1)?)));
-                let s = sim::stats(&all);
-                let mut trades: Vec<Done> = cut.iter().zip(&runs).flat_map(|((b, _), r)| r.trades.iter().map(|t| Done { symbol: b.to_string(), side: t.side, opened: t.entry_t, closed: t.exit_t, entry: t.entry, exit: t.exit, reason: t.reason.into(), ret: t.ret, gain: t.ret / runs.len() as f64, mae: t.mae })).collect();
-                trades.sort_by(|x, y| x.closed.total_cmp(&y.closed));
-                Ok(Score { cost: *cost, trades, curve: all.realized, cagr: s.apr, mdd: s.mdd_mtm, mdd_realized: s.mdd_realized, calmar: s.calmar, sharpe: s.sharpe, sortino: s.sortino, exposure: s.exposure, late: late.apr })
-            }).collect::<Res<Vec<_>>>()?;
-            Ok((scores, hold(cut.iter().map(|x| &x.1), start, end), String::new()))
-        }
+        Work::Lab(c, set, l) => lab(c, set, l, (start, end)),
         Work::Live(p) => {
             // The bars are used only to measure moves against a trade and simple holding — the engine decides on its own data
             let paths = row.at[2].split('+').map(|b| {
