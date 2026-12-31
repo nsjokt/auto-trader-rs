@@ -1,7 +1,7 @@
 //! Addresses that read ledgers, judgement ledgers and settlement files: used by the engine screen, the chart screen and the messenger. All read only.
 use crate::calc::{context, engine as calc, judge, round, settled};
 use crate::ctx::{config, files, json_file, name, told, Ctx};
-use crate::ledger::{self as led, arr, has, label, meta, rows, Seat, JUDGES, SINCE};
+use crate::ledger::{self as led, arr, has, label, meta, rows, Seat, judges, SINCE};
 use crate::read_board::{badge, parity};
 use crate::route::{get, Route, Weight::{Heavy, Light}};
 use crate::strategy::{self, PLANS};
@@ -68,7 +68,7 @@ pub fn lines<'a>(cx: &Ctx, c: &Connection, seats: &'a [Seat]) -> Res<Vec<Line<'a
     }
     out.sort_by_key(|l| PLANS.iter().position(|p| p.id == l.group).unwrap_or(PLANS.len()));
     out.extend(seats.iter().filter(|s| s.aux).map(|s| Line { engine: s.engine.clone(), label: s.label.clone(), group: s.strategy.clone(), group_label: s.label.clone(), status: if s.state.is_none() { "off" } else if s.ok { "active" } else { "paused" }, coin: false, seat: Some(s) }));
-    out.extend(JUDGES.iter().map(|(e, n)| Line { engine: e.to_string(), label: n.to_string(), group: e.to_string(), group_label: n.to_string(), status: if cx.root.join("data").join(e).join("judgments.jsonl").metadata().is_ok_and(|m| m.len() > 0) { "active" } else if led::judge_ran(cx, e) { "paused" } else { "off" }, coin: false, seat: None }));
+    out.extend(judges(cx).iter().map(|(e, n)| Line { engine: e.to_string(), label: n.to_string(), group: e.to_string(), group_label: n.to_string(), status: if !led::judge_on(cx, e) { "off" } else if cx.root.join("data").join(e).join("judgments.jsonl").metadata().is_ok_and(|m| m.len() > 0) { "active" } else if led::judge_ran(cx, e) { "paused" } else { "off" }, coin: false, seat: None }));
     Ok(out)
 }
 /// Allocated capital. Empty while there is no wallet file yet.
@@ -160,14 +160,14 @@ fn detail(cx: &Ctx, e: &str, from: &str) -> Res<Option<Value>> {
 
 /// The data one judgement saw at that time. The snapshot file grows with every cycle, so only the cycle and symbol asked for are sent.
 fn seen(cx: &Ctx, q: &Req, a: &[&str]) -> Resp {
-    let Some((e, _)) = JUDGES.iter().find(|j| j.0 == a[0]) else { return Resp::error(404, "no such decision ledger") };
+    let Some((e, _)) = judges(cx).into_iter().find(|j| j.0 == a[0]) else { return Resp::error(404, "no such decision ledger") };
     let (Some(cycle), Some(coin)) = (q.arg("cycle"), q.arg("coin")) else { return Resp::error(400, "cycle and coin are needed") };
-    let find = |f: &str| led::lines(&cx.root.join("data").join(e).join(f)).map(|l| l.into_iter().rfind(|r| r["cycle"] == cycle));
+    let find = |f: &str| led::lines(&cx.root.join("data").join(&e).join(f)).map(|l| l.into_iter().rfind(|r| r["cycle"] == cycle));
     let (snap, judged) = match (find("snapshots.jsonl"), find("judgments.jsonl")) { (Ok(s), Ok(j)) => (s, j), (Err(e), _) | (_, Err(e)) => return Resp::error(503, &e) };
     let Some(snap) = snap else {
         return Resp::error(404, match judged.as_ref().map(|j| j["status"] == "missed") { Some(true) => "too late, the model was not called in this round — there is no data it saw", Some(false) => "there is a decision, but the data it saw was not saved", None => "no record of that round" });
     };
-    judge::seen(&snap["snapshot"], &judged.unwrap_or_default(), coin, *e == "live_judge_us").map_or_else(|| Resp::error(404, "the data of that round does not have this symbol"), |v| Resp::json(200, &v))
+    judge::seen(&snap["snapshot"], &judged.unwrap_or_default(), coin, e == "live_judge_us").map_or_else(|| Resp::error(404, "the data of that round does not have this symbol"), |v| Resp::json(200, &v))
 }
 
 // ── settlement, context of a trade ──

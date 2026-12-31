@@ -3,6 +3,7 @@ pub mod candidates;
 pub mod data;
 pub mod engine;
 pub mod fetch;
+pub mod idea;
 pub mod judge;
 pub mod llm;
 pub mod ledger;

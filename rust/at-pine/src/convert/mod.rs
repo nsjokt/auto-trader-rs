@@ -21,6 +21,12 @@ pub struct Out {
     /// Name, type and default of the inputs.
     pub inputs: Vec<(String, &'static str, String)>,
 }
+/// Names of the functions a script can call, in the order of the table (what the model is told when it writes one).
+pub fn known() -> Vec<&'static str> {
+    let mut l: Vec<&str> = table::FNS.lines().filter_map(|l| l.split_once('|')).map(|x| x.0).collect();
+    l.dedup();
+    l
+}
 /// origin = the name of the source for the header of the output.
 pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
     let (version, toks) = lex::lex(src).map_err(|e| vec![e])?;

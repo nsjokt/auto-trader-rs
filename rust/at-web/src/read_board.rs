@@ -2,7 +2,7 @@
 //! Only real values, from the ledger, the quote service and the state files of the trading program. A value that is not there is null with a reason. All read only.
 use crate::calc::{board as calc, comma, engine, judge as calc_judge, reasons, round};
 use crate::ctx::{each, files, json_file, name, stamp, told, Ctx};
-use crate::ledger::{self as led, arr, at_z, first, has, one, rows, side, Seat, JUDGES, REAL, SINCE};
+use crate::ledger::{self as led, arr, at_z, first, has, one, rows, side, Seat, judges, REAL, SINCE};
 use crate::read_bars;
 use crate::route::{get, Route, Weight::Light};
 use at_data::{venue::us, httpd::{Req, Resp}};
@@ -424,7 +424,7 @@ pub(crate) fn badge(p: Option<&Value>) -> &str {
 
 // ── LLM judgement ledgers ──
 fn llm(cx: &Ctx, _: &Pick) -> Res<Value> {
-    Ok(json!({"judges": each(&JUDGES, |(e, _)| judge(cx, e).unwrap_or_else(|x| json!({"engine": e, "error": x})))}))      // a ledger that cannot be read has the reason in its row
+    Ok(json!({"judges": each(&judges(cx), |(e, _)| judge(cx, e).unwrap_or_else(|x| json!({"engine": e, "error": x})))}))      // a ledger that cannot be read has the reason in its row
 }
 fn judge(cx: &Ctx, e: &str) -> Res<Value> {
     let dir = cx.root.join("data").join(e);
@@ -456,7 +456,7 @@ fn job(k: &str) -> &str {
         #[cfg(private)]
         k if k == crate::private::LISTING_JOB.0 => "new listing check",
         "paritywatch" => "parity watch", "judgewatch" => "LLM decision check", "pricealert" => "price alerts", "replaydata" => "quotes for parity", "report_daily" => "daily report", "basiswatch" => "futures price gap watch", "livejudge" => "LLM decisions (coins)", "livejudgesns" => "LLM decisions (Bluesky)", "livejudgepos" => "LLM decisions (position data)",
-        "livejudgeus" => "LLM decisions (US stocks)", "bithumbcaution" => "Bithumb caution list", "collect_top_n" => "most traded symbols", "alertflush" => "check for unsent alerts", "dbbackup" => "ledger backup", "morningbrief" => "morning briefing", k => k,
+        "livejudgeus" => "LLM decisions (US stocks)", "livejudgefiles" => "LLM decisions (instruction files)", "bithumbcaution" => "Bithumb caution list", "collect_top_n" => "most traded symbols", "alertflush" => "check for unsent alerts", "dbbackup" => "ledger backup", "morningbrief" => "morning briefing", k => k,
     }
 }
 /// Bot events (the same text in a row as one) + when each scheduled job last ran + Rust bar decisions.

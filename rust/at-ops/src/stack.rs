@@ -12,6 +12,7 @@ const TRADE: [&str; 3] = ["rustdesk", "rustbot", "rustguard"];
 const PROJECT: &str = "autotrader-prod";
 /// Not code — uncommitted, it does not stop a deploy.
 const NOT_CODE: [&str; 5] = ["docs/", ".claude/", "ROADMAP", "RESTART_", "HISTORY"];
+pub fn is_code(path: &str) -> bool { !NOT_CODE.iter().any(|n| path.starts_with(n)) }
 /// Error lines of a log. Our programs write no level.
 const ERR: [&str; 25] = ["오류", "panicked", "실패", "불일치", "못 받음", "잃음", "안 옴", "안 됨", "데이터 공백", "가격 없음", "한 다리만", "상태 파일:", "refused", "failed", "timed out", "does not match",
     "error", "not received", "lost", "did not arrive", "did not work", "data gap", "no price", "one leg only", "state file:"];      // M106: English words one for one with the Korean ones above (both stay while logs of the last day are still Korean). Not "mismatch": marketdata prints `snapshot Copied { … mismatch: [] }` every day — a real one is worded "does not match"
@@ -124,7 +125,7 @@ impl Ops<'_> {
     /// Build → keep clear of a bar close → back up the ledger → desk (specs) → the rest → check. Returns = the list of problems (empty = pass).
     pub fn release(&self, names: &[String]) -> Res<Vec<String>> {
         let svcs = plan(names)?;
-        let dirty: Vec<String> = self.git(&["status", "--porcelain"])?.lines().filter(|l| !l.get(3..).is_some_and(|p| NOT_CODE.iter().any(|n| p.starts_with(n)))).take(10).map(String::from).collect();
+        let dirty: Vec<String> = self.git(&["status", "--porcelain", "--no-renames"])?.lines().filter(|l| l.get(3..).is_none_or(is_code)).take(10).map(String::from).collect();
         if !dirty.is_empty() { return Err(format!("there is code that is not committed — only committed code is released:\n{}", dirty.join("\n"))) }
         let sha = self.git(&["rev-parse", "HEAD"])?.trim().to_string();
         println!("release {}: {}", &sha[..8], svcs.join(" → "));
@@ -355,7 +356,7 @@ pub fn plan(names: &[String]) -> Res<Vec<&'static str>> {
     if let Some(x) = names.iter().find(|n| *n != "all" && !SERVICES.contains(&n.as_str())) { return Err(format!("unknown service {x} — {} | all", SERVICES.join(" "))) }
     let has = |s: &str| names.iter().any(|n| n == s || n == "all");
     let trade = TRADE.iter().any(|s| has(s));
-    Ok(SERVICES.into_iter().filter(|s| has(s) || (trade && TRADE.contains(s))).collect())
+    Ok(SERVICES.into_iter().filter(|s| has(s) || (trade && (TRADE.contains(s) || *s == "scheduler"))).collect())      // the parity watch in the scheduler replays with its own at-bot: left behind, it holds the old code against the new trades
 }
 
 /// Is the last ledger backup new, can it be unpacked, is it whole? Returns = a one-line summary.

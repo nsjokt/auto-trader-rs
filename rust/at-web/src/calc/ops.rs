@@ -77,7 +77,8 @@ pub fn engine(name: &str, label: &str, status: &str, badge: &str, why: Option<&s
 
 /// The last judgement of a judgement ledger. For US stocks only the date (that day's session) is recorded.
 pub fn judge(name: &str, last: Option<&Value>, now: f64) -> Value {
-    let (label, stale) = match name { "live_judge" => ("LLM decisions (coins)", 5.0 * 3600.0), "live_judge_us" => ("LLM decisions (US stocks)", 4.0 * DAY), "live_judge_pos" => ("LLM decisions (coins · position data)", 5.0 * 3600.0), _ => ("LLM decisions (coins · Bluesky)", 5.0 * 3600.0) };
+    let file = format!("LLM decisions ({})", name.trim_start_matches(crate::ledger::FILES));      // an instruction file
+    let (label, stale) = match name { "live_judge" => ("LLM decisions (coins)", 5.0 * 3600.0), "live_judge_us" => ("LLM decisions (US stocks)", 4.0 * DAY), "live_judge_pos" => ("LLM decisions (coins · position data)", 5.0 * 3600.0), "live_judge_sns" => ("LLM decisions (coins · Bluesky)", 5.0 * 3600.0), _ => (file.as_str(), 5.0 * 3600.0) };
     let key = format!("judge:{name}");
     let Some((c, st)) = last.and_then(|j| Some((j["cycle"].as_str()?, &j["status"]))) else { return it(&key, "observation engine", label, "gray", "no records".into()) };
     let day = c.len() <= 10;

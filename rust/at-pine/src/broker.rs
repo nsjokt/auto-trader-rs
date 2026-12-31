@@ -59,7 +59,8 @@ impl Broker {
     pub fn profit_open(&self, t: &Trade) -> f64 { (self.now - t.entry) * t.qty * t.dir * self.c.point - t.fee - self.fee(t.qty, self.now) }
 
     fn grid(&self, q: f64) -> f64 { (q / self.c.lot).round() * self.c.lot }
-    fn floor(&self, q: f64) -> f64 { let n = q / self.c.lot; let r = n.round(); (if (n - r).abs() < 1e-6 { r } else { n.floor() }) * self.c.lot }
+    /// Down to whole lots. A quantity that is whole but for the rounding error of its size stays as it is.
+    fn floor(&self, q: f64) -> f64 { let n = q / self.c.lot; let r = n.round(); (if (n - r).abs() < (n.abs() * 1e-15).max(1e-6) { r } else { n.floor() }) * self.c.lot }
     fn slip(&self, dir: f64) -> f64 { dir * self.c.slip * self.c.tick }
     /// The value on the tick grid. One that is on it already stays as it is (multiplying again changes the last bit, and a fill at the open would differ from the open).
     fn snap(&self, p: f64) -> f64 { let q = (p / self.c.tick).round() * self.c.tick; if (q - p).abs() <= p.abs() * 1e-12 { p } else { q } }

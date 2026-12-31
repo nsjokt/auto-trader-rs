@@ -383,12 +383,24 @@ pub fn gate(root: &Path, me: &Path) -> Res<Vec<String>> {
     };
     let bad = suite(root, &out, SIDE)?;
     if !bad.is_empty() { return Ok(bad) }
-    let (now, old) = (root.join("results/settlement"), out.join("settlement_prev"));
-    crate::settle::run::clear(&old)?;      // files of an even older settlement mixed in would read as 'not in the new settlement'
-    std::fs::create_dir_all(&old).map_err(|e| e.to_string())?;
-    for p in ls(&now)?.into_iter().filter(|p| p.is_file()) { std::fs::copy(&p, old.join(p.file_name().unwrap_or_default())).map_err(|e| format!("{}: {e}", p.display()))?; }
-    if !step("settlement", Command::new(me).args(["settle", "--root"]).arg(root))? { return Ok(vec!["settlement".into()]) }
-    Ok(settle_diff(&old, &now)?.into_iter().map(|x| format!("settlement {x}")).collect())
+    against_the_last(&root.join("results/settlement"), &out, || step("settlement", Command::new(me).args(["settle", "--root"]).arg(root)))
+}
+/// Settles and compares with the settlement before. What it was compared with stays until a gate finds no difference: a second run would compare the changed code with itself and pass.
+pub fn against_the_last(now: &Path, out: &Path, settle: impl FnOnce() -> Res<bool>) -> Res<Vec<String>> {
+    let (old, open) = (out.join("settlement_prev"), out.join("differences.txt"));
+    let note = |t: &str| crate::replace(&open, t);
+    if open.exists() {
+        println!("the gate before this one was not clean, so this one compares with the same earlier settlement again. The difference is meant (looked at, trade by trade)? Delete {} and run again:\n    {}", open.display(), std::fs::read_to_string(&open).map_err(|e| format!("{}: {e}", open.display()))?.trim_end().replace('\n', "\n    "));
+    } else {
+        crate::settle::run::clear(&old)?;      // files of an even older settlement mixed in would read as 'not in the new settlement'
+        std::fs::create_dir_all(&old).map_err(|e| e.to_string())?;
+        for p in ls(now)?.into_iter().filter(|p| p.is_file()) { std::fs::copy(&p, old.join(p.file_name().unwrap_or_default())).map_err(|e| format!("{}: {e}", p.display()))?; }
+    }
+    note("the settlement did not get to its end\n")?;
+    if !settle()? { return Ok(vec!["settlement".into()]) }
+    let bad: Vec<String> = settle_diff(&old, now)?.into_iter().map(|x| format!("settlement {x}")).collect();
+    if bad.is_empty() { std::fs::remove_file(&open).map_err(|e| format!("{}: {e}", open.display()))? } else { note(&(bad.join("\n") + "\n"))? }
+    Ok(bad)
 }
 /// Waits long enough to keep clear of a bar close (a heavy run is taken as 6 minutes).
 pub fn calm() { stack::Ops::new(PathBuf::new()).wait(6.0) }

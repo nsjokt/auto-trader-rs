@@ -31,13 +31,13 @@ export default function JudgePanel({ j, us, book }: { j: Judge; us: boolean; boo
         <div className="panel"><b>{t('Open')} {j.open.length}</b>
           {j.open.map((p, i) => (
             <div key={i} className="jrow"><div><b>{p.coin}</b> <b className={sideCls(p.side)}>{sideKo(p.side)}</b> <span className="muted">{ko(p.mode)} · {t('entry {at}', { at: when(p.entry_at) })} · {fmtPx(p.entry_px)}</span> <Link to={chart(p.coin)}>{t('Chart')}</Link></div>
-              <div className="jwhy">{p.reason}</div></div>))}
+              <div className="jwhy" translate="no">{p.reason}</div></div>))}
         </div>) : null}
       <details className="panel"><summary><b>{t('Last decision — reasons by symbol (text)')}</b> <span className="muted">· {t('click to expand')}</span></summary>
         <div className="tscroll"><table><thead><tr><th>{t('Symbol')}</th><th>{t('Side')}</th><th>{t('Mode')}</th><th>{t('Confidence')}</th><th style={{ textAlign: 'left' }}>{t('Reason')}</th></tr></thead><tbody>
           {decisionRows(j.last.decisions).map(r => (
             <tr key={r.coin}><td><b>{r.coin}</b></td><td className={sideCls(r.side)}>{r.side}</td><td>{ko(r.mode)}</td><td>{r.confidence ?? ''}</td>
-              <td className="jwhy" style={{ textAlign: 'left' }}>{r.reason}</td></tr>))}
+              <td className="jwhy" translate="no" style={{ textAlign: 'left' }}>{r.reason}</td></tr>))}
         </tbody></table></div>
         {Object.keys(j.last.failures || {}).length ? <div className="down">{t('Failures')}: {Object.entries(j.last.failures).map(([k, v]) => `${k} ${srv(String(v))}`).join(' · ')}</div> : null}
       </details>

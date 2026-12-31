@@ -266,3 +266,17 @@ fn a_priced_reversal_without_the_money_is_not_placed() {
     let b = play(Conf { margin: [100.0; 2], ..conf() }, &[FLAT10, FLAT10, [10.0, 10.0, 8.0, 8.0]], |k, b| match k { 0 => long(b), 1 => b.entry("S", false, 500.0, N, 9.0, "", 0.0), _ => {} });
     assert_eq!((trades(&b), b.size()), (vec![], 1.0));
 }
+
+/// Large amounts of a cheap coin: the rounding error of the quantity grows with it and must not leave one lot behind (found 2026-12-31: 485.90801877 → 485.90801876 = "closes only a part").
+#[test]
+fn an_exit_for_everything_leaves_nothing_whatever_the_quantity() {
+    let mut x = 48_590_801_877u64;
+    for _ in 0..2_000 {
+        let q = x as f64 * 1e-8;
+        let c = Conf { capital: 1e9, lot: 1e-8, ..conf() };
+        let go = |pct: f64| { let mut lines = None; let b = play(c.clone(), &[FLAT10, FLAT10, [10.0, 10.0, 8.0, 9.0]], |k, b| { if k == 0 { b.entry("L", true, q, N, N, "", 0.0); b.exit("X", "L", N, pct, [N, N, N, 9.5], FLAT) } if k == 1 { lines = Some(b.guard_lines().map(|l| l.1)) } }); (lines, b.open.len(), b.closed.len()) };
+        assert_eq!(go(N), (Some(Ok(9.5)), 0, 1), "{q}");
+        assert_eq!(go(50.0), (Some(Err(at_pine::broker::PART)), 1, 1), "half of {q}");
+        x = (x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)) % 1_000_000_000_000 + 2;
+    }
+}

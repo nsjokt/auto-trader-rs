@@ -34,7 +34,7 @@ const Rows = ({ rows }: { rows: [string, string][] }) => <>{rows.map(([k, v]) =>
 function Body({ d, us }: { d: Seen; us: boolean }) {
   const x = d.decision;
   return <>
-    <div>{x ? <><b className={x.direction === 'long' ? 'up' : x.direction === 'short' ? 'down' : 'muted'}>{ko(x.direction)}</b> <span className="muted">{x.direction === 'flat' ? '' : `${ko(x.mode)} · `}{t('confidence {c}', { c: x.confidence ?? '—' })}</span><div className="jwhy">{x.reason || t('No reason written')}</div></>
+    <div>{x ? <><b className={x.direction === 'long' ? 'up' : x.direction === 'short' ? 'down' : 'muted'}>{ko(x.direction)}</b> <span className="muted">{x.direction === 'flat' ? '' : `${ko(x.mode)} · `}{t('confidence {c}', { c: x.confidence ?? '—' })}</span><div className="jwhy" translate={x.reason ? 'no' : undefined}>{x.reason || t('No reason written')}</div></>
       : <span className="down">{t('No decision for this symbol in this cycle')} — {srv(d.failure)}</span>}</div>
     <div className="muted">{t('Data as of')} {d.asof ? `${kst(d.asof)} KST` : t('unknown')} · {t('saved at the time, not current quotes')}</div>
     <div className="jcards">{d.frames.map(f => (
@@ -47,7 +47,7 @@ function Body({ d, us }: { d: Seen; us: boolean }) {
     {d.also.length > 0 && <div className="muted">{t('The model also saw (not shown here)')}: {d.also.map(srv).join(' · ')}</div>}
     <div><b>{t('Sources not received')}</b> {d.missing == null ? <Lost what={t('List of sources not received')} why={t('no such field in the snapshot')} /> : d.missing.length === 0 ? <span className="muted">{t('none')}</span> : <Rows rows={d.missing.map(([k, v]) => [srv(k), srv(v)])} />}</div>
     {d.news == null ? <Lost what={t('News headlines')} why={t('no such field in the snapshot')} /> : <details open={d.news.length <= 10}><summary><b>{t('{n} news headlines', { n: d.news.length })}</b></summary>
-      {d.news.map((n, i) => <div key={i} className="jrow">{n.title ?? t('no title')} <span className="muted">{n.source ?? t('source unknown')} · {n.published ? kst(n.published) : t('time unknown')}</span></div>)}</details>}
+      {d.news.map((n, i) => <div key={i} className="jrow">{n.title ? <span translate="no">{n.title}</span> : t('no title')} <span className="muted">{n.source ?? t('source unknown')} · {n.published ? kst(n.published) : t('time unknown')}</span></div>)}</details>}
   </>;
 }
 

@@ -11,22 +11,33 @@ pub struct Plugin {
     pub long: &'static str, pub short: &'static str, pub exit: &'static str, pub hold: usize,
     pub strategy: bool, pub line: u32, pub hash: &'static str, pub why: &'static [&'static str], pub paper: &'static [&'static str], pub make: Option<Make>,
 }
+/// One instruction file `<name>.llm.md` (M107.4c): the model judges by its text, in a virtual ledger only (at-jobs ledger/words.rs). why = the reasons it was refused.
+pub struct Words { pub file: &'static str, pub name: &'static str, pub what: &'static str, pub hash: &'static str, pub text: &'static str, pub why: &'static [&'static str] }
 include!(concat!(env!("OUT_DIR"), "/plugins/list.rs"));
 include!(concat!(env!("OUT_DIR"), "/candidates.rs"));
 
 /// Top-level config sections that are not strategies. A strategy file of that name would share the section.
-pub const SECTIONS: &[&str] = &["account", "accounts", "auto_promote", "data", "deployments", "equity", "isolation", "manual", "mode", "modifiers", "paper_realism", "risk", "strategy_weights", "tick_engine"];
+pub const SECTIONS: &[&str] = &["account", "accounts", "auto_promote", "data", "deployments", "equity", "isolation", "llm_ledgers", "manual", "mode", "modifiers", "paper_realism", "risk", "strategy_weights", "tick_engine"];
 /// First words of the at-lab command line — a strategy of that name could never be called.
-pub const COMMANDS: &[&str] = &["list", "plugins", "judge", "data", "pine-survey", "import", "ledger", "llm"];
+pub const COMMANDS: &[&str] = &["list", "plugins", "write", "judge", "data", "pine-survey", "import", "ledger", "llm"];
 /// Venue parts of engine names (`<id>_<venue>_<coin>_<interval>`, stock engines `<id>_us`).
 const VENUES: &[&str] = &["binance", "okx", "upbit-binance", "us"];
 
 /// Why this file cannot be used: what the build found, or a name that is taken. The one place for it (the registration table here, at-lab's candidates).
 pub fn why(p: &Plugin) -> Vec<String> {
     let mut out: Vec<String> = p.why.iter().map(|w| w.to_string()).collect();
-    if let Some(t) = taken(p.name, &crate::registry::coded().map(|s| s.decl.id).collect::<Vec<_>>(), &BUILT.iter().map(|x| x.name).filter(|n| *n != p.name).collect::<Vec<_>>()) { out.push(format!("line {}: name: {:?} is {t}", p.line, p.name)) }
+    if let Some(t) = free(p.name) { out.push(format!("line {}: name: {:?} is {t}", p.line, p.name)) }
     out
 }
+/// The same for an instruction file. A script of its name would be another strategy under one name.
+pub fn words_why(w: &Words) -> Vec<String> {
+    let mut out: Vec<String> = w.why.iter().map(|x| x.to_string()).collect();
+    if let Some(t) = free(w.name) { out.push(format!("name: {:?} is {t}", w.name)) }
+    if let Some(f) = BUILT.iter().map(|p| (p.name, p.file)).chain(WORDS.iter().filter(|x| x.file != w.file).map(|x| (x.name, x.file))).find(|x| x.0 == w.name) { out.push(format!("there is another file of the same name: {}", f.1)) }
+    out
+}
+/// Is this name still to be had for a new file? None = yes.
+pub fn free(name: &str) -> Option<String> { taken(name, &crate::registry::coded().map(|s| s.decl.id).collect::<Vec<_>>(), &BUILT.iter().map(|x| x.name).filter(|n| *n != name).collect::<Vec<_>>()) }
 /// coded = ids of the strategies written in Rust, files = names of the other files.
 fn taken(name: &str, coded: &[&str], files: &[&str]) -> Option<String> {
     if coded.contains(&name) { return Some("already the name of an operating engine".into()) }

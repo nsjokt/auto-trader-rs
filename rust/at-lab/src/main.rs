@@ -3,6 +3,8 @@
 //!   at-lab plugins [--root repository]
 //!     One line per strategy file in strategies/: refused (reason and line number) · ready · judged (verdict and day) · changed since the judgement · unknown. Exit code 1 when a file is refused or the folder changed after the build.
 //!     Put a file in and build, and it is a candidate (name = file name). Verdicts are read from results/lab/<name>/ — one made with judge --out does not show here.
+//!   at-lab write <name> [--root repository]
+//!     strategies/private/<name>.idea.md (a strategy in words) → <name>.pine next to it, written by the subscription's model: one call, a second one when the converter refuses the first script. Never overwrites a script.
 //!   at-lab <candidate|operating strategy> --venues binance --markets spot --targets BTC+ETH,SOL --tfs 2h,1d
 //!          [--sets name,…] [--start date] [--end date] [--no-common] [--min-trades 20] [--workers N] [--data folder] [--out folder] [--trades file] [--root repository]
 //!   at-lab judge <candidate> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets name] [--settle settlement folder] [--workers N] [--data folder] [--out folder] [--root repository]
@@ -95,9 +97,15 @@ fn go() -> Res<(String, i32)> {
         println!("operating strategies: {}", at_engines::registry::strategies().iter().map(|s| s.decl.id).collect::<Vec<_>>().join(" "));
         return Ok((String::new(), 0));
     }
+    if name == "write" {
+        let u = "usage: at-lab write <name> [--root repository]";
+        let (what, root) = match (it.next(), it.next().as_deref(), it.next(), it.next()) { (Some(n), None, ..) => (n, None), (Some(n), Some("--root"), Some(r), None) => (n, Some(r)), _ => return Err(u.into()) };
+        let w = at_lab::idea::World { bin: "claude", day: at_ops::settle::today(at_ops::now_s()), clock: &|| (at_ops::now_s() * 1000.0) as i64, nap: &|s| std::thread::sleep(std::time::Duration::from_secs_f64(s)) };
+        return at_lab::idea::go(&at_ops::root(root.as_ref())?, &what, &w).map(|s| (s, 0));
+    }
     if name == "plugins" {
         let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("usage: at-lab plugins [--root repository]".into()) };
-        let (t, ok) = at_lab::plugins::table(at_engines::plugins::BUILT, &at_ops::root(root.as_ref())?)?;
+        let (t, ok) = at_lab::plugins::table(at_engines::plugins::BUILT, at_engines::plugins::WORDS, &at_ops::root(root.as_ref())?)?;
         return Ok((t, i32::from(!ok)));
     }
     let (mut f, mut common, mut fetch_data) = (HashMap::new(), true, false);

@@ -26,12 +26,13 @@ Market data and the ledger are not in the repository. Without them the stack sta
 | UI checks | `cd webapp && npx tsc --noEmit && npx vitest run` |
 | Same conditions as CI, before a push | `bash .github/ci-local.sh` |
 | Does a test really bite? | `at-ops mutate tests/mutations/<list>.yaml --tests <names>` |
-| Deploy and verify | `at-ops lock --first at-ops release all` → `at-ops status` → `at-ops screen` |
+| Deploy and verify, unattended | `at-ops ship all`: screen tests → gate → rehearsal of the closes → waits for a quiet moment → release → status → screen check. Stops at the first step that does not end well. One service only: `at-ops lock --first at-ops release <service>` |
+| Is every screen in the chosen language? | `at-ops screen --lang` |
 | What is running, what is wrong | `at-ops status` · `at-ops logs 15m` |
 | Rehearse a bar close | `at-ops lock at-ops clock daily` · stock sessions, one rehearsal per market with a registered symbol or an engine: `at-ops lock at-ops clock stocks` · everything: `clock all` |
 | A separate working copy | `at-ops tree add <folder>` · remove with `at-ops tree rm <folder>` |
 
-Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops mutate` takes its own turns and is not wrapped in `lock`.
+Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops ship` and `at-ops mutate` take their own turns and are not wrapped in `lock`. A gate that found differences leaves `results/gate/differences.txt` and keeps comparing with the settlement before the change until the difference is gone or the file is deleted (= it was looked at and is meant).
 
 ## 3. Where to change what
 
@@ -39,13 +40,14 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops muta
 |---|---|---|
 | Try a new strategy idea | A candidate file in `rust/at-lab/src/candidates/` (signals only) | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
 | Put in or take out a strategy as a file | `strategies/<name>.pine`, see below | `at-lab plugins`, then the same verdict path as any candidate |
+| Put in a strategy written in words | `strategies/<name>.idea.md` (the model writes the Pine file) or `strategies/<name>.llm.md` (the model judges by the text), see below | `at-lab write`, `at-lab plugins` |
 | Try someone else's Pine script without committing it | `at-lab import` | Same verdict path as any candidate |
 | Fix a bug in a live strategy | `rust/at-engines/src/<strategy>.rs` | Failing test first · settlement diff before and after · mutation check |
 | Add a config key | `config.yaml` and its reader in `rust/at-engines/src/spec.rs` | `house_rules.rs` fails if the code does not read the key |
 | Change shared entry, exit or guard behaviour | `rust/at-runtime/src/` | Trade-by-trade equality for every engine (`at-ops gate`) |
 | Add a scheduled job | `JOBS` in `rust/at-jobs/src/sched.rs` | A timetable test; the job runs as a child process |
 | Add a web route | The `ROUTES` table of the right file in `rust/at-web/src/` | Write routes only set switches or queue requests |
-| Add a screen or widget | `webapp/src/` | A vitest test; `at-ops screen` after deploying |
+| Add a screen or widget | `webapp/src/` | A vitest test; `at-ops screen` and `at-ops screen --lang` |
 | Add a screen language | One file in `webapp/src/i18n/locales/`, see below | `i18n.test.ts`; `cargo test -p at-ops --test pack` |
 | Register an indicator for LLM research | `config/llm_trials.yaml` | `at-lab llm check` |
 | Add a market (exchange or country) | A file in `rust/at-data/src/venue/` and one line in the list in `rust/at-data/src/venue.rs`; a new address also needs its limit in `door.rs`. A country answers what is listed below | The compiler asks for every answer; `rust/at-data/tests/markets.rs` checks the contract and wants a sample answer. Two stock markets of one source share its door and quota. Then register symbols in `config/instruments.yaml`: that alone gets them collected, listed in the stock chart and rehearsed by `at-ops clock stocks` |
@@ -121,6 +123,39 @@ What the engine does with the script:
 
 Not seen before it happens: what a script does with bars that have not come yet (a rare branch that adds or trails), and the exchange's own price step, which is guessed from the bars.
 - The public copy carries the sample only: the check of the public export fails on any other file directly in `strategies/`.
+
+### A strategy in words
+
+Two more forms go into the same folder. Both start with the same four header keys, written plainly, then an empty line, then the text in any language:
+
+```
+name: dip_in_uptrend
+what: buys a short dip while the daily trend is up
+market: spot
+interval: 4h
+
+Buy when the daily close is above its 50-day average and the RSI comes back above 30.
+Sell above 60, or 5% below the entry.
+```
+
+| File | What the model does | What comes out |
+|---|---|---|
+| `<name>.idea.md` | Writes the script **once** | `<name>.pine` next to it, from there a strategy file like any other: judged, rehearsed, put on paper after asking |
+| `<name>.llm.md` | Judges BTC, ETH and SOL **every four hours** by the text | A virtual ledger of its own. Never an order |
+
+**`.idea.md`**: `at-lab write <name>`, then read the script before judging it.
+
+- One call of the subscription's model (Opus). If the converter refuses the script, one more with the reasons. Refused twice = nothing enters the folder, the last script is in `results/lab/<name>/`.
+- Where the description leaves something open, the model decides and says so in the comments at the top of the script. Read these lines first. If one is wrong, say it in the description, take the script out and write it again.
+- An existing script is never overwritten. `at-lab plugins` tells when a description has no script yet, or was edited after its script was written.
+
+**`.llm.md`**: only `market: perp` and `interval: 4h`, because the ledger behind it knows no other. The text says when to go long, short or stay flat, from what the model is shown: 4-hour and daily bars, funding, open interest, long/short ratio, the Fear & Greed index, headlines. It chooses between two fixed exits (trend: stop 3%, trailing 2% after +3%, 72 h; revert: stop 2%, target 2%, 24 h).
+
+- Switch on by name in the config: `llm_ledgers: [my_words]` (`config/private.yaml` for a private file), then build and deploy. A name without a file, or a refused file, fails the job and is told.
+- The job `livejudgefiles` runs 22 minutes after the start of the four fixed ledgers. **All files switched on are asked in one call** (Sonnet; ten at most), six calls a day however many there are. The price: the instructions stand in one prompt. The model is told to judge each by itself, and `asked_together` in every record says which ones stood there, so a change of the set can be seen in the results.
+- A failed call is a failed cycle of every file, never "flat". No other model steps in.
+- The ledger is `data/live_judge_file_<name>/`, shown with the other LLM ledgers. Take the name out of the config to stop it; the record stays.
+- Never edit a file that is switched on: give the new text a new name. Every record keeps the hash of the text it was judged by.
 
 ### What a country has to answer
 

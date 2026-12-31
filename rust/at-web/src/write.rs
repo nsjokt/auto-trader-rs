@@ -83,7 +83,7 @@ fn set_engine(cx: &Ctx, e: &str, on: bool, why: &str) -> Resp {
     let bot = |w: &str| ["drain:", "reconcile:", "circuit_breaker"].iter().any(|p| w.trim().to_lowercase().starts_with(p));      // marks the bot uses — written by a person, that strategy could not be switched on again
     let why = clean(why);
     if bot(&why) { return no(400, &format!("a pause reason that cannot be used: {}", why.chars().take(40).collect::<String>())) }
-    if JUDGES.iter().any(|j| j.0 == e) { return no(409, &format!("{e} is a decision ledger that runs on its own on the Mac and does not follow pause and resume")) }
+    if JUDGES.iter().any(|j| j.0 == e) || e.starts_with(led::FILES) { return no(409, &format!("{e} is a decision ledger that runs on its own on the Mac and does not follow pause and resume")) }
     match led::main_db(cx).and_then(|c| led::roster(cx, &c)) { Err(x) => return no(503, &x), Ok(s) => if s.iter().any(|s| s.aux && s.engine == e) { return no(409, &format!("{e} is a stock strategy and does not follow pause and resume")) } }
     let at = now_iso(cx);
     let refused = write(&cx.root.join("data/trades.db"), |t| {

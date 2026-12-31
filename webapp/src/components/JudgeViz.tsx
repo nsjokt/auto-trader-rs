@@ -97,7 +97,7 @@ function Card({ card }: { card: JudgeCard }) {
         {card.pct != null ? <b className={pnlClass(card.pct)} style={{ float: 'right' }}>{pctTxt(card.pct)}</b> : null}
       </div>
       <MiniChart card={card} />
-      {card.reason ? <details><summary className="muted">{t('Show reason')}</summary><div className="jwhy">{card.reason}</div></details> : null}
+      {card.reason ? <details><summary className="muted">{t('Show reason')}</summary><div className="jwhy" translate="no">{card.reason}</div></details> : null}
     </div>
   );
 }

@@ -3,11 +3,13 @@
 //!     --reuse = no replay, only the sums and the screen · --full = from the start instead of resuming (after past data was repaired) · --no-fetch = with the data that is there, nothing fetched
 //!     --out = the results go to results/settlement and reports of this folder (default = the repository)
 //!   at-ops release <service…>|all     build → keep clear of the bar close → ledger backup → desk (specs) → the rest → check. Stops when there is code that is not committed
+//!   at-ops ship <service…>|all [--clock daily,stocks|none]   the whole way, unattended (about 45 minutes): screen tests → gate → rehearsal of those bar closes (default daily,stocks) → waits for a quiet moment → release → status → screen check. Stops at the first step that does not end well, or when HEAD moved since the tests. Not wrapped in lock
 //!   at-ops status                     containers · state of each engine · the screen's checks (red = fail)
 //!   at-ops logs [15m]                 error lines of each container (equal lines counted together)
 //!   at-ops drill                      stops rustbot for 90 seconds: does rustguard take over and give back
 //!   at-ops clock [situation…|all]     bar-close emulator: runs the code of this folder in temporary containers whose clock stands just before the next close (about 7 minutes a situation, operation is only read). daily (default) · bar2h · daily_late · daily_missing · daily_guard · stocks (stock daily bars — once for each market with an engine that is on; a market that cannot be rehearsed is a fail). load=<number> = that many copies of the operating engines run along at midnight (load test). with=<yaml> = the file is laid over the copy's config only (to try a strategy that is not on yet — section, share, wallet part). Example: at-ops lock at-ops clock all
 //!   at-ops screen [address…] [--base http://127.0.0.1:8000] [--secs 15] [--out results/render]   screen check: opens the seven screens in desktop and phone width, looks for errors, too wide pages and code values and keeps pictures, then looks whether the board's values keep changing and whether all panels follow a new symbol or interval. With addresses only those screens (without the board's check over time). Reads only
+//!   at-ops screen --lang [address…] [--base …]   every screen in English and Korean with everything unfolded: which texts stayed in the other language (about 3 minutes). Notes, headlines and reasons of the model stay as they were written
 //!   at-ops hook guard|save|open       Claude Code hooks (called by .claude/hooks/run.sh): asks the user before live or sizing is changed · keeps the session record · puts it into a new session
 //!   at-ops backup-check               is the last ledger backup new, does it unpack, is it whole
 //!   at-ops wait [6]                   until it does not overlap a 2-hour bar close (minutes it will take)
@@ -23,7 +25,7 @@
 //!   at-ops watchdog --check [--root repository]   only looks, starts nothing and alerts nobody (with --root the ledger backup too)
 //! Everywhere: --root repository (default = searched upwards from the present folder).
 use at_jobs::alerts;
-use at_ops::{clock, hook, screen, settle, stack, tools, tree, watchdog, Res};
+use at_ops::{clock, hook, screen, settle, ship, stack, tools, tree, watchdog, Res};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -118,7 +120,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         let first = a.first().is_some_and(|x| x == "--first");
         std::process::exit(tools::lock(&tools::lock_file()?, first, &a[first as usize..], tools::calm)?);
     }
-    let a = args(a, &["check"], &["tests", "only", "env", "limit", "base", "secs", "out", "side"])?;
+    let a = args(a, &["check", "lang"], &["tests", "only", "env", "limit", "base", "secs", "out", "side", "clock"])?;
     let (flag, rest) = (|k: &str| a.flags.get(k).map_or("", String::as_str), &a.rest);
     let few = |n: usize| if rest.len() > n { Err(format!("unknown argument {}", rest[n])) } else { Ok(()) };
     if cmd == "trades" { few(2)?; let [x, y] = &rest[..] else { return Err("two files are needed".into()) }; let n = tools::compare(x.as_ref(), y.as_ref())?; return verdict(if n > 0 { vec![format!("differs {n}")] } else { vec![] }) }
@@ -139,6 +141,15 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
     let ops = || stack::Ops::new(root.clone());
     match cmd {
         "release" => verdict(ops().release(rest)?),
+        "ship" => {
+            if std::env::var_os(tools::HELD).is_some() { return Err("ship is not wrapped in lock — its steps take their turns by themselves".into()) }
+            at_runtime::live::catch_signals();
+            let clock = match flag("clock") { "none" => vec![], "" => list("daily,stocks"), l => list(l) };
+            println!("building at-ops of this commit");      // the steps run with the code that is released
+            at_ops::run(at_ops::cargo(&root).args(["build", "--release", "--locked", "-p", "at-ops"]))?;
+            let me = root.join("rust/target/release/at-ops").to_string_lossy().into_owned();
+            verdict(ship::Ship { root: root.clone(), me, npx: "npx".into(), now: &at_ops::now_s, sleep: &at_ops::nap }.go(rest, &clock)?)
+        }
         "status" => { few(0)?; verdict(ops().status()?) }
         "logs" => { few(1)?; verdict(ops().logs(rest.first().map_or("15m", String::as_str))?) }
         "drill" => { few(0)?; at_runtime::live::catch_signals(); verdict(ops().drill()?) }
@@ -149,6 +160,7 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
             let secs = a.flags.get("secs").map_or(Ok(15), |s| s.parse::<usize>()).ok().filter(|s| (5..=600).contains(s)).ok_or("--secs is 5~600")?;
             let out = root.join(a.flags.get("out").map_or("results/render", String::as_str));
             let all: Vec<String> = if rest.is_empty() { screen::PAGES.map(String::from).to_vec() } else { rest.to_vec() };
+            if a.flags.contains_key("lang") { return verdict(screen::languages(base, &all, &out)?) }
             let mut bad = screen::pages(base, &all, &out, 4.0)?;
             println!("pictures = {}", out.display());
             if rest.is_empty() {

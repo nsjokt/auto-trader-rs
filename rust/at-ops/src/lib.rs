@@ -6,6 +6,7 @@ mod private;
 pub mod hook;
 pub mod screen;
 pub mod settle;
+pub mod ship;
 pub mod stack;
 pub mod text;
 pub mod tools;

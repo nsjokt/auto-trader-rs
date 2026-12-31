@@ -162,3 +162,23 @@ fn symbols_written_in_a_file_are_found() {
               "s = 'BINANCE:BTCUSDT'", "s = 'ETHUSD'", "if syminfo.ticker == 'SOLUSDT.P'", "s = 'KRX:005930'"] { assert_eq!(lines(s), [3], "{s}") }
     for s in ["x = request.security(syminfo.tickerid, '1D', close)", "x = request.security('', '1D', close)", "s = input.symbol('', 'SPY')", "plot(close, 'RSI')", "plot(close, 'TP:2')", "s = 'USD'", "s = str.format_time(time, 'yyyy-MM-dd HH:mm')", "// BINANCE:BTCUSDT", "s = input.string('EMA', 'Type')", "x = f('SPY')"] { assert_eq!(lines(s), [0; 0], "{s}") }
 }
+
+/// `<name>.llm.md` = an instruction the model judges by; it goes into its own list, never among the scripts.
+#[test]
+fn an_instruction_file_is_listed_with_its_reasons() {
+    let d = Dir::new("words");
+    d.rustc(YES);
+    let md = |name: &str, market: &str, tf: &str, text: &str| format!("name: {name}\nwhat: a test\nmarket: {market}\ninterval: {tf}\n\n{text}\n");
+    d.put("ok.llm.md", md("ok", "perp", "4h", "Buy \"dips\".\n\nSell later."));
+    d.put("private/spot.llm.md", md("spot", "spot", "1d", "x"));
+    d.put("other.llm.md", md("name", "perp", "4h", "x"));
+    d.put("void.llm.md", md("void", "perp", "4h", ""));
+    d.put("head.llm.md", "# a title\n\nx");
+    d.put("idea.idea.md", md("idea", "perp", "4h", "x"));
+    assert!(d.go().is_empty(), "no script among them");
+    let l = d.list();
+    let row = |n: &str| l.lines().find(|x| x.contains(&format!("name: {n:?}"))).unwrap_or_else(|| panic!("{n}: {l}")).to_string();
+    assert!(row("ok").contains(r#"text: "Buy \"dips\".\n\nSell later.", why: &[]"#), "{}", row("ok"));
+    for (n, w) in [("spot", "judged on perp only"), ("spot", "judged on 4h only"), ("other", "differs from the file name"), ("void", "no text"), ("head", "header line")] { assert!(row(n).contains(w), "{}", row(n)) }
+    assert!(l.contains("pub static WORDS: &[Words]") && l.matches("Words { file").count() == 5);
+}

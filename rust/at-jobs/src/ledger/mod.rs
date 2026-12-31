@@ -9,6 +9,7 @@ pub mod llm;
 pub mod social;
 pub mod us;
 pub mod watch;
+pub mod words;
 pub mod xml;
 
 use crate::{obj, Res};
@@ -230,7 +231,7 @@ fn host() -> String {
 fn clock() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64) }
 fn nap(s: f64) { std::thread::sleep(std::time::Duration::from_secs_f64(s)) }
 
-/// The command `at-jobs ledger coin|pos|sns|us` — one cycle of one ledger.
+/// The command `at-jobs ledger coin|pos|sns|us|files` — one cycle of one ledger (files = all instruction files switched on).
 pub fn main(which: &str, data: &Path) -> Res<J> {
     let get: Fetch = &collect::http_get;
     let run = |p: &str, schema: &J| llm::run("claude", p, judge::MODEL, schema);
@@ -239,10 +240,11 @@ pub fn main(which: &str, data: &Path) -> Res<J> {
     let w = World { clock: &clock, sleep: &nap, who: Some((std::process::id() as i64, host())), collect: if which == "sns" { &sns } else { &coin }, judge: &|s, p| judge::coins(s, p, &run),
         bars: &|c, a, b| collect::minute_bars(get, c, a, b), funding: &|c, a, b| collect::funding_sum(get, c, a, b) };
     match which {
+        "files" => words::main(data, &clock, &nap, (std::process::id() as i64, host())),
         "coin" => run_cycle(clock(), &data.join("live_judge"), &w, false),
         "pos" => run_cycle(clock(), &data.join("live_judge_pos"), &w, true),
         "sns" => run_cycle(clock(), &data.join("live_judge_sns"), &w, false),
         "us" => us::run_session(clock(), &data.join("live_judge_us"), &us::World { clock: &clock, collect: &|d| us::collect(d, get), judge: &|s| us::judge_us(s, &run), bars: &|s, a, b| us::daily_bars(get, s, a, b) }),
-        x => Err(format!("unknown ledger {x} — coin|pos|sns|us")),
+        x => Err(format!("unknown ledger {x} — coin|pos|sns|us|files")),
     }
 }

@@ -15,7 +15,7 @@ export function about(group: string | null | undefined, given?: About | null): {
   const lang = getLang();
   const s = given && (has(given, lang) ? given[lang] : has(given, 'en') ? given.en : null);
   if (s) return { short: srv(s[0]), long: srv(s[1]), known: true };
-  const a = group && has(OWN, group) ? OWN[group] : NONE;
+  const a = group && has(OWN, group) ? OWN[group] : group?.startsWith('live_judge_') ? JUDGE : NONE;
   return { short: t(a[0]), long: t(a[1]), known: a !== NONE };
 }
 

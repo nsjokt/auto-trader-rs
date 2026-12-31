@@ -121,6 +121,35 @@ pub fn files(dir: &Path, private: bool) -> Result<Vec<(String, PathBuf)>, String
     Ok(out)
 }
 pub fn is_pine(file: &str) -> bool { file.ends_with(".pine") }
+/// An instruction the model judges by (virtual ledger only) and a description it writes a script from.
+pub const LLM: &str = ".llm.md";
+pub const IDEA: &str = ".idea.md";
+/// A longer text is not one strategy.
+const MAX_WORDS: usize = 20_000;
+/// A strategy in words: `key: value` lines (name, what, market, interval) up to the first empty line, below it the text → (header, text).
+pub fn words(src: &str, name: &str) -> Result<(Header, String), Vec<String>> {
+    let top: String = src.lines().take_while(|l| !l.trim().is_empty()).map(|l| format!("// {l}\n")).collect();
+    let h = header(&top).map_err(|v| v.iter().map(|f| f.to_string()).collect::<Vec<_>>())?;
+    let mut bad = vec![];
+    if h.pick != Pick::default() { bad.push(Fail::new(h.pick_line, "long, short, exit and hold belong to a Pine indicator() — say in the text when it buys and sells").to_string()) }
+    if h.name != name { bad.push(Fail::new(h.line, format!("name: {:?} differs from the file name {name:?}", h.name)).to_string()) }
+    let text = src.lines().skip_while(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n").trim().to_string();
+    if text.is_empty() { bad.push("no text — write below the empty line that ends the header when it buys and when it sells".into()) }
+    if text.len() > MAX_WORDS { bad.push(format!("the text is {} bytes long (at most {MAX_WORDS})", text.len())) }
+    if bad.is_empty() { Ok((h, text)) } else { Err(bad) }
+}
+/// One `<name>.llm.md` → a row of WORDS. Its ledger knows one market and one interval.
+fn instruction(file: &str, path: &Path) -> (String, String) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(LLM).to_string();
+    let (h, text, hash, why) = match std::fs::read(path) {
+        Err(e) => (Header::default(), String::new(), String::new(), vec![format!("could not be read: {e}")]),
+        Ok(b) => match std::str::from_utf8(&b).map_err(|_| vec!["not UTF-8 text".to_string()]).and_then(|s| words(s, &name)) {
+            Err(why) => (Header::default(), String::new(), hash(&b), why),
+            Ok((h, t)) => { let why = [("market", &h.market, "perp"), ("interval", &h.interval, "4h")].iter().filter(|(_, v, w)| v != w).map(|(k, v, w)| format!("{k}: {v:?} — an instruction is judged on {w} only")).collect(); (h, t, hash(&b), why) }
+        },
+    };
+    (name.clone(), format!("    Words {{ file: {file:?}, name: {name:?}, what: {:?}, hash: {hash:?}, text: {text:?}, why: &{why:?} }},\n", h.what))
+}
 
 /// Runs a program to its end or kills it after secs → (exit code, what it printed). None = killed (a crash or the time limit). Output goes through a file, so a full pipe cannot block.
 pub fn run(c: &mut Command, log: &Path, secs: u64) -> Result<(Option<i32>, String), String> {
@@ -190,6 +219,8 @@ pub fn build(dir: &Path, private: bool, out: &Path, rustc: &OsStr, probe: &[&OsS
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     match std::fs::remove_dir_all(&out) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&out, e)), _ => {} }      // a file taken out leaves no module behind
     std::fs::create_dir_all(&out).map_err(|e| io(&out, e))?;
+    let mut told: Vec<(String, String)> = files(dir, private).unwrap_or_default().iter().filter(|f| f.0.ends_with(LLM)).map(|(f, p)| instruction(f, p)).collect();      // a folder that cannot be read is told below
+    told.sort();
     let mut l: Vec<Entry> = match files(dir, private) {
         Ok(f) => f.iter().filter(|f| is_pine(&f.0)).map(|(f, p)| read(f, p, probe, &out)).collect(),
         Err(e) => vec![Entry { why: vec![e], ..Default::default() }],
@@ -209,6 +240,6 @@ pub fn build(dir: &Path, private: bool, out: &Path, rustc: &OsStr, probe: &[&OsS
         let (h, p) = (&x.head, &x.head.pick);
         rows += &format!("    Plugin {{ file: {:?}, name: {:?}, what: {:?}, market: {:?}, interval: {:?}, long: {:?}, short: {:?}, exit: {:?}, hold: {}, strategy: {}, line: {}, hash: {:?}, why: &{:?}, paper: &{:?}, make: {make} }},\n", x.file, x.name, h.what, h.market, h.interval, p.long, p.short, p.exit, p.hold, x.strategy, h.line.max(1), x.hash, x.why, x.paper);
     }
-    write("list.rs", &format!("{mods}/// Every .pine file of the folder when this program was built, in name order.\npub static BUILT: &[Plugin] = &[\n{rows}];\n/// Was strategies/private/ read (built without AT_NO_PRIVATE)?\npub const PRIVATE: bool = {private};\n"))?;
+    write("list.rs", &format!("{mods}/// Every .pine file of the folder when this program was built, in name order.\npub static BUILT: &[Plugin] = &[\n{rows}];\n/// Every .llm.md file, in name order.\npub static WORDS: &[Words] = &[\n{}];\n/// Was strategies/private/ read (built without AT_NO_PRIVATE)?\npub const PRIVATE: bool = {private};\n", told.iter().map(|t| t.1.as_str()).collect::<String>()))?;
     Ok(l)
 }

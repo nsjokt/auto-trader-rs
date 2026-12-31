@@ -1,7 +1,7 @@
 //! Addresses that read the state of operation: used by the operations screen and the messenger. All read only.
 use crate::calc::{ops as calc, round};
 use crate::ctx::{config, each, files, json_file, name, stamp, told, Ctx};
-use crate::ledger::{self as led, arr, has, one, open, rows, JUDGES, REAL};
+use crate::ledger::{self as led, arr, has, one, open, rows, judges, REAL};
 use crate::read_board::{badge, manual_file, mtime, parity, positions};
 use crate::read_ledger::{int, lines, ok};
 use crate::route::{get, Route, Weight::Light};
@@ -239,7 +239,8 @@ fn ops(cx: &Ctx) -> Value {
     l.extend(calc::bot(&h));
     l.extend(calc::fresh(&fresh(cx)));
     l.extend(calc::wallets(&file(cx, "wallet_status.json"), cx.now(), led::traded(cx).unwrap_or(true)));      // unknown whether it traded = the warning stays
-    let ran = |e: &str| !JUDGES.iter().any(|j| j.0 == e) || led::judge_ran(cx, e);      // an LLM ledger this copy never ran is no paused engine
+    let judged: Vec<_> = judges(cx).into_iter().filter(|(e, _)| led::judge_on(cx, e)).collect();      // a file switched off is no fault
+    let ran = |e: &str| led::judge_on(cx, e) && (!led::JUDGES.iter().any(|j| j.0 == e) || led::judge_ran(cx, e));      // an LLM ledger this copy never ran is no paused engine
     let desk = || -> Res<Vec<Value>> {
         let c = led::main_db(cx)?;
         let (seats, par) = (led::roster(cx, &c)?, parity(cx));      // even if the comparison cannot be read, the engines' running lines come
@@ -247,7 +248,7 @@ fn ops(cx: &Ctx) -> Value {
         Ok(lines(cx, &c, &seats)?.iter().filter(|e| ran(&e.engine)).flat_map(|e| calc::engine(&e.engine, &e.label, e.status, par.as_ref().map_or("error", |p| badge(p.get(&e.engine))), why.get(&e.engine).and_then(Value::as_str))).collect())
     };
     match desk() { Ok(d) => l.extend(d), Err(e) => l.push(lost("engines", "engine", e)) }
-    l.extend(JUDGES.iter().map(|(e, _)| if !ran(e) { let mut i = calc::judge(e, None, cx.now()); i["detail"] = json!(calc::NOT_HERE); i } else { match led::lines(&cx.root.join("data").join(e).join("judgments.jsonl")) { Ok(j) => calc::judge(e, j.last(), cx.now()), Err(x) => lost(&format!("judge:{e}"), "observation engine", x) } }));
+    l.extend(judged.iter().map(|(e, _)| if !ran(e) { let mut i = calc::judge(e, None, cx.now()); i["detail"] = json!(calc::NOT_HERE); i } else { match led::lines(&cx.root.join("data").join(e).join("judgments.jsonl")) { Ok(j) => calc::judge(e, j.last(), cx.now()), Err(x) => lost(&format!("judge:{e}"), "observation engine", x) } }));
     l.push(calc::kimp(&kimp(cx)));
     let l = calc::sorted(l);
     let n = |k: &str| l.iter().filter(|i| i["level"] == k).count();

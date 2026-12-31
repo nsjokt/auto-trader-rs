@@ -181,3 +181,27 @@ fn no_answer_of_the_server_holds_korean() {
     }
     assert!(out.is_empty() && read > 60, "{read} answers: {out:#?}");
 }
+
+/// The ledger of an instruction file (strategies/<name>.llm.md) shows up by itself once it has a record. Switched off, its record stays readable and it is no fault.
+#[test]
+fn the_ledger_of_an_instruction_file_is_listed() {
+    let d = folder("instruction");
+    let e = "live_judge_file_dips";
+    let dir = |f: &str| format!("data/{e}/{f}");
+    let engine = |d: &Tmp| get(&app(d), "/api/v2/engines")["engines"].as_array().unwrap().iter().find(|x| x["engine"] == e).cloned();
+    assert_eq!(engine(&d), None);
+    let cycle = "2026-12-25T08:02:00+00:00";
+    d.json(&dir("judgments.jsonl"), json!({"cycle": cycle, "status": "ok", "decisions": {"BTC": null}, "failures": {}}));
+    d.json(&dir("snapshots.jsonl"), json!({"cycle": cycle, "snapshot": {"market": {}}}));
+    d.json(&dir("state.json"), json!({"positions": {}, "realized_usd": 0.0, "flip_realized_usd": 0.0}));
+    d.json(&dir("events.jsonl"), json!({"type": "mark", "cycle": cycle}));
+    for (cfg, status, seen) in [("mode: paper\nllm_ledgers: [dips]\n", "active", true), ("mode: paper\nllm_ledgers: [other]\n", "off", false), ("mode: paper\n", "off", false)] {
+        std::fs::write(d.0.join("config.yaml"), cfg).unwrap();
+        let x = engine(&d).unwrap();
+        assert_eq!((&x["label"], &x["status"]), (&json!("LLM live decisions — dips (observation)"), &json!(status)), "{cfg}");
+        let v = get(&app(&d), "/api/v2/ops");
+        assert_eq!(line(&v, &format!("judge:{e}")).map(|l| l.0), seen.then(|| "green".to_string()), "{cfg}");
+        assert_eq!(line(&v, &format!("engine:{e}")).is_some(), seen, "{cfg}");
+        assert_eq!(get(&app(&d), "/api/v2/board/llm")["judges"].as_array().unwrap().iter().filter(|j| j["engine"] == e).count(), 1, "{cfg}");
+    }
+}

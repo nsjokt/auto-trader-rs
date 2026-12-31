@@ -12,6 +12,7 @@
 //!   at-jobs replaydata <strategy> <start date>   fetch that strategy's replay data up to now
 //!   at-jobs replaydata kimp-windows XRP:start:end,…   1-minute bars of the premium pair's KRW transfer windows (settlement)
 //!   at-jobs ledger coin|pos|sns|us   one cycle of an LLM judgement ledger
+//!   at-jobs ledger files   one cycle of every instruction file (strategies/*.llm.md) the config switches on, asked in one call
 //!   at-jobs judgewatch are the ledgers written on time (fails if not)
 //!   at-jobs discord    take Discord commands (keeps running)
 //!   at-jobs liq        record forced liquidations (keeps running)
@@ -118,7 +119,7 @@ fn main() {
         ["liq"] => liq::run(Path::new("data/liquidations")),
         ["report", period] => write_report(period, false),
         ["report", period, "--send"] => write_report(period, true),
-        _ => Err("usage: at-jobs run|flush|backup|cleanup|listing|parity [strategy]|replaydata <strategy> <start>|ledger coin/pos/sns/us|judgewatch|tiers|basis|bithumb|appranks|topn|brief|pricealert|discord|liq|book|report daily|weekly|monthly [--send]".into()),
+        _ => Err("usage: at-jobs run|flush|backup|cleanup|listing|parity [strategy]|replaydata <strategy> <start>|ledger coin/pos/sns/us/files|judgewatch|tiers|basis|bithumb|appranks|topn|brief|pricealert|discord|liq|book|report daily|weekly|monthly [--send]".into()),
     };
     if let Err(e) = r { eprintln!("error: {e}"); std::process::exit(1) }
 }

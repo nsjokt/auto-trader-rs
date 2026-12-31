@@ -234,7 +234,7 @@ export const Brief = () => (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', textAlign: 'center' }}>{[['d1', tr('1 day')], ['d7', tr('7 days')], ['d30', tr('30 days')]].map(([k, t]) => <span className="m" key={k}>{t}<br /><b className={`n ${tone(d.totals?.[k]?.pnl)}`} style={{ fontSize: 18 }}>{d.totals?.[k] ? sg(d.totals[k].pnl) : '—'}</b><br />{d.totals?.[k] && tr('{n} trades', { n: d.totals[k].n })}</span>)}</div>
     {d.look ? ([[tr('To look at'), d.look, 'bad'], [tr('To watch'), d.watch ?? [], 'warn']] as [string, string[], string][]).map(([t, v, c]) => <div className="al" key={t}><b className={v.length ? c : 'm'}>{t} {v.length ? v.length : tr('none')}</b>{v.map(x => <div className="m" key={x}>{srv(x)}</div>)}</div>) : null}
     {d.skip && <div className="m">{tr('{n} to skip — safeguards kept', { n: d.skip.length })}</div>}
-    {d.summary && <div className="note" style={{ whiteSpace: 'pre-wrap' }}>{d.summary.replace(/\*\*/g, '')}</div>}
+    {d.summary && <div className="note" translate="no" style={{ whiteSpace: 'pre-wrap' }}>{d.summary.replace(/\*\*/g, '')}</div>}
     {d.odd.length > 0 && <div className="warn">{tr('{nums} in the summary — numbers not in the data at the time', { nums: d.odd.join(' · ') })}</div>}
     {d.error ? <div className="m">{tr('Text summary not received')} · {srv(d.error)}</div> : !d.summary && <div className="m">{tr('No text summary')}</div>}</>}</Card>
 );
@@ -250,15 +250,17 @@ export const UpProb = () => (
 );
 // ── Records ──
 const JUDGE: Record<string, string> = { live_judge: msg('Coin basic'), live_judge_pos: msg('Plus holding info'), live_judge_sns: msg('Plus Bluesky posts'), live_judge_us: msg('US stocks') };
+/** The four fixed ledgers have a name; the ledger of an instruction file is called like the file. */
+const judgeName = (e: string) => (JUDGE[e] ? tr(JUDGE[e]) : e.replace(/^live_judge_file_/, ''));
 interface LlmD { judges: { engine: string; n?: number; pnl?: number; error?: string; fresh?: boolean; failed?: boolean; reasons?: number; odd?: number; odd_error?: string; open?: { coin: string; side: string; entry_px: number; confidence: number | null; reason: string; odd?: string[] | null } | null }[] }
 export const Llm = () => (
-  <Card<LlmD> w={8} k={VIOLET} title={tr('LLM decisions (4)')} sub={tr('Virtual ledger, last 90 days')} panel="llm" every={60_000}>{d => <>
-    {d.judges.map(j => <Row key={j.engine} a={<><Link to={`/engines/${j.engine}`} title={tr('See the data seen at each decision')}>{JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine} ›</Link> <span className="m">{j.error ? '' : tr('{n} trades', { n: `${j.n}` })}</span>{j.failed && <span className="warn"> {tr('Last decision failed')}</span>}</>} b={j.error ? `${tr('unreadable')} · ${srv(j.error)}` : sg(j.pnl)} cls={j.error ? 'warn' : tone(j.pnl)} />)}
-    {d.judges.filter(j => j.open).slice(0, 1).map(j => <div className="al" key={j.engine}><b className="vi">{tr(JUDGE[j.engine])} {tr('holding')} · {j.open!.coin} {j.open!.side === 'short' ? tr('short') : tr('long')} {price(j.open!.entry_px)}{j.open!.confidence != null && ` · ${tr('confidence')} ${j.open!.confidence}`}</b><div className="m">{j.open!.reason}</div>
+  <Card<LlmD> w={8} k={VIOLET} title={tr('LLM decisions')} sub={tr('Virtual ledger, last 90 days')} panel="llm" every={60_000}>{d => <>
+    {d.judges.map(j => <Row key={j.engine} a={<><Link to={`/engines/${j.engine}`} title={tr('See the data seen at each decision')}>{judgeName(j.engine)} ›</Link> <span className="m">{j.error ? '' : tr('{n} trades', { n: `${j.n}` })}</span>{j.failed && <span className="warn"> {tr('Last decision failed')}</span>}</>} b={j.error ? `${tr('unreadable')} · ${srv(j.error)}` : sg(j.pnl)} cls={j.error ? 'warn' : tone(j.pnl)} />)}
+    {d.judges.filter(j => j.open).slice(0, 1).map(j => <div className="al" key={j.engine}><b className="vi">{judgeName(j.engine)} {tr('holding')} · {j.open!.coin} {j.open!.side === 'short' ? tr('short') : tr('long')} {price(j.open!.entry_px)}{j.open!.confidence != null && ` · ${tr('confidence')} ${j.open!.confidence}`}</b><div className="m" translate="no">{j.open!.reason}</div>
       {!!j.open!.odd?.length && <div className="warn">{tr('{nums} in this reason — numbers not found in the data given at the time', { nums: j.open!.odd.join(' · ') })}</div>}</div>)}
     {d.judges.some(j => j.reasons) && <div className="m" title={tr('Numbers written in decision reasons are compared with the data given at the time. Change rates and stop prices computable from the bars count as matching. Prices the model estimated are included too. Numbers that matched by chance drop out, so invented numbers may be more than this.')}>
-      {tr('Reasons with unsupported numbers')} {d.judges.filter(j => j.reasons).map(j => `${JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine} ${j.odd}/${j.reasons}`).join(' · ')}</div>}
-    {d.judges.some(j => !j.error && j.reasons == null) && <div className="warn" title={d.judges.map(j => srv(j.odd_error)).filter(Boolean).join(' · ')}>{tr('Could not check the numbers in reasons')} · {d.judges.filter(j => !j.error && j.reasons == null).map(j => (JUDGE[j.engine] ? tr(JUDGE[j.engine]) : j.engine)).join(' · ')}</div>}</>}</Card>
+      {tr('Reasons with unsupported numbers')} {d.judges.filter(j => j.reasons).map(j => `${judgeName(j.engine)} ${j.odd}/${j.reasons}`).join(' · ')}</div>}
+    {d.judges.some(j => !j.error && j.reasons == null) && <div className="warn" title={d.judges.map(j => srv(j.odd_error)).filter(Boolean).join(' · ')}>{tr('Could not check the numbers in reasons')} · {d.judges.filter(j => !j.error && j.reasons == null).map(j => judgeName(j.engine)).join(' · ')}</div>}</>}</Card>
 );
 export interface JourD { trades: { at: string; label: string; symbol: string; side: string; reason: string | null; pnl: number }[] }
 export const Journal = () => (

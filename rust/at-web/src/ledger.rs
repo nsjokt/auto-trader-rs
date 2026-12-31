@@ -14,6 +14,16 @@ pub const REAL: &str = "trade_type NOT IN ('floor', 'floor_anchor', 'adjustment'
 /// LLM judgement ledgers the Mac runs itself (outside the trade ledger) and the names the screen gives them.
 pub const JUDGES: [(&str, &str); 4] = [("live_judge", "LLM live decisions (observation)"), ("live_judge_us", "LLM live decisions — US stocks (observation)"), ("live_judge_pos", "LLM live decisions — with position data (observation)"), ("live_judge_sns", "LLM live decisions — with Bluesky posts (observation)")];
 
+/// The ledgers of the instruction files (strategies/*.llm.md) that have a record here, after the four. A file taken out keeps its record.
+pub fn judges(cx: &Ctx) -> Vec<(String, String)> {
+    let mut l: Vec<String> = std::fs::read_dir(cx.root.join("data")).into_iter().flatten().flatten().filter(|d| d.path().join("judgments.jsonl").exists()).map(|d| d.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(FILES)).collect();      // no data folder = no such ledger; what else is missing then is told elsewhere
+    l.sort();
+    JUDGES.iter().map(|(e, n)| (e.to_string(), n.to_string())).chain(l.into_iter().map(|e| { let n = format!("LLM live decisions — {} (observation)", &e[FILES.len()..]); (e, n) })).collect()
+}
+pub const FILES: &str = at_jobs::ledger::words::DIR;
+/// Does this ledger still judge? An instruction file does while the config names it; an unreadable config counts as yes.
+pub fn judge_on(cx: &Ctx, e: &str) -> bool { e.strip_prefix(FILES).is_none_or(|n| crate::ctx::config(cx).map_or(true, |c| c["llm_ledgers"].as_array().is_some_and(|l| l.iter().any(|x| x == n)))) }
+
 pub fn db_error(e: rusqlite::Error) -> String { eprintln!("ledger read: {e}"); "could not read the ledger".into() }      // the raw text holds a path
 
 /// None when there is no file. wait = seconds to wait while it is being written.

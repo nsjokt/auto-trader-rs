@@ -45,7 +45,7 @@ function StopBox({ act, onClose }: { act: 'stop' | 'resume'; onClose: () => void
 export const CARDS: [string, string, () => JSX.Element][] = [
   ['watch', msg('Watched symbols'), P.Watch], ['chart', msg('Chart'), P.Chart], ['book', msg('Order book'), P.Book], ['heat', msg('Moves today'), P.Heat],
   ['why', msg('Entry conditions by strategy · why not buying'), P.Why], ['manual', msg('Manual paper order'), Manual], ['flow', msg('Order flow · processing time'), P.Flow], ['tape', msg('Live fills'), P.Tape],
-  ['pnl', msg('Realised P&L'), P.Pnl], ['journal', msg('Trade journal'), P.Journal], ['llm', msg('LLM decisions (4)'), P.Llm],
+  ['pnl', msg('Realised P&L'), P.Pnl], ['journal', msg('Trade journal'), P.Journal], ['llm', msg('LLM decisions'), P.Llm],
   ['risk', msg('Risk limits'), P.Risk], ['positions', msg('Holdings and exposure'), P.Positions], ['corr', msg('Correlation between coins'), P.Corr], ['calendar', msg('Calendar'), P.Calendar],
   ['leadlag', msg('Lead · lag'), P.LeadLag], ['sessions', msg('Trading sessions'), P.Sessions], ['regime', msg('Market regime · bitcoin'), P.Regime],
   ['sentiment', msg('Sentiment gauge'), P.Sentiment], ['upprob', msg('Chance of a rise · bitcoin tomorrow'), P.UpProb], ['montecarlo', msg('Monte Carlo'), P.MonteCarlo],

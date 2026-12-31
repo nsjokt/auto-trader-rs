@@ -17,8 +17,10 @@ run rust:1-bookworm bash -ec 'apt-get -qq update; apt-get -qq install -y sqlite3
 run node:22-bookworm-slim bash -ec 'cd /src && bash .github/docs-check.sh' > "$d/docs.out" 2>&1 || { bad=1; tail -20 "$d/docs.out"; }
 grep -aE '^verdict' "$d/docs.out" | sed 's/^verdict/documents/' || true      # if missing it was already counted as a failure above
 # The public copy (M107.3): unpacks only what is exported, looks for private names, then builds and tests it on its own — so that it does not rot
+if [ -e "$root/.github/public-check.sh" ]; then      # not in the public copy itself
 bash "$root/.github/public-check.sh" "$d/public" > "$d/public.out" 2>&1 || { bad=1; tail -20 "$d/public.out"; }
 grep -aE '^verdict' "$d/public.out" | sed 's/^verdict/public copy/' || bad=1      # no verdict line = a failure
+fi
 n=$(grep -aoE 'ok\. [0-9]+ passed' "$d/rust.out" | awk '{s+=$2} END{print s+0}')
 echo "Rust passed $n"
 [ "$n" -gt 0 ] || bad=1

@@ -41,6 +41,7 @@ pub const JOBS: &[Job] = &[
     job("livejudgepos", "2 1,5,9,13,17,21 * * *", "at-jobs ledger pos"),
     job("livejudgesns", "2 1,5,9,13,17,21 * * *", "at-jobs ledger sns"),
     job("livejudgeus", "0 7 * * *", "at-jobs ledger us"),
+    job("livejudgefiles", "24 1,5,9,13,17,21 * * *", "at-jobs ledger files"),      // instruction files, after the four have finished; without one switched on it calls nothing
     job("judgewatch", "every 300", "at-jobs judgewatch"),
     job("paritywatch", "every 300", "at-jobs parity"),
     logged("report_daily", "0 9 * * *", "at-jobs report daily --send", "logs/report_daily.log"),      // the old bot used to send it

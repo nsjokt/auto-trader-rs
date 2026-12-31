@@ -155,6 +155,38 @@ pub fn pages(base: &str, paths: &[String], out: &Path, wait: f64) -> Res<Vec<Str
     Ok(bad)
 }
 
+/// Is this text in the wrong language? English screen = any Korean letter. Korean screen = words of an English sentence (two small-letter words in a row; names, codes and units are not).
+pub fn foreign(lang: &str, text: &str) -> bool {
+    let korean = |c: char| ('가'..='힣').contains(&c);
+    if lang == "en" { return text != "한국어" && text.contains(korean) }      // the button that switches to Korean
+    let small = |w: &str| w.len() > 1 && w.chars().all(|c| c.is_ascii_lowercase());
+    text.split(korean).any(|part| part.split_whitespace().map(|w| w.trim_matches(|c: char| ",.;:()!?".contains(c))).collect::<Vec<_>>().windows(2).any(|p| small(p[1]) && small(&p[0].to_ascii_lowercase()) && p[0].chars().skip(1).all(|c| c.is_ascii_lowercase())))
+}
+/// Every screen in each language of the program with everything unfolded. Returns = texts in the other language. What people or the model wrote is shown as it was written, so the list is read, not just counted.
+pub fn languages(base: &str, paths: &[String], out: &Path) -> Res<Vec<String>> {
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut bad = vec![];
+    for lang in ["en", "ko"] {
+        for path in paths {
+            if crate::stopped() { return Err("stop signal".into()) }
+            let mut t = Tab::open(1600, 1000)?;
+            t.call("Page.addScriptToEvaluateOnNewDocument", json!({"source": format!("localStorage.setItem('at.lang', '{lang}')")}))?;
+            t.go(&format!("{base}{path}"))?;
+            if !t.until("document.readyState === 'complete'", 20.0) { return Err(format!("[{lang} {path}] did not open within 20 s")) }
+            crate::nap(4.0);
+            if t.eval("document.documentElement.lang")? != lang { return Err(format!("[{lang} {path}] the screen did not take the language")) }
+            let v = t.eval(include_str!("../screen/words.js"))?;
+            let l: Vec<&str> = v.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if l.len() < 10 { return Err(format!("[{lang} {path}] only {} texts on the screen — nothing to judge", l.len())) }
+            t.shot(&out.join(format!("{lang}_{}.png", path.trim_matches('/').replace(|c: char| !c.is_ascii_alphanumeric(), "_"))))?;
+            let left: Vec<String> = l.iter().filter(|s| foreign(lang, s)).map(|s| format!("[{lang} {path}] {}", s.chars().take(160).collect::<String>().replace('\n', " "))).collect();
+            println!("{} {lang} {path} texts {} · in the other language {}", if left.is_empty() { "✓" } else { "✗" }, l.len(), left.len());
+            bad.extend(left);
+        }
+    }
+    Ok(bad)
+}
+
 /// The board, twice over time. Returns = (what is wrong, what could not be seen — in a quiet market it cannot be known whether values change: that is not called a pass).
 pub fn board(base: &str, secs: usize) -> Res<(Vec<String>, Vec<String>)> {
     const READY: &str = "document.querySelector('[data-panel=candles] canvas') && document.querySelector('[data-panel=book] .r.n b') && document.querySelector('[data-panel=tape] tbody tr') && !document.querySelector('[data-panel=candles].wait')";

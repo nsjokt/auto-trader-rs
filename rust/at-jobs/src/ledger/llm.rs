@@ -4,7 +4,7 @@ use crate::brief::{cli, tail};
 use crate::{obj, Res};
 use std::time::Duration;
 
-const SONNET: &str = "claude-sonnet-5-5";
+pub const SONNET: &str = "claude-sonnet-5-5";
 const LIMIT: Duration = Duration::from_secs(960);      // a judgement that took over 15 minutes is void anyway
 
 pub fn claude(bin: &str, prompt: &str, model: &str, schema: &str) -> Res<J> {
