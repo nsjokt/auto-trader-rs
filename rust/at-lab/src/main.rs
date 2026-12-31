@@ -26,6 +26,8 @@
 //!   at-lab llm check [--bundle name] [--data folder] [--root repository]
 //!     Looks at the registration of new indicator bundles (config/llm_trials.yaml): refuses repeated cells and explanations that do not fit, and shows the values the model would see and how the simple rule did over the last 2 years (for reference). Does not call the model.
 //!   at-lab llm ask --variant <name|all> --cycle 2026-11-20T08:02:00+00:00 [--dry] · at-lab llm guess --n 2 [--dry]
+//!   at-lab words <name> --from 2024-01-01 --to 2025-12-31 --every 1d|4h [--window 30] [--per 25] [--calls N] [--tag x] · at-lab words <name> --agree <run> <run>
+//!     Backtest of strategies/<name>.llm.md, many past moments in one call (M107.4c-2). Without --calls it only tells how many calls that takes. Results = results/lab/words/<name>/ of the main folder
 //!   at-lab llm score [--confirm]
 //!     LLM trading research (M105, docs/2026-12-28-m105-llm-rnd-design.md). data = fetches past raw data into results/lab/llm/raw/ and builds every registered prompt. ask = asks one cycle once per variant, guess = lets the model guess symbol and month from the masked data.
 //!     Calls go up to calls_total of config/llm_variants.yaml (all so far together, failed ones too, counted from any working folder in results/lab/llm/ask/calls.jsonl of the main folder). Skips what has an answer, rests around the ledgers' cycles, and stops when another model answers or a call fails. --dry = only how many calls and characters, without calling.
@@ -65,6 +67,7 @@ fn go() -> Res<(String, i32)> {
         return at_lab::ledger::run(&a);
     }
     if name == "llm" { return at_lab::llm::run(it) }
+    if name == "words" { return at_lab::llm::words::run(it) }
     if name == "import" {
         let from = it.next().ok_or(usage)?;
         let page = from.starts_with("http").then(|| fetch::slug(&from)).transpose()?;

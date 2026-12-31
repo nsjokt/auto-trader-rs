@@ -6,16 +6,20 @@ use crate::ledger::iso_ms;
 use crate::Res;
 use at_data::sha::sha256;
 use at_jobs::ledger::collect::{strip, COINS};
-use at_jobs::ledger::judge::{schema, MODEL};
+use at_jobs::ledger::judge::schema;
 use at_jobs::ledger::{book::lines, enter, js::J, llm::claude};
 use at_jobs::obj;
 use std::io::Write;
 use std::path::Path;
 
-/// One thing to ask. name = name of the answer file (a variant or guess).
-pub struct Job { pub name: String, pub cycle: i64, pub prompt: String }
+/// One thing to ask. name = name of the answer file (a variant or guess), labels = what the masked names stand for (kept with the answer), schema = the form of the answer.
+pub struct Job { pub name: String, pub cycle: i64, pub prompt: String, pub labels: J, pub schema: J }
+impl Job {
+    /// One cycle of the study: three masked symbols, the form by the name.
+    pub fn new(name: &str, cycle: i64, prompt: String) -> Job { Job { labels: J::Obj(super::prompt::labels(cycle).into_iter().map(|(l, c)| (l.to_string(), COINS[c].into())).collect()), schema: shape(name), name: name.into(), cycle, prompt } }
+}
 /// The world outside. dir = where answers and the record of calls are, cap = highest number of calls, all so far together.
-pub struct World<'a> { pub bin: &'a str, pub dir: &'a Path, pub cap: usize, pub clock: &'a dyn Fn() -> i64, pub nap: &'a dyn Fn(f64) }
+pub struct World<'a> { pub bin: &'a str, pub dir: &'a Path, pub cap: usize, pub model: &'a str, pub clock: &'a dyn Fn() -> i64, pub nap: &'a dyn Fn(f64) }
 
 /// Those without an answer yet. An error when an answer exists but the prompt has changed — answers asked on different data would be mixed.
 pub fn todo<'a>(dir: &Path, jobs: &'a [Job]) -> Res<Vec<&'a Job>> {
@@ -54,13 +58,13 @@ pub fn ask(w: &World, jobs: &[Job]) -> Res<usize> {
         if used(w.dir)? >= w.cap { return Err(format!("the limit of {} calls is reached", w.cap)) }
         add(&w.dir.join(CALLS), obj! {"at" => at.as_str(), "name" => j.name.as_str(), "cycle" => cycle.as_str()})?;
         let stop = |e: String| format!("{} {cycle}: {e} — stopped without writing it ({} calls this time, {}/{} in all)", j.name, i + 1, n + i + 1, w.cap);
-        let out = claude(w.bin, &j.prompt, MODEL, &shape(&j.name).ascii()).map_err(stop)?;
+        let out = claude(w.bin, &j.prompt, w.model, &j.schema.ascii()).map_err(stop)?;
         let raw = out.get("raw").ok_or("shape of the answer")?;
         let who: Vec<&str> = raw.get("modelUsage").map(J::obj).unwrap_or_default().iter().map(|m| m.0.as_str()).collect();
-        if who != [MODEL] { return Err(stop(format!("answered by {who:?}, not {MODEL}"))) }
+        if who != [w.model] { return Err(stop(format!("answered by {who:?}, not {}", w.model))) }
         let text = out.str("response")?;
         if strip(text).is_empty() { return Err(stop("empty answer".into())) }
-        add(&w.dir.join(format!("{}.jsonl", j.name)), obj! {"cycle" => cycle.as_str(), "sha" => sha256(j.prompt.as_bytes()), "labels" => J::Obj(super::prompt::labels(j.cycle).into_iter().map(|(l, c)| (l.to_string(), COINS[c].into())).collect()),
+        add(&w.dir.join(format!("{}.jsonl", j.name)), obj! {"cycle" => cycle.as_str(), "sha" => sha256(j.prompt.as_bytes()), "labels" => j.labels.clone(),
             "response" => text, "num_turns" => out.int("num_turns")?, "model" => who[0], "usage" => raw.get("usage").cloned().unwrap_or(J::Null), "at" => at})?;
         println!("{} {cycle}: answer of {} characters ({}/{})", j.name, text.chars().count(), i + 1, left.len());
     }

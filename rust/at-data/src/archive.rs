@@ -42,7 +42,8 @@ pub fn merge(p: &Path, t: &str, cols: &[&str], utc: bool, new: Rows) -> Res<usiz
 /// Yahoo's bar answer → (time in s, [open, high, low, close, volume]). Rows without a close are left out.
 fn chart(v: &Value, sym: &str, iv: &str) -> Res<Vec<(i64, Vec<f64>)>> {
     let r = &v["chart"]["result"][0];
-    if r["meta"]["symbol"] != sym || r["meta"]["dataGranularity"] != iv { return Err(format!("{sym} {iv}: another answer {} {}", r["meta"]["symbol"], v["chart"]["error"])) }
+    let same = r["meta"]["symbol"] == sym || (sym == "KRW=X" && r["meta"]["symbol"] == "USDKRW=X");      // Yahoo's two names for one rate; now and then it answers with the long one
+    if !same || r["meta"]["dataGranularity"] != iv { return Err(format!("{sym} {iv}: another answer {} {}", r["meta"]["symbol"], v["chart"]["error"])) }
     let t = r["timestamp"].as_array().ok_or_else(|| format!("{sym} {iv}: empty answer"))?;
     let q = OHLC.map(|c| r["indicators"]["quote"][0][c].as_array().filter(|a| a.len() == t.len()));
     let [Some(o), Some(h), Some(l), Some(c), Some(w)] = q else { return Err(format!("{sym} {iv}: a column is missing or differs in length")) };

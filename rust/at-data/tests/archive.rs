@@ -43,6 +43,10 @@ fn chart(u: &str, t: Vec<i64>, close: Vec<Value>) -> Value {
     json!({"chart": {"error": null, "result": [{"meta": {"symbol": sym, "dataGranularity": arg(u, "interval").unwrap()}, "timestamp": t.iter().map(|t| t / 1000).collect::<Vec<_>>(),
         "indicators": {"quote": [{"open": close, "high": close, "low": close, "close": close, "volume": vec![7; n]}]}}]}})
 }
+/// The dollar rate under another name.
+fn long_name(u: &str, d: i64, name: &str) -> Option<Value> {
+    u.contains("KRW=X").then(|| { let mut v = chart(u, vec![d - D, d], vec![json!(1336.25), json!(1331.5)]); v["chart"]["result"][0]["meta"]["symbol"] = json!(name); v })
+}
 /// All bars of the 12/23 session (14:30–21:00 UTC): the first is 700, then 702, 703 … One 1m bar is empty, and the closing row (21:00) and the present row come mixed in.
 fn session(iv: &str) -> (Vec<i64>, Vec<Value>) {
     let (o, step) = (T.div_euclid(D) * D + 14 * H + 30 * M, match iv { "1m" => M, "5m" => 5 * M, _ => H });
@@ -170,6 +174,11 @@ fn an_answer_that_is_old_short_or_in_another_unit_is_told() {
         (Archive::new(d.clone()).step(&door).join(" / "), d)
     };
     let fx = |m: &str| m.contains("USD/KRW") && !m.contains("intraday") && !m.contains("funding");
+    // 12-31: the same rate came back under its long name, and the rate file stood still for an hour
+    let (m, d) = fail("fxname", |u, d| long_name(u, d, "USDKRW=X"));
+    assert!(!fx(&m) && rows(&d.join("fx/KRW_X_1d.parquet"), "timestamp", "close").iter().any(|r| r.1 == 1331.5), "the long name of the same rate: {m}");
+    let (m, _) = fail("fxother", |u, d| long_name(u, d, "JPYKRW=X"));
+    assert!(fx(&m), "another rate: {m}");
     let (m, _) = fail("fxempty", |u, _| u.contains("KRW=X").then(|| chart(u, vec![], vec![])));
     assert!(fx(&m), "empty answer: {m}");
     let (m, _) = fail("fxstop", |u, d| u.contains("KRW=X").then(|| chart(u, vec![d - 8 * D], vec![json!(1300.0)])));

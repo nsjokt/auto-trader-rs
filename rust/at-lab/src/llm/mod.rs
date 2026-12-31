@@ -3,6 +3,7 @@ pub mod ask;
 pub mod prompt;
 pub mod raw;
 pub mod score;
+pub mod words;
 
 use crate::Res;
 use ask::Job;
@@ -109,8 +110,8 @@ fn list<'a>(v: &'a Value, k: &str) -> Res<&'a Vec<Value>> { v[k].as_array().filt
 fn twice<'a>(names: impl Iterator<Item = &'a String>) -> Res<()> { let mut s = std::collections::BTreeSet::new(); for n in names { if !s.insert(n) { return Err(format!("the name is taken {n}")) } } Ok(()) }
 
 /// The registered prompts. guess = 30 guesses (one a day from the selection span).
-pub fn jobs(cfg: &Config, raw: &raw::Raw, v: &Variant, cycles: &[i64]) -> Res<Vec<Job>> { cycles.iter().map(|t| Ok(Job { name: v.name.clone(), cycle: *t, prompt: prompt::prompt(cfg, v, *t, raw)? })).collect() }
-pub fn guesses(cfg: &Config, raw: &raw::Raw) -> Res<Vec<Job>> { select().into_iter().step_by(6).map(|t| Ok(Job { name: ask::GUESS.into(), cycle: t, prompt: prompt::guess(cfg, t, raw)? })).collect() }
+pub fn jobs(cfg: &Config, raw: &raw::Raw, v: &Variant, cycles: &[i64]) -> Res<Vec<Job>> { cycles.iter().map(|t| Ok(Job::new(&v.name, *t, prompt::prompt(cfg, v, *t, raw)?))).collect() }
+pub fn guesses(cfg: &Config, raw: &raw::Raw) -> Res<Vec<Job>> { select().into_iter().step_by(6).map(|t| Ok(Job::new(ask::GUESS, t, prompt::guess(cfg, t, raw)?))).collect() }
 
 /// Calls are counted in one place, whichever working folder runs them — the answers and the call record are in results/ of the main folder.
 pub fn main_tree(root: &Path) -> Res<PathBuf> { at_ops::sh_in(root, &["git", "worktree", "list", "--porcelain"])?.lines().find_map(|l| l.strip_prefix("worktree ")).map(PathBuf::from).ok_or_else(|| "main folder not found".into()) }
@@ -173,6 +174,6 @@ pub fn run(mut it: impl Iterator<Item = String>) -> Res<(String, i32)> {
     let size = format!("to call {} · question of {} characters · so far {n}/{cap}", left.len(), left.iter().map(|j| j.prompt.chars().count()).sum::<usize>());
     if dry { for j in &left { println!("{} {}: {} characters", j.name, crate::ledger::iso_ms(j.cycle), j.prompt.chars().count()) } return Ok((format!("nothing called — {size}"), 0)) }
     println!("{size}");
-    let n = ask::ask(&ask::World { bin: "claude", dir: &dir, cap, clock: &|| (at_ops::now_s() * 1000.0) as i64, nap: &|s| std::thread::sleep(std::time::Duration::from_secs_f64(s)) }, &list)?;
+    let n = ask::ask(&ask::World { bin: "claude", dir: &dir, cap, model: at_jobs::ledger::judge::MODEL, clock: &|| (at_ops::now_s() * 1000.0) as i64, nap: &|s| std::thread::sleep(std::time::Duration::from_secs_f64(s)) }, &list)?;
     Ok((format!("{n} answers → {}", dir.display()), 0))
 }

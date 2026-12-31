@@ -54,7 +54,7 @@ pub fn prompt(cfg: &Config, v: &Variant, t: i64, raw: &Raw) -> Res<String> {
 }
 /// Does the masking leak: gives the base data and lets the model guess symbol and month.
 pub fn guess(cfg: &Config, t: i64, raw: &Raw) -> Res<String> { Ok(format!("{GUESS}{DATA}{}", data(&[cfg.bundle("base")?], false, t, raw)?.compact())) }
-fn data(shown: &[&Bundle], shuffled: bool, t: i64, raw: &Raw) -> Res<J> {
+pub(super) fn data(shown: &[&Bundle], shuffled: bool, t: i64, raw: &Raw) -> Res<J> {
     let mut out = obj! {};
     for l in shown.iter().flat_map(|b| &b.lines).filter(|l| l.calc == "fear_greed") { out.set(&l.calc, fear(raw, t)?) }
     for (name, c) in labels(t) {

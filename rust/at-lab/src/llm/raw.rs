@@ -75,6 +75,14 @@ impl Raw {
         Ok(Raw { coins, fear, fx: read_daily(&data.join("fx/KRW_X_1d.parquet"))? })
     }
 }
+impl Raw {
+    /// Only what has a long history: bars and funding up to end (ms), fear and greed. No open interest, Upbit or exchange rate.
+    pub fn plain(data: &Path, raw: &Path, end: i64) -> Res<Raw> {
+        let no = |e: No| match e { No::NotFor(e) | No::Missing(e) | No::Bad(e) => e };
+        let coins = COINS.iter().map(|c| Ok(Coin::new(load(data, ("binance", "perp", c), "1h", "", end as f64 / 1000.0).map_err(no)?.sig, funding(data, "binance", c).map_err(no)?, Bars::default(), vec![]))).collect::<Res<Vec<_>>>()?;
+        Ok(Raw { coins, fear: fear(&serde_json::from_str(&read(&raw.join("fng.json"))?).map_err(|e| format!("fng.json: {e}"))?)?, fx: vec![] })
+    }
+}
 /// 1m bars and funding to measure the answers with. get is called only when something has not been fetched yet.
 pub fn minutes(raw: &Path, get: Get) -> Res<replay::Market> {
     replay::load_coins(&|u| { let (code, body) = get(u)?; if code == 200 { Ok(body.into_bytes()) } else { Err(format!("{u}: HTTP {code} {}", body.chars().take(200).collect::<String>())) } }, &raw.join("1m"), FROM, TO)

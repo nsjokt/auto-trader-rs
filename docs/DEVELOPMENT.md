@@ -155,6 +155,7 @@ Sell above 60, or 5% below the entry.
 - The job `livejudgefiles` runs 22 minutes after the start of the four fixed ledgers. **All files switched on are asked in one call** (Sonnet; ten at most), six calls a day however many there are. The price: the instructions stand in one prompt. The model is told to judge each by itself, and `asked_together` in every record says which ones stood there, so a change of the set can be seen in the results.
 - A failed call is a failed cycle of every file, never "flat". No other model steps in.
 - The ledger is `data/live_judge_file_<name>/`, shown with the other LLM ledgers. Take the name out of the config to stop it; the record stays.
+- How would it have done before? `at-lab words <name> --from 2024-01-01 --to 2025-12-31 --every 1d` tells how many calls that takes (34 for two years, many moments go into one call) and calls nothing; `--calls 34` asks and works out the result with the ledger's own exits, costs and funding. It is a measurement and not a verdict: names and dates are hidden, headlines and open interest are missing, and the model may remember the years it was trained on. Needs `at-lab llm data` once.
 - Never edit a file that is switched on: give the new text a new name. Every record keeps the hash of the text it was judged by.
 
 ### What a country has to answer
