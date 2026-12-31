@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const KEYS: [&str; 8] = ["name", "what", "market", "interval", "long", "short", "exit", "hold"];
-const MARKETS: [&str; 2] = ["spot", "perp"];
+const MARKETS: [&str; 3] = ["spot", "perp", "equity"];
 const INTERVALS: [&str; 5] = ["1h", "2h", "4h", "8h", "1d"];      // the bars at-lab reads (data.rs secs)
 /// The largest script seen is well below this; TradingView itself stops earlier.
 const MAX_BYTES: usize = 256 * 1024;
@@ -55,6 +55,7 @@ pub fn header(src: &str) -> Result<Header, Vec<Fail>> {
     let line = |k: &str| got.get(k).map(|x| x.0);
     for k in &KEYS[..4] { if line(k).is_none() { bad.push(Fail::new(1, format!("the header has no {k} — add `// {k}: value` at the top"))) } }
     for (k, all) in [("market", &MARKETS[..]), ("interval", &INTERVALS)] { if let Some((n, v)) = got.get(k).filter(|x| !all.contains(&x.1)) { bad.push(Fail::new(*n, format!("{k}: {v:?} cannot be used — {}", all.join(" · ")))) } }
+    if let (Some("equity"), Some((n, v))) = (got.get("market").map(|x| x.1), got.get("interval").filter(|x| x.1 != "1d")) { bad.push(Fail::new(*n, format!("interval: {v:?} cannot be used — stocks have daily bars only, 1d"))) }
     if let Some((n, v)) = got.get("name") { if !v.starts_with(|c: char| c.is_ascii_lowercase()) || !v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') || v.len() > 40 { bad.push(Fail::new(*n, format!("name: {v:?} — starts with a small letter; small letters, digits and _, at most 40"))) } }
     let hold = got.get("hold").map_or(0, |(n, v)| v.parse().ok().filter(|h| *h > 0).unwrap_or_else(|| { bad.push(Fail::new(*n, format!("hold: {v:?} — a number of bars, 1 or more"))); 0 }));
     if !bad.is_empty() { bad.sort_by_key(|f| f.line); return Err(bad) }
@@ -188,7 +189,7 @@ fn read(file: &str, path: &Path, probe: &[&OsStr], work: &Path) -> Entry {
     };
     match made {
         Err(v) => bad.extend(v),
-        Ok(o) => { if bad.is_empty() { if let Err(e) = x.head.pick.check(&o, "") { bad.push(Fail::new(x.head.pick_line, e)) } } (x.strategy, x.paper, x.code) = (o.strategy, unfit(&o.code), o.code) }
+        Ok(o) => { if bad.is_empty() { if let Err(e) = x.head.pick.check(&o, "") { bad.push(Fail::new(x.head.pick_line, e)) } } (x.strategy, x.paper, x.code) = (o.strategy, unfit(&o.code), o.code); if x.head.market == "equity" { x.paper.push("a strategy file trades coins only, on stocks it can be tested but not traded".into()) } }
     }
     bad.sort_by_key(|f| f.line);
     x.why = bad.iter().map(|f| f.to_string()).collect();

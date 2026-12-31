@@ -37,8 +37,8 @@ pub fn word(a: &Axis) -> &'static str { match a.ok { Some(true) => "pass", Some(
 pub fn verdict(l: &[Axis]) -> &'static str {
     ["fail", "unknown", "caution"].into_iter().find(|w| l.iter().any(|a| word(a) == *w)).unwrap_or(if l.is_empty() { "unknown" } else { "pass" })
 }
-/// Fee per side (the value of the engine spec; futures take the dearer one).
-pub fn fee(venue: &str, market: &str) -> f64 { if (venue, market) == ("binance", "spot") { 0.001 } else { 0.0005 } }
+/// Fee per side (the value of the engine spec; futures take the dearer one). A tax on selling is spread over both sides.
+pub fn fee(venue: &str, market: &str) -> f64 { (if (venue, market) == ("binance", "spot") { 0.001 } else { 0.0005 }) + at_data::venue::sale_tax(venue, market) / 2.0 }
 
 fn sum(v: impl Iterator<Item = f64>) -> f64 { v.sum::<f64>() * 100.0 }
 fn date(t: f64) -> String { iso_day((t / DAY).floor() as i64) }
@@ -227,7 +227,7 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
     let (yes, none) = (venues.iter().skip(1).filter(|v| v.1.is_some_and(|x| x > 0.0)).count(), venues.iter().skip(1).filter(|v| v.1.is_none()).count());
     let rest = venues.len().saturating_sub(1);
     let same = match venues.first().and_then(|v| v.1) { _ if rest == 0 => None, None => None, Some(x) if !(x > 0.0) => Some(false), _ if yes * 2 > rest => Some(true), _ if (yes + none) * 2 <= rest => Some(false), _ => None };
-    put("exchange consistency", venues.iter().map(|(v, x)| format!("{v} {}", x.map_or("unknown".into(), |x| format!("{x:.2}")))).collect::<Vec<_>>().join(" · "), "Calmar over the same span: exchange to trade on > 0, most of the others > 0", "skill", same);
+    put("exchange consistency", venues.iter().map(|(v, x)| format!("{v} {}", x.map_or("unknown".into(), |x| format!("{x:.2}")))).collect::<Vec<_>>().join(" · ") + if rest == 0 { " · no other exchange to compare with" } else { "" }, "Calmar over the same span: exchange to trade on > 0, most of the others > 0", "skill", same);
     let pnl: Vec<(f64, f64)> = runs.iter().flat_map(|r| r.realized.windows(2).map(|w| (w[1].0, (w[1].1 - w[0].1) / runs.len() as f64))).collect();
     for a in time_axes(&pnl, INIT) { put(a.name, a.value, &a.rule, a.from, a.ok) }
 

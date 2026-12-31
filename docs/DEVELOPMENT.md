@@ -77,10 +77,13 @@ The sample is `strategies/sma_trend.pine`. The file is Pine v5 or v6 as TradingV
 |---|---|---|
 | `name` | The file name without `.pine`: lower-case letters, digits, `_`; not the name of an engine, a candidate, a config section or an `at-lab` command | always |
 | `what` | One line for a beginner | always |
-| `market` | `spot` or `perp` | always |
+| `market` | `spot`, `perp`, or `equity` (stocks: daily bars only, for tests only — no paper trading) | always |
 | `interval` | `1h`, `2h`, `4h`, `8h` or `1d` | always |
 | `long`, `short`, `exit` | When an `indicator()` buys, sells and closes: a plot name, `plot>number`, `plot<number` or `plot>plot2` | `indicator()` only: `long` or `short`; with only one of them also `exit` or `hold` |
 | `hold` | Close after this many bars | see above |
+
+**Stocks** (`market: equity`, exchanges `us` and `kr`, `1d` only): the bars come from the copy of the quote store (`data/market_snapshot`, made once a day by the running service). Prices are without splits and dividends, so holding through one earns what it really earned. A trading day without a bar stops the cell and is named (KODEX 200 has 16 such days and cannot be measured). A halted day (volume 0) is seen by the signal but nothing fills on it. Korea's tax on sales is in the cost; ETFs pay none in reality, so theirs come out too low.
+A script that buys with all of its capital (`default_qty_value = 100`) loses most entries on stocks: TradingView cancels an order that opens above yesterday's close for lack of money. Write 10; `at-lab` measures with the whole capital anyway.
 
 A `strategy()` uses its own entries and exits and takes none of the last four keys. Another market or interval than the header's is "not for it", never measured.
 

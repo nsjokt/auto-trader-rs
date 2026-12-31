@@ -27,6 +27,8 @@ impl Stocks for UsStocks {
     fn late_ms(&self) -> i64 { 6 * H }
     fn source(&self) -> &'static dyn Source { &Yahoo }
     fn second_source(&self) -> Option<Second> { None }
+    /// The fee of the SEC, about 0.003%, is far below the assumed broker fee.
+    fn sale_tax(&self) -> f64 { 0.0 }
 }
 
 struct NewYork;

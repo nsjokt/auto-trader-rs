@@ -26,6 +26,17 @@ fn good(name: &str) -> String { head(name) + BODY }
 fn ind(more: &str) -> String { format!("//@version=6\n// name: x\n// what: a test\n// market: perp\n// interval: 4h\n{more}\nindicator('t')\nplot(ta.rsi(close, 14), 'RSI')\n") }
 fn names(l: &[Entry]) -> Vec<(&str, bool)> { l.iter().map(|x| (x.file.as_str(), x.why.is_empty())).collect() }
 
+/// A file for stocks can be tested, but no engine trades one.
+#[test]
+fn a_file_for_stocks_is_for_tests_only() {
+    let d = Dir::new("stocks");
+    d.put("x.pine", good("x").replace("spot", "equity"));
+    d.put("y.pine", good("y"));
+    let l = d.go();
+    assert_eq!(names(&l), [("x.pine", true), ("y.pine", true)]);
+    assert!(l[0].paper.len() == 1 && l[0].paper[0].contains("coins only") && l[1].paper.is_empty(), "{:?}", l[0].paper);
+}
+
 #[test]
 fn a_file_put_in_is_in_the_list_and_one_taken_out_leaves_nothing() {
     let d = Dir::new("in_out");
@@ -67,7 +78,8 @@ fn a_bad_file_is_refused_with_its_line_and_the_others_stay() {
         ("twice", edit("// what: a test", "// what: a test\n// market: perp"), &["line 5: market is there twice"]),
         ("empty value", edit("a test", ""), &["line 3: what: the value is empty"]),
         ("control character", edit("a test", "a \u{1b}[31mtest"), &["line 3: what: the value is empty"]),
-        ("market", edit("spot", "futures"), &["line 4: market: \"futures\"", "spot · perp"]),
+        ("market", edit("spot", "futures"), &["line 4: market: \"futures\"", "spot · perp · equity"]),
+        ("stocks by the hour", edit("spot\n// interval: 1d", "equity\n// interval: 4h"), &["line 5: interval: \"4h\"", "daily bars only"]),
         ("interval", edit("1d", "15m"), &["line 5: interval: \"15m\"", "1h · 2h · 4h · 8h · 1d"]),
         ("name of another file", good("y").into(), &["line 2: name: \"y\"", "\"x\""]),
         ("name with a capital", edit("name: x", "name: X"), &["line 2: name: \"X\""]),

@@ -1,5 +1,6 @@
 //! Bar files → bars for a test: find, read, check, fingerprint. A candidate sees only bars that come from here.
 use crate::Res;
+use at_data::{calendar::iso, query::adjust, store::{Series, Store}};
 use at_runtime::data::{columns, read_cols, read_funding};
 use at_runtime::replay::iso_naive;
 use std::collections::BTreeSet;
@@ -9,6 +10,8 @@ use std::path::Path;
 const FUND_S: f64 = 8.0 * 3600.0;
 const MIN_MS: i64 = 60_000;
 const DAY: f64 = 86400.0;
+/// The copy of the quote store the running service leaves here every day (at-data snapshot.rs).
+const COPY: &str = "market_snapshot/market";
 const COLS: [&str; 6] = ["open_time", "open", "high", "low", "close", "volume"];
 
 /// Finished bars, oldest first. t = bar start (s), tf = bar length (s). rate = the last funding rate settled before that bar closes (spot, or before the first settlement = NaN).
@@ -104,8 +107,43 @@ pub(crate) fn funding(data: &Path, venue: &str, base: &str) -> Result<Vec<(i64, 
     Ok(fund)
 }
 
+/// Daily bars of a stock from the copy of the quote store, dated by its exchange (t = that day, 0:00) and without the jumps of splits and dividends — as if every dividend had bought more of it. A trading day without a bar is a failure.
+fn stock(data: &Path, venue: &str, market: &str, base: &str, tf: &str, now: f64) -> Result<(Bars, String), No> {
+    let s = Series::new(venue, market, base, tf).map_err(No::NotFor)?;
+    let cal = s.calendar().ok_or_else(|| No::NotFor(format!("{}: no stock market", s.key)))?;
+    let store = Store { root: data.join(COPY) };
+    if !store.root.join(&s.key).exists() { return Err(No::Missing(format!("{} is not in the copy of the quote store", s.key))) }
+    if !store.root.join("actions").is_dir() { return Err(No::Bad(format!("{}: no folder actions — this copy is from before splits and dividends were copied, the next daily copy brings them", store.root.display()))) }
+    let bad = |e: String| No::Bad(e);
+    let (mut rows, acts, done) = (store.read(&s).map_err(bad)?, store.actions(&s).map_err(bad)?, cal.last_done((now * 1000.0) as i64));
+    rows.retain(|r| cal.day_of(r.open_time) <= done);
+    let (Some(a), Some(z)) = (rows.first().map(|r| r.open_time), rows.last().map(|r| r.open_time)) else { return Err(No::Bad(format!("{}: no closed bar", s.key))) };
+    if let Some(k) = cal.known_to().filter(|k| cal.day_of(z) > *k) { return Err(No::Bad(format!("{}: the closed days of this market are known up to {} only", s.key, iso(k)))) }
+    let have: BTreeSet<i64> = rows.iter().map(|r| r.open_time).collect();
+    let want: BTreeSet<i64> = cal.opens(a, z).into_iter().collect();
+    let day = |t: &i64| iso(cal.day_of(*t));
+    let gone: Vec<String> = want.difference(&have).map(day).collect();
+    if let Some(d) = gone.first() { return Err(No::Bad(format!("{}: {} trading day{} without a bar, the first {d}", s.key, gone.len(), if gone.len() > 1 { "s" } else { "" }))) }
+    if let Some(t) = have.difference(&want).next() { return Err(No::Bad(format!("{}: a bar on {}, when the exchange was closed", s.key, day(t)))) }
+    let mut b = Bars { tf: DAY, ..Default::default() };
+    for r in adjust(&rows, &acts, true) { b.push(cal.day_of(r.open_time) as f64 * DAY, [r.open, r.high, r.low, r.close, r.base_vol]) }
+    let bytes: Vec<u8> = (0..b.t.len()).flat_map(|i| [b.t[i]].into_iter().chain(b.row(i))).flat_map(f64::to_le_bytes).collect();
+    let n = |f: fn(&at_data::query::Action) -> bool| acts.iter().filter(|x| f(x)).count();
+    let print = format!("{} {} bars last {} sha1 {} · every trading day there · prices without {} split(s) and {} dividend(s)", s.key, b.t.len(), day(&z), &at_ops::settle::sha1(&bytes).map_err(No::Bad)?[..12], n(|x| x.split > 0.0), n(|x| x.dividend > 0.0));
+    Ok((b, print))
+}
+
 /// Reads one symbol. path = interval of the bars for fills ("" = the signal bars) — when given, the signal bars are made by joining those too. Bars that end after now are left out.
 pub fn load(data: &Path, (venue, market, base): (&str, &str, &str), tf: &str, path: &str, now: f64) -> Result<Sym, No> {
+    if market == "equity" {
+        if !["", tf].contains(&path) { return Err(No::NotFor(format!("stocks have daily bars only, not the {path} bars its fills are looked at on"))) }
+        let (mut b, print) = stock(data, venue, market, base, tf, now)?;
+        if let Some(e) = faults(&b).first() { return Err(No::Bad(format!("{print}: {e}"))) }
+        b.tick = b.places();
+        let mut s = build(b, DAY, false, &[], print)?;
+        for i in 0..s.path.t.len() { if s.path.v[i] == 0.0 { s.path.o[i] = f64::NAN } }      // halted: a price stands there, but nobody could trade at it (the signal still sees the bar)
+        return Ok(s)
+    }
     let (f, step) = find(data, venue, market, base, if path.is_empty() { tf } else { path })?;
     let (raw, want) = (read(&data.join(&f), step, now).map_err(No::Bad)?, secs(tf).map_err(No::Bad)?);
     let bytes = std::fs::read(data.join(&f)).map_err(|e| No::Bad(format!("{f}: {e}")))?;
@@ -158,6 +196,8 @@ impl Sym {
 
 // ── data check (at-lab data) — looks beforehand, by the same rules as above, at the files the cells will read ──
 const PLACES: [(&str, &str); 5] = [("binance", "spot"), ("binance", "perp"), ("upbit", "spot"), ("okx", "perp"), ("bybit", "perp")];
+/// Folder names of the stock markets that are kept.
+fn stocks() -> impl Iterator<Item = &'static str> { at_data::venue::Place::ALL.iter().filter(|p| p.stocks().is_some()).map(|p| p.folder().0) }
 const TFS: [&str; 5] = ["1h", "2h", "4h", "8h", "1d"];
 /// Without chosen symbols only the end of these three is judged — among the rest are files that stopped with a delisting (bad values are looked for in all).
 const WATCH: [&str; 3] = ["BTC", "ETH", "SOL"];
@@ -172,7 +212,7 @@ impl Item { pub fn fails(&self) -> bool { self.state == "defect" || self.judged 
 
 /// An empty list = all. With chosen symbols only those, and all of them are judged.
 pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers: usize, now: f64) -> Res<Vec<Item>> {
-    for (l, all) in [(venues, PLACES.map(|p| p.0).to_vec()), (markets, PLACES.map(|p| p.1).to_vec()), (tfs, TFS.to_vec())] { if let Some(x) = l.iter().find(|x| !all.contains(&x.as_str())) { return Err(format!("unknown exchange, market or interval {x:?}")) } }
+    for (l, all) in [(venues, PLACES.iter().map(|p| p.0).chain(stocks()).collect()), (markets, PLACES.iter().map(|p| p.1).chain(["equity"]).collect()), (tfs, TFS.to_vec())] { if let Some(x) = l.iter().find(|x| !all.contains(&x.as_str())) { return Err(format!("unknown exchange, market or interval {x:?}")) } }
     let on = |l: &[String], x: &str| l.is_empty() || l.iter().any(|y| y == x);
     let mut names = vec![];
     for d in ["ohlcv", "futures"] { names.extend(at_ops::ls(&data.join(d))?.iter().map(|p| format!("{d}/{}", p.file_name().unwrap_or_default().to_string_lossy()))) }
@@ -187,10 +227,23 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
         for tf in TFS.into_iter().filter(|t| on(tfs, t)) { jobs.extend(who(file(v, m, "*", tf).unwrap_or_default()).into_iter().map(|b| (v, m, tf, b))) }
         if m == "perp" { jobs.extend(who(if v == "binance" { "futures/*USDT_funding_full.parquet".into() } else { format!("futures/{}_*USDT_funding.parquet", v.to_uppercase()) }).into_iter().map(|b| (v, m, "funding", b))) }
     }
+    // Stocks: the ones that are kept (all judged), and those asked for by name with their market
+    for (v, p) in stocks().map(|v| (v, data.join(COPY).join(v).join("equity"))) {
+        if !(on(venues, v) && on(markets, "equity") && on(tfs, "1d")) { continue }
+        let mut l: BTreeSet<String> = if p.exists() { at_ops::ls(&p)?.iter().map(|x| x.file_name().unwrap_or_default().to_string_lossy().into_owned()).filter(|b| on(bases, b)).collect() } else { BTreeSet::new() };
+        if !venues.is_empty() { l.extend(bases.iter().cloned()) }
+        jobs.extend(l.into_iter().map(|b| (v, "equity", "1d", b)));
+    }
     if jobs.is_empty() { return Err("no data to look at — check exchange and market".into()) }
     Ok(crate::matrix::spread("data check", workers, &jobs, |(v, m, tf, b)| {
-        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || WATCH.contains(&b.as_str()) };
+        let mut i = Item { place: format!("{v}/{m} {tf}"), base: b.clone(), file: String::new(), end: f64::NAN, gone: 0, state: "ok", why: String::new(), cut: false, judged: !bases.is_empty() || *m == "equity" || WATCH.contains(&b.as_str()) };
         let look = |i: &mut Item| -> Result<f64, No> {
+            if *m == "equity" {
+                i.file = format!("{COPY}/{v}/{m}/{b}/{tf}");
+                let (bars, _) = stock(data, v, m, b, tf, now)?;
+                i.end = bars.t[bars.t.len() - 1] + DAY;
+                return match faults(&bars).first() { Some(e) => Err(No::Bad(e.clone())), None => Ok(limit(v, m)) }
+            }
             if *tf == "funding" { i.file = if *v == "binance" { format!("futures/{b}USDT_funding_full.parquet") } else { format!("futures/{}_{b}USDT_funding.parquet", v.to_uppercase()) }; i.end = funding(data, v, b)?.last().map_or(f64::NAN, |x| x.0 as f64 / 1000.0); return Ok(FUND_LIMIT) }
             let (f, step) = find(data, v, m, b, tf)?;
             i.file = f;
@@ -216,7 +269,7 @@ pub fn check(data: &Path, [venues, markets, bases, tfs]: [&[String]; 4], workers
 pub fn fetch(data: &Path, l: &[Item], get: at_jobs::web::Get, pause: std::time::Duration, now: f64) -> Vec<String> {
     let old: BTreeSet<&str> = l.iter().filter(|i| i.judged && (i.state == "stale" || i.cut)).map(|i| i.file.as_str()).collect();
     let src = at_jobs::replay_data::Src { data, now: (now * 1000.0) as i64, get, pause };
-    old.into_iter().filter_map(|f| match src.file(f) {
+    old.into_iter().filter_map(|f| match if f.starts_with(COPY) { Err("stocks come from the copy of the quote store, which the running service makes once a day — not fetched here".into()) } else { src.file(f) } {
         Err(e) => Some(format!("{f}: {e}")),
         Ok(x) => { println!("fetched {f}{}", x.first().map_or(String::new(), |t| format!(" · ⚠️ {} stored bars differed from the exchange and were replaced (the first {})", x.len(), iso_naive(t * 1000)))); None }
     }).collect()

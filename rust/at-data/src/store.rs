@@ -36,7 +36,7 @@ impl Series {
     }
     /// None = not a stock series: a bar every `step`, around the clock.
     pub(crate) fn stocks(&self) -> Option<&'static dyn Stocks> { self.stocks.and_then(Place::stocks) }
-    pub(crate) fn calendar(&self) -> Option<&'static dyn cal::Calendar> { self.stocks().map(|s| s.calendar()) }
+    pub fn calendar(&self) -> Option<&'static dyn cal::Calendar> { self.stocks().map(|s| s.calendar()) }
     /// When a bar that started at this time counts as final. None = no bar starts at this time.
     pub fn closed_at(&self, t: i64) -> Option<i64> {
         if !(0..4_102_444_800_000).contains(&t) { return None }      // beyond the year 2100 the calendar arithmetic overflows
@@ -187,10 +187,17 @@ impl Store {
         Ok(by.into_values().collect())
     }
 
-    /// Dividend and split records (stocks only).
+    /// Dividend and split records (stocks only) as they were written, with the time of writing. A dividend is in the shares of that time.
+    fn recorded(&self, s: &Series) -> Res<Vec<(query::Action, i64)>> {
+        let bad = |v: &Value| format!("{}: odd dividend or split record {v}", s.key);
+        let (n, t) = (|v: &Value, k: &str| v[k].as_f64().ok_or_else(|| bad(v)), |v: &Value, k: &str| v[k].as_i64().ok_or_else(|| bad(v)));
+        self.lines(&actions_file(s))?.iter().map(|v| Ok((query::Action { open_time: t(v, "open_time")?, dividend: n(v, "dividend")?, split: n(v, "split")? }, t(v, "recorded_at")?))).collect()
+    }
+    /// Dividends and splits, each dividend in the shares of its own day like the raw prices: the source had already divided it by every split between that day and the time it was written.
     pub fn actions(&self, s: &Series) -> Res<Vec<query::Action>> {
-        let n = |v: &Value, k: &str| v[k].as_f64().ok_or_else(|| format!("{}: odd dividend or split record {v}", s.key));
-        self.lines(&actions_file(s))?.iter().map(|v| Ok(query::Action { open_time: v["open_time"].as_i64().ok_or_else(|| format!("{}: odd dividend or split record {v}", s.key))?, dividend: n(v, "dividend")?, split: n(v, "split")? })).collect()
+        let l = self.recorded(s)?;
+        let since = |day: i64, at: i64| l.iter().map(|x| &x.0).filter(|x| x.split > 0.0 && x.open_time > day && x.open_time <= at).map(|x| x.split).product::<f64>();
+        Ok(l.iter().map(|(a, at)| query::Action { dividend: a.dividend * since(a.open_time, *at), ..a.clone() }).collect())
     }
 
     /// Jump bars a person has confirmed as real. If this cannot be read, those bars are just quarantined again.
@@ -375,11 +382,18 @@ impl Writer {
         Ok(months.len())
     }
 
-    /// Dividend and split records are only added (same day, same value = ignored). Written before the bars — so that the split day's bar is not stopped as a jump. Returns how many are new.
-    pub fn add_actions(&mut self, s: &Series, acts: &[query::Action]) -> Res<usize> {
-        let have = self.actions(s)?;
-        let new: Vec<_> = acts.iter().filter(|a| !have.contains(a)).collect();
-        for a in &new { self.log(&actions_file(s), &json!({"open_time": a.open_time, "dividend": a.dividend, "split": a.split, "recorded_at": wall_ms()}))? }
+    /// Dividend and split records are only added, one of a kind per day (shortcut: an amount the source corrects later is not taken over, and a line in the log says so; correct it by hand if it ever matters). Written before the bars — so that the split day's bar is not stopped as a jump. Returns how many are new.
+    pub fn add_actions(&mut self, s: &Series, acts: &[query::Action], now_ms: i64) -> Res<usize> {
+        let have = self.recorded(s)?;
+        let unit = |day: i64, l: &mut dyn Iterator<Item = &query::Action>| l.filter(|x| x.split > 0.0 && x.open_time > day).map(|x| x.split).product::<f64>();
+        let new: Vec<_> = acts.iter().filter(|a| {
+            let Some((old, at)) = have.iter().find(|x| x.0.open_time == a.open_time && (x.0.dividend > 0.0) >= (a.dividend > 0.0) && (x.0.split > 0.0) >= (a.split > 0.0)) else { return true };
+            // the amount shrinks with every split after it, that is no other amount
+            let was = old.dividend / unit(old.open_time, &mut have.iter().filter(|x| x.0.open_time > *at).map(|x| &x.0));
+            if (was - a.dividend).abs() > 0.005 * was { eprintln!("{}: the source now gives the dividend of {} as {} instead of {was} — the first stays", s.key, day_of(a.open_time), a.dividend) }
+            false
+        }).collect();
+        for a in &new { self.log(&actions_file(s), &json!({"open_time": a.open_time, "dividend": a.dividend, "split": a.split, "recorded_at": now_ms}))? }
         Ok(new.len())
     }
 

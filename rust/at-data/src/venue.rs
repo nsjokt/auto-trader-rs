@@ -121,7 +121,11 @@ pub trait Stocks: Market {
     fn source(&self) -> &'static dyn Source;
     /// Who else knows the close of a session, to compare it with. None = nobody is asked.
     fn second_source(&self) -> Option<Second>;
+    /// Tax taken from every sale (share of the amount), the highest there was since the first stored bar.
+    fn sale_tax(&self) -> f64;
 }
+/// Tax on a sale there. Coins = none.
+pub fn sale_tax(venue: &str, market: &str) -> f64 { Place::ALL.iter().find(|p| p.folder() == (venue, market)).and_then(|p| p.stocks()).map_or(0.0, |s| s.sale_tax()) }
 
 /// "BINANCE:BTCUSDT.PERP" → (Binance perpetual, "BTC"). An unknown form = None.
 pub fn parse_id(id: &str) -> Option<(Place, &str)> {

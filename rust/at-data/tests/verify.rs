@@ -225,6 +225,22 @@ fn a_file_we_cannot_open_is_not_a_missing_page() {
     assert_eq!([get("none"), get("shut")], ["404", "500"]);
 }
 
+/// The source shows a dividend days after the bar of its day (nine funds on 2026-12-21). It is put in once, however often the answer comes, and a split in between does not make it another one.
+#[test]
+fn a_dividend_that_comes_after_its_bar_is_still_recorded_once() {
+    let days: Vec<i64> = (cal::day(2026, 12, 14)..=cal::day(2026, 12, 23)).filter(|d| cal::is_trading_day(*d)).collect();
+    let (late, split) = (days[2], days[6]);
+    let y = |n: usize, div: &[(i64, f64)], k: f64| Daily { days: days[..n].iter().map(|d| Day { day: *d, open: 9.0 / k, high: 9.0 / k, low: 9.0 / k, close: 9.0 / k, adj: 9.0 / k, volume: Some(1) }).collect(), dividends: div.to_vec(), splits: if k > 1.0 { vec![(split, k)] } else { vec![] } };
+    let s = Series::new("us", "equity", "XLE", "1d").unwrap();
+    let mut w = Store { root: dir("late_dividend") }.writer().unwrap();
+    let mut go = |y: Daily| { let now = cal::session(y.days[y.days.len() - 1].day).unwrap().1 + 6 * 3_600_000; equity::store(&mut w, &s, &y, 0, now).unwrap(); w.actions(&s).unwrap().iter().map(|a| (a.open_time, a.dividend, a.split)).collect::<Vec<_>>() };
+    let t = |d: i64| cal::session(d).unwrap().0;
+    assert_eq!(go(y(4, &[], 1.0)), []);
+    for n in [4, 5] { assert_eq!(go(y(n, &[(late, 0.5)], 1.0)), [(t(late), 0.5, 0.0)]) }                    // with no new bar, then with one
+    let got = go(y(8, &[(late, 0.25)], 2.0));                                                               // the source now counts in today's shares
+    assert_eq!(got.iter().filter(|a| a.1 > 0.0).collect::<Vec<_>>(), [&(t(late), 0.5, 0.0)], "{got:?}");
+}
+
 /// A first registration is 10 years long — written in parts, but nothing is left out and each dividend comes with its bar.
 #[test]
 fn a_long_first_fill_is_taken_in_parts() {

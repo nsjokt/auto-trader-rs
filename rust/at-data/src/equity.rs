@@ -96,6 +96,8 @@ const GIVEN_UP_MS: i64 = 30 * cal::DAY_MS;
 fn given_up(c: &dyn Calendar, d: &Day, now_ms: i64) -> bool {
     c.session(d.day).map_or(d.day * cal::DAY_MS, |x| x.0) < now_ms - GIVEN_UP_MS && gate::malformed([d.open, d.high, d.low, d.close], d.volume.map_or(f64::NAN, |v| v as f64)).is_some()
 }
+/// How far back a dividend is looked for that was not there with its bar.
+const LATE_MS: i64 = 60 * cal::DAY_MS;
 /// Puts in final bars the store does not have yet, with the dividends and splits of that span, oldest first, up to PART (added == PART means there may be more). seed (ms) = where to start when the store is empty.
 pub fn store(w: &mut Writer, s: &Series, y: &Daily, seed: i64, now_ms: i64) -> Res<Added> {
     let since = w.last(s)?.map_or(seed, |r| r.open_time + 1);
@@ -105,7 +107,10 @@ pub fn store(w: &mut Writer, s: &Series, y: &Daily, seed: i64, now_ms: i64) -> R
     rows.truncate(rows.iter().position(|r| gate::defect(s, r, now_ms).is_some()).filter(|i| *i > 0).unwrap_or(PART).min(PART));
     left.retain(|x| rows.last().is_none_or(|r| x.0 < r.open_time));
     acts.retain(|a| rows.last().is_some_and(|r| a.open_time <= r.open_time));
-    w.add_actions(s, &acts)?;
+    // A dividend the source shows only after the bar of its day was stored (a late split needs nothing: its bar is stopped as a jump and comes with it)
+    let c = stocks(s)?.calendar();
+    acts.extend(y.dividends.iter().filter_map(|(d, x)| Some(Action { open_time: c.session(*d)?.0, dividend: *x, split: 0.0 })).filter(|a| a.dividend > 0.0 && ((since - LATE_MS).max(seed)..since).contains(&a.open_time)));
+    w.add_actions(s, &acts, now_ms)?;
     let mut out = w.append(s, rows, 0.01, now_ms)?;
     w.settle(s, now_ms)?;
     out.rejected += left.len();

@@ -351,7 +351,7 @@ fn rewrite_a_copy_of_the_live_store() {
         let k: Vec<&str> = key.split('/').collect();
         let s = Series::new(k[0], k[1], k[2], k[3]).unwrap();
         let (rows, had) = (src.read(&s).unwrap(), dst.read(&s).map_or(0, |r| r.len()));
-        w.add_actions(&s, &src.actions(&s).unwrap()).unwrap();
+        w.add_actions(&s, &src.actions(&s).unwrap(), 0).unwrap();      // read back in the shares of their day: written as before every split, so nothing is divided out twice
         w.recover(&s).unwrap();
         let a = w.append(&s, rows.clone(), 0.0, NOW).unwrap();
         w.settle(&s, NOW).unwrap();

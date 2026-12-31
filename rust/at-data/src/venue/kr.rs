@@ -28,6 +28,8 @@ impl Stocks for KrStocks {
     fn source(&self) -> &'static dyn Source { &Yahoo }
     /// 1 won: before 2026-03-27 the two differed by at most that or by 100 and more (2,254 days of 005930).
     fn second_source(&self) -> Option<Second> { Some(Second { by: &NaverMinutes, within: 1.0 }) }
+    /// Securities transaction tax with the rural special tax: 0.30% until 2019, 0.15 to 0.25% after that, 0.20% from 2026. shortcut: ETFs pay none but are charged too, tell them apart when an ETF is judged close to the line.
+    fn sale_tax(&self) -> f64 { 0.003 }
 }
 
 const H: i64 = 3_600_000;

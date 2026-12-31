@@ -33,7 +33,7 @@ pub fn bars<'a>(d: &'a [Row], step: i64, grid: Option<&dyn Calendar>, ask: Ask, 
     Bars { rows, gaps, last_closed: Some(last), lag_s: Some((now_ms - last - step) as f64 / 1000.0), flags: rows.iter().fold(0, |f, r| f | r.flag) }
 }
 
-/// One corporate action (stocks). dividend is the source's own value (in today's number of shares), so with a split after it its unit differs from the stored raw price — left so because nobody calls the dividend adjustment (split_dividend). Before using it, multiply by the splits that came after (rows already written too). The one that does not apply = 0. split = new shares / old shares (2:1 → 2).
+/// One corporate action (stocks). dividend = per share of its own day, like the raw prices (Store::actions sees to it). The one that does not apply = 0. split = new shares / old shares (2:1 → 2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Action { pub open_time: i64, pub dividend: f64, pub split: f64 }
 

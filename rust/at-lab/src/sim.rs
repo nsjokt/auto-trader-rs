@@ -118,6 +118,8 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
             if i >= n || b.t[i] < start { continue }
             // The late one trades at the open one bar later
             let p = if late == 0 { f.entry.1 } else { b.o[i] };
+            // A stock halted that day has no open: the script would be filled where nobody could trade
+            if let Some(k) = [Some(i), f.exit.map(|x| x.0 + late).filter(|j| *j < n)].into_iter().flatten().find(|k| b.o[*k].is_nan()) { return Err(format!("the script fills on {}, when trading was halted", at_engines::spec::iso_day((b.t[k] / 86400.0) as i64))) }
             let (j, x, why) = match f.exit { Some((j, x)) if j + late < n => (j + late, if late == 0 { x } else { b.o[j + late] }, "script"), _ => (n - 1, b.c[n - 1], "eod") };
             let d = f.side as f64;
             let mae = (i..j).map(|k| if d > 0.0 { b.l[k] } else { b.h[k] }).chain([x]).map(|x| d * (x / p - 1.0)).fold(0.0, f64::min);

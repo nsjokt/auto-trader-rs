@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Round-trip costs. Candidates = COST_GRID of the original _common, operating strategies = twice the spread per side (the engine takes the fee by itself).
 pub const COSTS: [f64; 3] = [0.0006, 0.0012, 0.0020];
+/// What a candidate pays there: a country that taxes sales adds its tax.
+pub fn costs(venue: &str, market: &str) -> [f64; 3] { COSTS.map(|c| c + at_data::venue::sale_tax(venue, market)) }
 pub const SPREADS: [f64; 3] = [0.0, 0.0005, 0.001];
 const DAY: f64 = 86400.0;
 /// An engine sells a few seconds after the bar closed — the bar that has just started then is not one it held.
@@ -127,7 +129,7 @@ pub fn run(a: &Ask) -> Res<Vec<Row>> {
     }).collect())
 }
 /// One candidate cell: (a score per cost, simply holding, note).
-pub fn lab(c: &Candidate, set: &Set, l: &[(String, Sym)], (start, end): (f64, f64)) -> Res<(Vec<Score>, f64, String)> {
+pub fn lab(c: &Candidate, set: &Set, l: &[(String, Sym)], costs: [f64; 3], (start, end): (f64, f64)) -> Res<(Vec<Score>, f64, String)> {
     let cut: Vec<(&str, Sym)> = l.iter().map(|(b, s)| (b.as_str(), s.until(end))).collect();
     let sigs: Vec<sim::Signals> = cut.iter().map(|(_, s)| (c.signal)(&s.sig, &set.p)).collect();
     // before any number: a signal that saw later bars earns whatever it likes
@@ -135,7 +137,7 @@ pub fn lab(c: &Candidate, set: &Set, l: &[(String, Sym)], (start, end): (f64, f6
         if let Some(k) = crate::judge::peeks(c.signal, &s.sig, &set.p, g) { return Err(format!("{b}: the signal of bar {} is another one without the bars after it — it looks ahead", iso_naive((s.sig.t[k] * 1e6) as i64))) }
     }
     let play = |cost: f64, late: usize| cut.iter().zip(&sigs).map(|((b, s), g)| sim::simulate(s, g, &set.rules, cost, late, start).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<_>>>();
-    let scores = COSTS.iter().map(|cost| {
+    let scores = costs.iter().map(|cost| {
         let runs = play(*cost, 0)?;
         let (all, late) = (sim::pool(&runs), sim::stats(&sim::pool(&play(*cost, 1)?)));
         let s = sim::stats(&all);
@@ -156,7 +158,7 @@ fn years(a: f64, z: f64) -> f64 { (z - a) / DAY / 365.25 }
 fn one(a: &Ask, w: &Work, row: &Row) -> Res<(Vec<Score>, f64, String)> {
     let (start, end) = row.span;
     match w {
-        Work::Lab(c, set, l) => lab(c, set, l, (start, end)),
+        Work::Lab(c, set, l) => lab(c, set, l, costs(&row.at[0], &row.at[1]), (start, end)),
         Work::Live(p) => {
             // The bars are used only to measure moves against a trade and simple holding — the engine decides on its own data
             let paths = row.at[2].split('+').map(|b| {
@@ -279,12 +281,13 @@ pub fn counts(rows: &[Row]) -> String {
 pub fn summary(a: &Ask, rows: &[Row]) -> String {
     let lab = find(&a.name);
     let top = (if lab.is_some() { COSTS[2] } else { 2.0 * SPREADS[2] }) * 100.0;
+    let more: String = a.venues.iter().filter(|_| lab.is_some()).flat_map(|v| a.markets.iter().map(move |m| (v, m))).filter(|(v, m)| at_data::venue::sale_tax(v, m) > 0.0).map(|(v, m)| format!(" ({v} {:.2}%, with its tax on sales)", costs(v, m)[2] * 100.0)).collect();
     let mark = |r: &Row| if r.pass { "pass" } else { "fail" };
     let ran: Vec<&Row> = rows.iter().filter(|r| r.state == State::Ran).collect();
     let mut l = vec![format!("# Candidate test {} — {}", a.name, lab.map_or("replay of the operating engine", |c| c.what)), String::new(),
         format!("- {}", counts(rows)),
         format!("- Span: {}", match ran.first() { Some(r) if a.common => format!("{} ~ {} (where all cells overlap)", day(r.span.0), day(r.span.1)), Some(_) => "each cell all its own data".into(), None => "none".into() }),
-        format!("- Pass = at least {} trades, and a yearly return > 0 at a round-trip cost of {top:.2}%{}. Rejecting or adopting is up to a person.", a.min_trades, if lab.is_some() { " and also when entering one bar late" } else { "" }),
+        format!("- Pass = at least {} trades, and a yearly return > 0 at a round-trip cost of {top:.2}%{more}{}. Rejecting or adopting is up to a person.", a.min_trades, if lab.is_some() { " and also when entering one bar late" } else { "" }),
         format!("- Differs from live: {}", match lab {
             Some(_) => "all of the capital goes in at once and compounds (no allocated share, no limit on holdings at a time) · fill = bar open (no 3-second delay, no order book) · cost = fixed round-trip rate · stop and take-profit look at the high and low of the fill bar (not at 1-minute bars)",
             None => "order book = made up (half spread 0 · 0.05 · 0.1%, fees on top) · no lot size and no smallest order amount · capital = by the config's shares, split only among the engines in the cell. The order limit per symbol is as in live, so a cell whose capital outgrows it does not enter any more",
@@ -294,7 +297,7 @@ pub fn summary(a: &Ask, rows: &[Row]) -> String {
     let mut low: BTreeMap<&str, f64> = BTreeMap::new();
     for r in &ran { if let Some(s) = r.scores.last() { low.entry(&r.at[0]).and_modify(|x| *x = x.min(s.cagr)).or_insert(s.cagr); } }
     if !low.is_empty() { l.push(format!("- Lowest yearly return by exchange (expect this one): {}", low.iter().map(|(k, v)| format!("{k} {v:+.1}%")).collect::<Vec<_>>().join(", "))) }
-    l.extend([String::new(), format!("## Cells (round-trip cost {top:.2}%)"), String::new(), "| cell | state | trades | per year | one bar late | max drawdown | Sharpe | worst adverse move | just holding |".into(), "|---|---|---|---|---|---|---|---|---|".into()]);
+    l.extend([String::new(), format!("## Cells (round-trip cost {top:.2}%{more})"), String::new(), "| cell | state | trades | per year | one bar late | max drawdown | Sharpe | worst adverse move | just holding |".into(), "|---|---|---|---|---|---|---|---|---|".into()]);
     let name = |r: &Row| format!("{} {}/{}/{}{}{}", r.at[2], r.at[0], r.at[1], r.at[3], if r.set.is_empty() { "" } else { " " }, r.set);
     let pc = |x: f64| if x.is_finite() { format!("{x:+.1}%") } else { "unknown".into() };
     for r in rows {

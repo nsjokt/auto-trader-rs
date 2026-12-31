@@ -10,11 +10,21 @@ const KEEP_DAYS: i64 = 14;
 #[derive(Debug, Default, PartialEq)]
 pub struct Copied { pub series: usize, pub copied: usize, pub present: usize, pub verified: usize, pub mismatch: Vec<String> }
 
-/// dest/market = a copy in the shape of the store, dest/manifests/<date> = that day's lists, corrections and conflicts (14 days). full = check every existing copy again too (once a week).
+/// dest/market = a copy in the shape of the store (dividend and split records too), dest/manifests/<date> = that day's lists, corrections and conflicts (14 days). full = check every existing copy again too (once a week).
 pub fn export(root: &Path, dest: &Path, now_ms: i64, full: bool) -> Res<Copied> {
     let at = |p: &Path| { let p = p.display().to_string(); move |e: std::io::Error| format!("{p}: {e}") };
     let (mut out, market, days) = (Copied::default(), dest.join("market"), dest.join("manifests"));
     let keep = days.join(cal::iso(now_ms.div_euclid(cal::DAY_MS)).replace('-', ""));
+    // First the dividends and splits: a copied bar of a split day without its record would read as a crash
+    let acts = root.join("actions");
+    std::fs::create_dir_all(market.join("actions")).map_err(at(&market))?;      // even without a record: a copy without the folder is one made before they were copied
+    if acts.exists() {
+        for e in std::fs::read_dir(&acts).map_err(at(&acts))? {
+            let p = e.map_err(at(&acts))?.path();
+            let name = p.file_name().ok_or_else(|| format!("{}: no name", p.display()))?;
+            put(&market.join("actions").join(name), &std::fs::read(&p).map_err(at(&p))?)?;
+        }
+    }
     let mut dirs = vec![root.to_path_buf()];
     while let Some(d) = dirs.pop() {
         for e in std::fs::read_dir(&d).map_err(at(&d))? {
