@@ -139,6 +139,13 @@ button:disabled { opacity: .4; cursor: default; }
 .jbar i.pos { left: 50%; background: #26a69a; } .jbar i.neg { right: 50%; background: #ef5350; }
 details > summary { cursor: pointer; }
 .vcard { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; overflow-wrap: anywhere; }
+.vtrades { display: grid; grid-template-columns: minmax(0, 290px) minmax(0, 1fr); gap: 12px; margin: 10px 0; }
+.vtrades .panel { margin: 0; }
+.vrows { max-height: 300px; overflow-y: auto; margin-top: 8px; }
+.vrows button { display: flex; gap: 8px; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 7px 4px; text-align: start; }
+.vrows button.on { background: rgba(41, 98, 255, .25); }
+.vrows b { margin-inline-start: auto; }
+@media (max-width: 720px) { .vtrades { grid-template-columns: minmax(0, 1fr); } .vrows { max-height: 180px; } }
 .vlist { list-style: none; margin: 0; padding: 0; }
 .vcheck { display: grid; grid-template-columns: 1.5em 1fr; padding: 6px 0; }
 .gapline { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }

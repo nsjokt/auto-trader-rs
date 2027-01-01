@@ -15,9 +15,9 @@ const kstOf = (t: Time) => kst(new Date((t as number) * 1000).toISOString());
 
 /** One bar chart. The chart and series are made once and only the data is setData'd — zoom range and selection survive the 10-second refresh.
  *  id = whose bars these are (fit the view again when it changes). live·tfSec = update the last bar with the current price (Board — so it moves between bar fetches). */
-export function CandleChart({ id, symbol, candles, trades, positions, selected, live, tfSec, dateOnly, note }:
+export function CandleChart({ id, symbol, candles, trades, positions, selected, live, tfSec, dateOnly, note, first }:
   { id: string; symbol: string; candles: Candle[]; trades: Trade[]; positions: Position[]; selected: Trade | null;
-    live?: number | null; tfSec?: number; dateOnly?: boolean; note?: ReactNode }) {
+    live?: number | null; tfSec?: number; dateOnly?: boolean; note?: ReactNode; first?: number }) {      // first = bars in view at the start
   const noTime = useRef(dateOnly); noTime.current = dateOnly;      // stock daily bars have no time of day — the chart is made once, so the formatter reads the current value
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -53,7 +53,7 @@ export function CandleChart({ id, symbol, candles, trades, positions, selected, 
     s.setData(candles.map(k => ({ time: k.t as UTCTimestamp, open: k.o, high: k.h, low: k.l, close: k.c })));
     if (candles.length && fitted.current !== id) {
       fitted.current = id;
-      const r = initialRange(candles.map(k => k.t), positions.filter(p => p.symbol === symbol));
+      const r = initialRange(candles.map(k => k.t), positions.filter(p => p.symbol === symbol), first);
       if (r) chart.current?.timeScale().setVisibleLogicalRange(r);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps

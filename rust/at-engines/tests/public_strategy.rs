@@ -226,6 +226,8 @@ fn the_demo_trades_the_samples() {
     listed.sort();
     made.sort();
     assert_eq!(listed, made);
+    let lab = compose.split_once("\n  samples:\n").unwrap().1;
+    assert!(lab.split("\n\n").next().unwrap().contains("pull_policy: build"), "after an update `run samples` would go on with the old tools: `up --build` leaves a service of a profile out");
     let list = yaml::read(&root().join("config/demo/instruments.yaml")).unwrap();
     for p in &p { let id = format!("BINANCE:{}USDT.SPOT", p.coin); assert!(list["instruments"].as_array().unwrap().iter().any(|i| i["inst_id"] == json!(id) && i["tfs"].as_array().unwrap().contains(&json!(p.interval))), "{id} {}", p.interval) }
 }

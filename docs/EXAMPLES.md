@@ -124,9 +124,9 @@ These are backtests: past prices, no order book, no real order. They do not say 
 docker compose -f compose.demo.yml up --build
 ```
 
-`http://127.0.0.1:8000/app/` shows `directional`, `sma_trend` and `pullback` on BTC and ETH with paper money at real prices. The verdicts of the command above are on the screen **Tests**, check by check.
+`http://127.0.0.1:8000/app/` shows `directional`, `sma_trend` and `pullback` on BTC and ETH with paper money at real prices. The verdicts of the command above are on the screen **Tests**, check by check. Open one and the trades it counted are there too, on the bars it was tested on: pick a trade and the chart goes to it.
 
-![The verdicts of the samples on the screen Tests](img/tests.png)
+![A verdict on the screen Tests, opened: its trades on the chart](img/tests.png)
 
 A file strategy buys only when its own signal comes. If `sma_trend` has been above its average for weeks, it waits for the next time the price crosses it; `pullback` may wait for months. `directional` follows the same rule as `sma_trend` with an engine of its own, and judges at once at the start. `channel` is a test candidate and does not trade.
 

@@ -4,6 +4,10 @@ One program meant for every market: crypto and stocks, Korea, the US and other c
 
 > **Trading with real money has not been tested yet.** Everything so far is paper trading: real prices, simulated orders. The program cannot send an order to a real exchange.
 
+![The trades of a tested strategy on the chart: where it bought, where it sold, what each trade made, and the checks it failed](docs/img/trades.gif)
+
+A sample strategy of this repository on the screen Tests: 56 trades since 2017, 12 of them won. It earned about as much as holding the coin and failed the checks, as most ideas do. You can run the same thing yourself: [docs/EXAMPLES.md](docs/EXAMPLES.md).
+
 Where it stands today:
 
 | Market | Prices and charts | Testing a strategy | Paper trading |
@@ -12,12 +16,6 @@ Where it stands today:
 | US stocks | daily bars | not yet | yes, but its strategies are not published |
 | Korean stocks (KOSPI) | daily bars | not yet | not yet |
 | Another country or exchange | [one file to add](docs/DEVELOPMENT.md) | — | — |
-
-![Home — is everything OK, how much was made, what it is doing now](docs/img/home.png)
-
-![Chart of the example strategy](docs/img/chart.png)
-
-Both pictures are the demo below, a minute after its first start: nothing bought, because the price is under its average.
 
 - **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, plus manual paper orders from the screen.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
@@ -28,6 +26,8 @@ Both pictures are the demo below, a minute after its first start: nothing bought
 
 ## From an idea in words to paper trading
 Write down when to buy and when to sell, in any language. What comes out is a script you can read, a test built to reject it, and a paper account only if it survives and you say yes.
+
+![A strategy from file to verdict: the rule in Pine, the command that tests it, the checks it failed, and the screen that shows what it waits for on paper](docs/img/tour.gif)
 
 | Step | What happens |
 |---|---|

@@ -1,7 +1,10 @@
 // What `at-lab judge` said of the rules it measured. Read only: nothing here registers or starts one.
+import { lazy, Suspense, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getVerdicts, type Axis, type Verdict } from '../api';
 import { msg, srv, t } from '../i18n';
+
+const VerdictTrades = lazy(() => import('./VerdictTrades'));      // the chart library only when a card is opened
 
 /** Each check in plain words: what is asked, and why. The names are the tool's (rust/at-lab/src/judge.rs); its test looks here for every one of them. */
 const ASKED: Record<string, [string, string]> = {
@@ -50,15 +53,18 @@ function Check({ a }: { a: Axis }) {
     </li>);
 }
 function Card({ v }: { v: Verdict }) {
+  const [open, setOpen] = useState(false);
   if ('error' in v) return <div className="vcard down"><span translate="no">{v.name}</span> — {srv(v.error)}</div>;
   const of = (r: Axis['result']) => v.axes.filter(a => a.result === r), good = of('pass');
   return (
-    <details className="vcard">
+    <details className="vcard" onToggle={e => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <summary><b translate="no">{v.name}</b> <span className={`badge ${v.verdict === 'fail' ? 'bad' : ''}`}>{t(SAID[v.verdict])}</span>
         <div className="muted"><span translate="no">{v.target.split('+').join(' ')} · {v.tf} · {v.venue}{v.set !== 'base' && ` · ${v.set}`}</span> {t(v.market === 'perp' ? 'perpetual' : v.market === 'equity' ? 'stock' : 'spot')} · {v.day}</div>
         <div>{t('{n} of {all} checks passed', { n: good.length, all: v.axes.length })}{of('fail').length > 0 && ` · ${t('{n} failed', { n: of('fail').length })}`}</div></summary>
       <div style={{ marginTop: 8 }} translate="no">{v.what}</div>
       <div className="muted" style={{ margin: '8px 0' }}>{t('Prices up to {day} were used', { day: v.seen_to })} · {t('versions tried for this idea so far: {n}', { n: v.tried })}</div>
+      {v.trades ? open && <Suspense fallback={<div className="muted">{t('Loading…')}</div>}><VerdictTrades file={v.file} tf={v.tf} /></Suspense>
+        : <div className="muted">{t('No trades were kept with this verdict. Run at-lab judge again to see them on a chart.')}</div>}
       <ul className="vlist">{ORDER.filter(r => r !== 'pass').flatMap(of).map(a => <Check key={a.name} a={a} />)}</ul>
       {good.length > 0 && <details><summary className="muted">{t('Show the {n} checks it passed', { n: good.length })}</summary><ul className="vlist">{good.map(a => <Check key={a.name} a={a} />)}</ul></details>}
       {!!v.notes?.length && <><div className="muted" style={{ marginTop: 8 }}>{t('For reading only — these do not decide')}</div>

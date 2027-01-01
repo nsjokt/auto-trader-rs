@@ -287,6 +287,27 @@ fn settled(cfg: &Value, data: &Path, dir: &Path, now: f64, own: &str) -> Res<Vec
     Ok(out)
 }
 
+/// Most bars the screen gets for one symbol.
+const SHOWN: usize = 20_000;
+/// What the screen draws: the bars the rule saw and the trades counted in the verdict, per symbol. s = `seen`, so nothing of the closed last year is in it.
+// shortcut: only the newest SHOWN bars (two years of hours, 55 of days). Group the bars when older trades have to be looked at too.
+fn drawn(c: &Candidate, set: &Set, seen: &[(String, Sym)], cost: f64) -> Res<serde_json::Value> {
+    Ok(seen.iter().map(|(name, s)| {
+        let (b, r) = (&s.sig, simulate(s, &(c.signal)(&s.sig, &set.p), &set.rules, cost, 0, s.span().0).map_err(|e| format!("{name}: {e}"))?);
+        let bars: Vec<[f64; 5]> = (b.t.len().saturating_sub(SHOWN)..b.t.len()).map(|i| [b.t[i], b.o[i], b.h[i], b.l[i], b.c[i]]).collect();
+        if !bars.iter().flatten().chain(r.trades.iter().flat_map(|t| [&t.entry_t, &t.exit_t, &t.entry, &t.exit, &t.ret])).all(|x| x.is_finite()) { return Err(format!("{name}: a bar or a trade is not a number")) }
+        Ok(serde_json::json!({"symbol": name, "bars": bars, "trades": r.trades.iter().map(|t| serde_json::json!({"side": t.side, "opened": t.entry_t, "closed": t.exit_t, "entry": t.entry, "exit": t.exit, "pct": t.ret * 100.0, "reason": t.reason})).collect::<Vec<_>>()}))
+    }).collect::<Res<Vec<_>>>()?.into())
+}
+/// Writes a file for the screen and reads it back.
+fn put(f: &Path, text: &str) -> Res<()> {
+    let dir = f.parent().ok_or("no folder to write to")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    at_ops::replace(f, text)?;
+    if std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))? != text { return Err(format!("{}: what was written and what was read differ", f.display())) }
+    Ok(())
+}
+
 /// Judges one parameter set, writes it to out and reads it back → (verdict, last line). The first of a.venues = the exchange where it would run.
 pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str, String)> {
     let c = find(&a.name).ok_or_else(|| format!("{}: not a candidate (at-lab list) — the replay of an operating strategy is the settlement's work{}", a.name, crate::plugins::refused(&a.name)))?;
@@ -326,18 +347,16 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     md.extend(syms.iter().map(|(_, s)| format!("- {}", s.print)));
     md.push(format!("- settlement {} (up to {})", settle.display(), ops.iter().map(|o| o.end).min_by(f64::total_cmp).map_or("none — ".into(), |t| date(t - 1.0))));
     let text = md.join("\n") + "\n" + &crate::plugins::mark(&a.name, &at_ops::settle::today(a.now));
-    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let cell = format!("{}_{market}_{target}_{tf}_{}", a.venues[0], set.name);
     let f = out.join(format!("judge_{cell}.md"));
-    at_ops::replace(&f, &text)?;
-    if std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))? != text { return Err(format!("{}: what was written and what was read differ", f.display())) }
-    let show = serde_json::json!({"name": a.name, "what": c.what, "set": set.name, "venue": a.venues[0], "market": market, "target": target, "tf": tf, "day": at_ops::settle::today(a.now), "verdict": v, "seen_to": date(cut), "tried": tried,
+    put(&f, &text)?;
+    // the trades first: a verdict that says it has them always does
+    let trades = drawn(c, set, &seen, 2.0 * fee + SLIP[0])?;
+    put(&book.web.join("trades").join(format!("{}.{cell}.json", a.name)), &trades.to_string())?;
+    let show = serde_json::json!({"name": a.name, "what": c.what, "set": set.name, "venue": a.venues[0], "market": market, "target": target, "tf": tf, "day": at_ops::settle::today(a.now), "verdict": v, "seen_to": date(cut), "tried": tried, "trades": true,
         "notes": notes.iter().map(|n| serde_json::json!({"name": n.name, "value": n.value, "rule": n.rule})).collect::<Vec<_>>(),
         "axes": l.iter().map(|a| serde_json::json!({"name": a.name, "value": a.value, "rule": a.rule, "result": word(a)})).collect::<Vec<_>>()}).to_string();
-    std::fs::create_dir_all(&book.web).map_err(|e| format!("{}: {e}", book.web.display()))?;
-    let w = book.web.join(format!("{}.{cell}.json", a.name));
-    at_ops::replace(&w, &show)?;
-    if std::fs::read_to_string(&w).map_err(|e| format!("{}: {e}", w.display()))? != show { return Err(format!("{}: what was written and what was read differ", w.display())) }
+    put(&book.web.join(format!("{}.{cell}.json", a.name)), &show)?;
     print!("{text}");
     Ok((v, format!("{end} → {}", f.display())))
 }

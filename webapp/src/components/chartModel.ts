@@ -48,7 +48,7 @@ export function buildTradeLines(t: Trade): PriceLine[] {
   const out: PriceLine[] = [];
   if (t.entry_price != null) out.push({ price: t.entry_price, color: sideColor(t.side), title: isOrder(t) ? sideText(t) : tr('{side} entry', { side: sideWord(t.side) }), dashed: true });
   if (t.exit_price != null) {
-    out.push({ price: t.exit_price, color: PNL[pnlClass(t.pnl_usd)], title: tr('Exit'), dashed: true });
+    out.push({ price: t.exit_price, color: PNL[pnlClass(t.pnl_usd ?? t.pnl_pct)], title: tr('Exit'), dashed: true });
   }
   return out;
 }
@@ -67,14 +67,14 @@ export function buildMarkers(trades: Trade[], positions: Position[], bars: numbe
   for (const t of trades) {
     const te = at(t.opened_at), tx = at(t.closed_at);
     // A stock rebalancing row is a single order (entry = exit time, no P&L or exit price) — drawing an 'Exit' dot makes it look sold on the day it was bought (12-24)
-    const order = isOrder(t);
+    const order = isOrder(t), tested = t.pnl_usd == null && t.pnl_pct != null;      // a tested trade has no dollars: its return at the exit, and the arrow alone at the entry (many stand close together)
     const held = positions.some(p => p.symbol === t.symbol && p.side === t.side && p.opened_at === t.opened_at);
-    if (te != null && !(order && held)) out.push(entryMarker(te, t.side, sideText(t)));      // if that order produced a holding, only the 'holding' mark below (coin trades unchanged)
+    if (te != null && !(order && held)) out.push(entryMarker(te, t.side, tested ? '' : sideText(t)));      // if that order produced a holding, only the 'holding' mark below (coin trades unchanged)
     if (tx != null && !order) {
       const v = t.pnl_usd ?? 0;
       out.push({ time: tx, position: t.side === 'short' ? 'belowBar' : 'aboveBar',
-                 color: PNL[pnlClass(v, 0)], shape: 'circle',
-                 text: t.pnl_usd == null ? tr('Exit') : signed(v, 0) });
+                 ...(tested ? { color: PNL[pnlClass(t.pnl_pct, 1)], text: `${signed(t.pnl_pct!, 1)}%` }
+                   : { color: PNL[pnlClass(v, 0)], text: t.pnl_usd == null ? tr('Exit') : signed(v, 0) }), shape: 'circle' });
     }
   }
   for (const p of positions) {
@@ -100,10 +100,10 @@ export function pricePrecision(price: number | undefined): number {
   return Math.min(10, Math.ceil(-Math.log10(price)) + 3);
 }
 
-/** Initial visible range (logical index) — the last 120 bars, or back to 10 bars before an open position's entry if that is earlier. */
-export function initialRange(bars: number[], positions: Position[]): { from: number; to: number } | null {
+/** Initial visible range (logical index) — the last 120 bars (n), or back to 10 bars before an open position's entry if that is earlier. */
+export function initialRange(bars: number[], positions: Position[], n = 120): { from: number; to: number } | null {
   if (!bars.length) return null;
-  let from = Math.max(0, bars.length - 120);
+  let from = Math.max(0, bars.length - n);
   for (const p of positions) {
     if (!p.opened_at) continue;
     const i = bars.indexOf(barTime(toSec(p.opened_at), bars));

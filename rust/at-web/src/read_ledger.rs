@@ -21,6 +21,7 @@ pub const ROUTES: &[Route] = &[
     get("/api/backtest_replay", Heavy, |cx, q, _| match (q.arg("strategy"), q.arg("coin")) { (Some(s), Some(c)) => Resp::json(200, &replay(cx, s, &c.to_uppercase(), q.arg("with_candles") == Some("true")).unwrap_or_else(|e| json!({"error": e}))), _ => Resp::error(400, "strategy and coin are needed") }),
     get("/api/v2/trade_context", Light, context),
     get("/api/v2/verdicts", Light, |cx, _, _| ok(verdicts(cx))),
+    get("/api/v2/verdicts/{file}/trades", Light, |cx, _, a| if !plain(a[0], b"_.+-", 200) { Resp::error(400, "bad name") } else { file(cx.root.join(format!("reports/judge/trades/{}.json", a[0])), || Resp::error(404, "no trades were kept with this verdict")) }),
     get("/api/v2/pine", Light, |cx, _, _| ok(pine(cx))),
     get("/api/v2/pine/{script}/{tag}", Light, |cx, _, a| if !a.iter().all(|s| plain(s, b"_.-", 120)) { Resp::error(400, "bad name") } else { file(cx.root.join(format!("reports/pine/{}/{}.json", a[0], a[1])), || Resp::error(404, "no result")) }),
     get("/api/equity/snapshots", Light, |cx, q, _| match int(q, "limit") { Ok(n) => ok(snapshots(cx, q.arg("engine").unwrap_or("TOTAL"), n.unwrap_or(400))), Err(r) => r }),
@@ -243,7 +244,7 @@ fn verdicts(cx: &Ctx) -> Res<Value> {
     let whole = |j: &Value| ["name", "what", "set", "venue", "market", "target", "tf", "day", "seen_to"].iter().all(|k| j[*k].is_string()) && j["tried"].is_u64() && ["pass", "caution", "fail", "unknown"].iter().any(|v| j["verdict"] == *v)
         && j["axes"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|a| ["name", "value", "rule"].iter().all(|k| a[*k].is_string()) && ["pass", "caution", "fail", "unknown"].iter().any(|v| a["result"] == *v)))
         && (j["notes"].is_null() || j["notes"].as_array().is_some_and(|l| l.iter().all(|n| ["name", "value", "rule"].iter().all(|k| n[*k].is_string()))));      // verdicts from before 2026-12-31 have none
-    let mut out: Vec<Value> = files(&cx.root.join("reports/judge"), ".json")?.iter().filter_map(|f| match json_file(f) { Ok(None) => None, Ok(Some(j)) if whole(&j) => Some(j), _ => Some(json!({"name": name(f).trim_end_matches(".json"), "error": "could not read the verdict file"})) }).collect();
+    let mut out: Vec<Value> = files(&cx.root.join("reports/judge"), ".json")?.iter().filter_map(|f| match json_file(f) { Ok(None) => None, Ok(Some(mut j)) if whole(&j) => { j["file"] = json!(name(f).trim_end_matches(".json")); Some(j) } _ => Some(json!({"name": name(f).trim_end_matches(".json"), "error": "could not read the verdict file"})) }).collect();
     out.sort_by(|a, b| b["day"].as_str().cmp(&a["day"].as_str()));
     Ok(json!({"verdicts": out}))
 }

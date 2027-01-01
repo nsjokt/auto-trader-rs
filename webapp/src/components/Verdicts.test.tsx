@@ -3,12 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Axis, Verdict } from '../api';
 import { setLang } from '../i18n';
+import { buildMarkers } from './chartModel';
+import VerdictTrades, { asTrade } from './VerdictTrades';
 import Verdicts from './Verdicts';
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
 vi.stubGlobal('document', { documentElement: { lang: '' } });
 const axis = (name: string, result: Axis['result']): Axis => ({ name, value: 'no trades', rule: 'yearly return > 0', result });
-const one: Verdict = { name: 'some_rule', what: 'buys above a line', set: 'base', venue: 'binance', market: 'spot', target: 'BTC+ETH', tf: '1d', day: '2026-12-31', verdict: 'fail', seen_to: '2025-12-31', tried: 3,
+const one: Verdict = { name: 'some_rule', what: 'buys above a line', set: 'base', venue: 'binance', market: 'spot', target: 'BTC+ETH', tf: '1d', day: '2026-12-31', verdict: 'fail', seen_to: '2025-12-31', tried: 3, file: 'some_rule.x',
   axes: [axis('sample', 'pass'), axis('placebo', 'unknown'), axis('look-ahead', 'fail')] };
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
 const draw = (qc: QueryClient) => renderToStaticMarkup(<QueryClientProvider client={qc}><Verdicts /></QueryClientProvider>);
@@ -44,6 +46,25 @@ it('the numbers about luck stand below the checks, count as none of them, and an
   expect(of([one])).not.toContain('For reading only');
   setLang('ko');
   expect(of([{ ...one, notes }])).toContain('37%(설정 3개)');
+});
+const DAY = 86_400, drawn = { symbol: 'BTC', bars: [[DAY, 1, 2, 1, 2], [2 * DAY, 2, 3, 2, 3], [3 * DAY, 3, 3, 1, 1]] as [number, number, number, number, number][],
+  trades: [{ side: 1, opened: 0, closed: DAY, entry: 1, exit: 2, pct: 99.8, reason: 'signal' }, { side: 1, opened: 2 * DAY, closed: 3 * DAY, entry: 3, exit: 2.5, pct: -16.87, reason: 'signal' }] };
+const tradesOf = (data: unknown) => { const qc = client(); qc.setQueryData(['verdict trades', 'f'], data); return renderToStaticMarkup(<QueryClientProvider client={qc}><VerdictTrades file="f" tf="1d" /></QueryClientProvider>); };
+it('a verdict from before trades were kept says so; a newer one does not', () => {
+  expect(of([one])).toContain('No trades were kept with this verdict');
+  expect(of([{ ...one, trades: true }])).not.toContain('No trades were kept');
+});
+it('trades of a verdict: counted, the newest first, called a backtest, one older than the bars cannot be picked; no bars is an error and not an empty chart', () => {
+  const h = tradesOf([drawn]);
+  for (const x of ['<span>Trades</span>2', '<span>Won</span>1', '50%', 'Backtest, after costs', '1 trades are older than the chart', '1970-01-03 → 1970-01-04']) expect(h).toContain(x);
+  expect(h.indexOf('16.9%')).toBeLessThan(h.indexOf('99.8%'));
+  expect(h.match(/disabled=""/g)).toHaveLength(1);
+  expect(tradesOf([{ ...drawn, bars: [] }])).toContain('Could not read the trades');
+  expect(tradesOf([])).toContain('Could not read the trades');
+});
+it('the mark at the exit is the return, in its colour, when there are no dollars', () => {
+  const m = buildMarkers(drawn.trades.slice(1).map(x => asTrade('BTC', x)), [], drawn.bars.map(b => b[0]));
+  expect(m.map(x => [x.time, x.text, x.color])).toEqual([[2 * DAY, '', '#26a69a'], [3 * DAY, expect.stringContaining('16.9%'), '#ef5350']]);
 });
 it('a stock is not called spot', () => expect(of([{ ...one, market: 'equity' }])).toMatch(/> stock ·/));
 it('speaks Korean', () => {
