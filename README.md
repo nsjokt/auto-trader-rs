@@ -117,6 +117,7 @@ The limits: not all of Pine is supported, and conversion only makes sure the rul
 | `docs/PRINCIPLES.md` | Invariants, what we aim for, what we avoid |
 | `docs/DEVELOPMENT.md` | Commands, where to change what, the change procedure |
 | `docs/EXAMPLES.md` | Three small strategies from the file to the returns |
+| `docs/ROADMAP.md` | Where this came from, what we learned, what comes next |
 | `docs/README.md` | Documentation index |
 
 Design documents from before 2026-12-28 are in Korean. Everything else is in English; the screens can be switched to Korean.
