@@ -104,7 +104,9 @@ pub fn made_up(text: &str, s: &Value) -> Vec<String> {
 }
 
 extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-/// One call of the subscription CLI — in an empty temp folder, without stdin, with the given environment variables removed. (stdout, stderr). Past the time limit its children are ended too and it is an error.
+/// A question longer than this (bytes) goes in on stdin: Linux takes at most 128 KiB in one argument. Shorter ones stay an argument, as the running ledgers ask.
+const ARG: usize = 100_000;
+/// One call of the subscription CLI — in an empty temp folder, with the given environment variables removed. (stdout, stderr). Past the time limit its children are ended too and it is an error.
 pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(String, String)> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let id = std::process::id() ^ N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 24;
@@ -114,7 +116,11 @@ pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(Str
         fs::create_dir_all(&dir).map_err(e)?;
         let (out, err) = (at("out"), at("err"));      // into files — a full pipe would make both sides wait
         let mut c = Command::new(bin);
-        c.args(args).current_dir(&dir).stdin(Stdio::null()).stdout(File::create(&out).map_err(e)?).stderr(File::create(&err).map_err(e)?).process_group(0);
+        let (args, stdin) = match args {
+            ["-p", ask, rest @ ..] if ask.len() > ARG => { fs::write(at("in"), ask).map_err(e)?; c.arg("-p"); (rest, File::open(at("in")).map_err(e)?.into()) }
+            _ => (args, Stdio::null()),
+        };
+        c.args(args).current_dir(&dir).stdin(stdin).stdout(File::create(&out).map_err(e)?).stderr(File::create(&err).map_err(e)?).process_group(0);
         for k in drop { c.env_remove(k); }
         let (mut p, end) = (c.spawn().map_err(e)?, Instant::now() + limit);
         while p.try_wait().map_err(e)?.is_none() {
@@ -129,7 +135,7 @@ pub fn cli(bin: &str, args: &[&str], drop: &[&str], limit: Duration) -> Res<(Str
         Ok((read(&out)?, read(&err)?))      // the exit code is not looked at — claude tells a failure in is_error of its answer, and the caller checks that
     };
     let r = go();
-    let _ = (fs::remove_dir_all(&dir), fs::remove_file(at("out")), fs::remove_file(at("err")));      // temp files — leftovers do not touch the answer
+    let _ = (fs::remove_dir_all(&dir), fs::remove_file(at("in")), fs::remove_file(at("out")), fs::remove_file(at("err")));      // temp files — leftovers do not touch the answer
     r
 }
 /// The last 300 characters.
