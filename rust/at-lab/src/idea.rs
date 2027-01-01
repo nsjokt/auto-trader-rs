@@ -105,7 +105,7 @@ pub fn go(root: &Path, name: &str, w: &World) -> Res<String> {
     let from = find(&dir, name)?;
     let src = std::fs::read_to_string(&from).map_err(|e| format!("{}: {e}", from.display()))?;
     let i = read(&src, name).map_err(|e| format!("{}: {e}", from.display()))?;
-    for p in [dir.join(format!("{name}.pine")), dir.join(format!("private/{name}.pine"))] { if p.try_exists().map_err(|e| format!("{}: {e}", p.display()))? { return Err(format!("{} is already there and is not overwritten — give the description a new name, or take the script out first if it was never judged or traded", p.display())) } }
+    for p in ["", "private/"].iter().flat_map(|d| ["pine", "py"].map(|x| dir.join(format!("{d}{name}.{x}")))) { if p.try_exists().map_err(|e| format!("{}: {e}", p.display()))? { return Err(format!("{} is already there and is not overwritten — give the description a new name, or take the script out first if it was never judged or traded", p.display())) } }
     if let Some(t) = at_engines::plugins::free(name) { return Err(format!("name: {name:?} is {t}")) }
     let work = root.join("results/lab").join(name);
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -139,7 +139,8 @@ pub fn open(root: &Path, files: &[(String, PathBuf)]) -> Res<Vec<String>> {
     let mut out = vec![];
     for (f, p) in files.iter().filter(|f| f.0.ends_with(IDEA)) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(IDEA).to_string();
-        let to = p.with_file_name(format!("{name}.pine"));
+        let (to, py) = (p.with_file_name(format!("{name}.pine")), p.with_file_name(format!("{name}.py")));
+        let to = if py.try_exists().map_err(|e| format!("{}: {e}", py.display()))? { py } else { to };
         if !to.try_exists().map_err(|e| format!("{}: {e}", to.display()))? { out.push(format!("strategies/{f}: no script yet — at-lab write {name}")); continue }
         let (idea, pine) = (std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?, std::fs::read_to_string(&to).map_err(|e| format!("{}: {e}", to.display()))?);
         match pine.lines().find_map(|l| l.strip_prefix(FROM)).and_then(|l| l.split(' ').next()) {

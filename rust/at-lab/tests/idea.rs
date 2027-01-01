@@ -56,6 +56,15 @@ fn one_call_makes_a_strategy_file_with_the_header_of_the_description() {
     assert_eq!(k.ran(), 1);
 }
 #[test]
+fn no_script_is_written_beside_a_python_file_of_its_name() {
+    for at in ["strategies/private/dip_words.py", "strategies/dip_words.py"] {
+        let k = Desk::new("py", IDEA, &[(OPUS, answer(GOOD, vec![]).dumps())]);
+        std::fs::write(k.d.join(at), "# name: dip_words\n").unwrap();
+        assert!(k.go().unwrap_err().contains("not overwritten") && k.pine().is_none() && k.ran() == 0, "{at}");
+        if at.contains("private") { assert!(open(&k.d, &k.files()).unwrap()[0].contains("dip_words.py was not written from it")) }
+    }
+}
+#[test]
 fn a_refused_script_goes_back_once_with_the_reasons() {
     let k = Desk::new("again", IDEA, &[(OPUS, answer(BAD, vec![]).dumps()), (OPUS, answer(GOOD, vec![]).dumps())]);
     assert!(k.go().unwrap().contains("(2 calls)"));

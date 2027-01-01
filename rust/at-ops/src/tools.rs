@@ -127,7 +127,12 @@ pub fn mutate(root: &Path, list: &Path, tests: &[String], only: &[usize], limit:
     for (i, m) in l.iter().enumerate() {
         let get = |k: &str| m.get(k).ok_or_else(|| format!("#{i}: no {k}"));
         let (f, old, new) = (root.join(get("file")?), get("old")?, get("new")?);
-        if (!only.is_empty() && !only.contains(&i)) || f.extension().is_none_or(|x| (x == "rs") == ui(tests)) { continue }
+        if f.extension().is_none_or(|x| (x == "rs") == ui(tests)) { continue }
+        if !only.is_empty() && !only.contains(&i) {
+            // an entry left out is still looked up: changing a line makes older entries stale, and the gate found that only an hour later (01-01)
+            if std::fs::read_to_string(&f).map_or(0, |s| s.matches(old.as_str()).count()) != 1 { println!("not found #{i} (not chosen)"); bad.push(format!("not found #{i}")) }
+            continue;
+        }
         if stopped() { return Err("stop signal — put back and ended".into()) }
         ran += 1;
         if lock.is_some() { std::thread::sleep(Duration::from_secs(1)) }      // taken again right after it is freed, the waiting work could not get in

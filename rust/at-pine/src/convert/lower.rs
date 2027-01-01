@@ -673,7 +673,15 @@ impl Low {
         if let Some((t, c, _)) = VARS.get(n) {
             let ty = match t { 'f' => Float, 'i' => Int, 'b' => Bool, _ => Str };
             let mut e = self.e(ty, *c);
-            if let Some((name, rest)) = c.strip_prefix('@').and_then(|c| c.split_once('.')) { let s = self.state(&mut e, &format!("ta::{name}")); e.code = format!("{s}.{rest}") }
+            if let Some((name, rest)) = c.strip_prefix('@').and_then(|c| c.split_once('.')) {
+                // a variable, not a call: one for the whole script, and it goes on with every bar, also where the branch that reads it does not run
+                let was = (std::mem::replace(&mut self.owner, 0), std::mem::replace(&mut self.base_loop, self.loops.len()));
+                let s = self.state(&mut e, &format!("ta::{name}"));
+                (self.owner, self.base_loop) = was;
+                e.code = format!("{s}.{rest}");
+                let v = self.series(n, e);
+                return Ok(self.read(v));
+            }
             if c.contains("g.bk") { e.d.reads.push(BK) }
             e.konst = !c.contains("g.") && !c.starts_with('@');
             return Ok(e);

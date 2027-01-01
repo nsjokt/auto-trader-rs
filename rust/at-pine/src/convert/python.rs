@@ -3,7 +3,7 @@
 use super::lex::{Tok, T};
 use super::lower::each;
 use super::parse::{Ex, Mode, Param, Sk, St, Tr, X};
-use super::Fail;
+use super::{table, Fail};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 type R<A> = Result<A, Fail>;
@@ -87,7 +87,30 @@ pub fn lex(src: &str) -> R<Vec<Tok>> {
     Ok(out)
 }
 
-struct P { t: Vec<Tok>, i: usize, n: usize }
+/// defs = names of the functions so far.
+/// acts = the defs of the file that change an array, does = those that change one or send an order: nothing else a def does reaches outside it.
+struct P { t: Vec<Tok>, i: usize, n: usize, defs: HashSet<String>, acts: HashSet<String>, does: HashSet<String> }
+/// The defs of a file that call such a method, by themselves or through another def, wherever they stand.
+fn acting(t: &[Tok], such: fn(&str) -> bool) -> HashSet<String> {
+    let word = |k: usize| match t.get(k).map(|t| &t.t) { Some(T::Name(n)) => n.as_str(), _ => "" };
+    let mut defs: HashMap<&str, Vec<usize>> = HashMap::new();
+    for k in (0..t.len()).filter(|k| word(*k) == "def" && *k + 1 < t.len()) {
+        let (mut deep, mut end) = (0, k + 2);
+        while end < t.len() && !(deep == 0 && t[end].t == T::Nl && t.get(end + 1).map(|t| &t.t) != Some(&T::In)) { match t[end].t { T::In => deep += 1, T::Out => { deep -= 1; if deep == 0 { break } } _ => {} } end += 1 }
+        defs.entry(word(k + 1)).or_default().extend(k + 2..end);
+    }
+    let mut out: HashSet<String> = HashSet::new();
+    loop {
+        let more: Vec<String> = defs.iter().filter(|(n, l)| !out.contains(**n) && l.iter().any(|k| {
+            let before = |w: &str| t[*k - 1].t == T::Op("(") && word(*k - 2) == w;
+            match &t[*k].t { T::Name(w) => if t[*k - 1].t == T::Op(".") { such(w) } else { out.contains(w) }, T::Str(w) => before("method_call") && such(w), _ => false }
+        })).map(|x| x.0.to_string()).collect();
+        if more.is_empty() { return out }
+        out.extend(more);
+    }
+}
+/// Names a call of which is read as Python's own (postfix, looped).
+const BUILT_IN: [&str; 8] = ["abs", "max", "min", "len", "range", "enumerate", "method_call", "Color"];
 fn name(n: &str, line: u32) -> X { X { e: Ex::Name(n.into()), line } }
 fn num(v: f64, line: u32) -> X { X { e: Ex::Num(v, true), line } }
 fn bin(o: &'static str, a: X, b: X) -> X { let line = a.line; X { e: Ex::Bin(o, Box::new(a), Box::new(b)), line } }
@@ -100,14 +123,19 @@ fn ret(s: &St) -> bool { matches!(&s.k, Sk::Expr(X { e: Ex::Call(f, ..), .. }) i
 
 /// The whole file. A file without its own strategy() or indicator() is a strategy.
 pub fn parse(t: Vec<Tok>) -> R<Vec<St>> {
-    let mut p = P { t, i: 0, n: 0 };
+    let mut p = P { acts: acting(&t, table::changes), does: acting(&t, effect), t, i: 0, n: 0, defs: HashSet::new() };
     let mut out = vec![];
     while p.at(0) != &T::End { p.stmt(true, &mut out)? }
     if let Some(s) = out.iter().find(|s| holds(s)) { return Err(Fail::new(s.line, "return outside a def")) }
     let says = |s: &St| matches!(&s.k, Sk::Expr(X { e: Ex::Call(f, ..), .. }) if matches!(&f.e, Ex::Name(n) if n == "strategy" || n == "indicator"));
     if !out.iter().any(says) { out.insert(0, St { k: Sk::Expr(X { e: Ex::Call(Box::new(name("strategy", 1)), vec![], vec![(None, X { e: Ex::Str("strategy".into()), line: 1 })]), line: 1 }), line: 1 }) }
+    let mut set = None;
+    each(&out, &mut |_| {}, &mut |s| if sets(std::slice::from_ref(s)).contains("na") { set = Some(s.line) });
+    if let Some(l) = set { return Err(Fail::new(l, NA)) }
     Scope::new(&[]).block(out, &HashSet::new())
 }
+fn effect(m: &str) -> bool { table::changes(m) || table::orders(m) }
+const NA: &str = "na is the missing value (None) — give the variable another name";
 impl P {
     fn at(&self, k: usize) -> &T { self.t.get(self.i + k).map_or(&T::End, |t| &t.t) }
     fn line(&self) -> u32 { self.t[self.i.min(self.t.len() - 1)].line }
@@ -225,12 +253,13 @@ impl P {
         let body = self.block()?;
         if self.word("else") { return self.fail("else after a loop") }
         let st = |k| St { k, line };
-        let (f, mut a) = match over.e { Ex::Call(f, _, a) => (f, a), e => { out.push(st(Sk::ForIn { names, over: X { e, line }, body })); return Ok(()) } };
+        let (f, mut a) = match over.e { Ex::Call(f, _, a) => (f, a), e => { let s = self.walk(names, X { e, line }, body, line, false); out.extend(s); return Ok(()) } };
         let kind = match &f.e { Ex::Name(n) if a.iter().all(|x| x.0.is_none()) => n.clone(), _ => String::new() };
-        if kind == "enumerate" && a.len() == 1 && names.len() == 2 { out.push(st(Sk::ForIn { names, over: a.remove(0).1, body })); return Ok(()) }
+        if kind == "enumerate" && a.len() == 1 && names.len() == 2 { let s = self.walk(names, a.remove(0).1, body, line, true); out.extend(s); return Ok(()) }
         if !(kind == "range" && (1..=3).contains(&a.len()) || kind == "_pine_range" && a.len() == 3) || names.len() != 1 {
             if kind == "range" || kind == "_pine_range" || kind == "enumerate" || kind == "zip" { return Err(Fail::new(line, format!("for … in {kind}(…): written as `for k in range(a, b, step)`, `for x in list` or `for i, x in enumerate(list)`"))) }
-            out.push(st(Sk::ForIn { names, over: X { e: Ex::Call(f, vec![], a), line }, body }));
+            let s = self.walk(names, X { e: Ex::Call(f, vec![], a), line }, body, line, false);
+            out.extend(s);
             return Ok(());
         }
         let var = names.remove(0);
@@ -248,17 +277,46 @@ impl P {
         out.push(st(Sk::If { c: bin(if by > 0.0 { "<" } else { ">" }, a.clone(), b.clone()), a: vec![st(Sk::For { var, from: a, to: last(b), by: step(by), body })], b: vec![] }));
         Ok(())
     }
+    /// Does something in it change an array, by itself or in a def it calls.
+    fn act(&self, b: &[St]) -> bool { Self::calls(b, table::changes, &self.acts) }
+    fn calls(b: &[St], such: fn(&str) -> bool, defs: &HashSet<String>) -> bool {
+        let mut y = false;
+        each(b, &mut |x| if let Ex::Call(f, ..) = &x.e {
+            y |= match &f.e { Ex::Attr(_, m) => such(m), Ex::Name(n) => defs.contains(n), _ => false };
+        }, &mut |_| {});
+        y
+    }
+    /// `for x in list`. Python looks at the list itself in every round, Pine's for…in walks the list as it was: where the loop may change a list it is written out.
+    fn walk(&mut self, mut names: Vec<String>, over: X, body: Vec<St>, line: u32, count: bool) -> Vec<St> {
+        let st = |k| St { k, line };
+        if !self.act(&body) || names.len() != 1 + usize::from(count) { return vec![st(Sk::ForIn { names, over, body })] }
+        let (l, i) = (self.tmp("list"), self.tmp("at"));
+        let of = |f: &str, a: Vec<X>| X { e: Ex::Call(Box::new(attr("array", f, line)), vec![], a.into_iter().map(|x| (None, x)).collect()), line };
+        let set = |n: &str, val| st(Sk::Assign { to: name(n, line), op: ":=", val });
+        let next = bin("+", name(&i, line), num(1.0, line));
+        let mut round = vec![set(&i, next.clone())];
+        if count { round.push(set(&names.remove(0), name(&i, line))) }
+        round.push(set(&names[0], of("get", vec![name(&l, line), name(&i, line)])));
+        round.extend(body);
+        vec![set(&l, over), set(&i, X { e: neg(-1.0), line }), st(Sk::While { c: bin("<", next, of("size", vec![name(&l, line)])), body: round })]
+    }
     #[allow(clippy::type_complexity)]
     fn def(&mut self) -> R<(String, Vec<Param>, Vec<St>)> {
         self.i += 1;
         let n = self.name()?;
+        if n == "na" || BUILT_IN.contains(&n.as_str()) { return self.fail(format!("def {n}: {n}() is known here already — give it another name")) }
+        if !self.defs.insert(n.clone()) { return self.fail(format!("{n} is defined twice — keep one")) }
         self.need("(")?;
         let mut params = vec![];
         while !self.eat(")") {
             if self.is("*") || self.is("**") { return self.fail("* in the parameters — name each one") }
             let name = self.name()?;
+            if name == "na" { return self.fail(NA) }
             let ty = if self.eat(":") { let (m, t) = self.ty()?; if m != Mode::Plain { return self.fail("a parameter cannot be Persistent") } t } else { None };
+            let line = self.line();
             let def = if self.eat("=") { Some(self.expr()?) } else { None };
+            // Python works a default out once, where the def stands; the call would do it again at every call
+            if n != "main" && def.as_ref().is_some_and(|x| lit(x).is_none() && !matches!(x.e, Ex::Str(_) | Ex::Name(_) | Ex::Attr(..) | Ex::Color)) { return Err(Fail::new(line, format!("{name}=…: a default is a plain value — pass anything worked out in the call"))) }
             params.push(Param { name, ty, def });
             if !self.eat(",") && !self.is(")") { return self.found("\",\" or \")\"") }
         }
@@ -346,10 +404,12 @@ impl P {
         let line = self.line();
         if self.eat_word("not") { return Ok(X { e: Ex::Un("not", Box::new(self.not()?)), line }) }
         const CMP: [&str; 6] = ["==", "!=", "<=", ">=", "<", ">"];
+        let from = self.i;
         let l = self.sum(0)?;
         let Some(o) = CMP.iter().find(|o| self.is(o)) else { return Ok(l) };
         self.i += 1;
         let r = self.sum(0)?;
+        if (from..self.i).any(|k| matches!(&self.t[k].t, T::Name(n) if n == "None")) { return Err(Fail::new(line, "a comparison with None is never true here — use na(x)")) }
         if CMP.iter().any(|o| self.is(o)) { return self.fail("a < b < c — write a < b and b < c") }
         Ok(bin(o, l, r))
     }
@@ -387,7 +447,14 @@ impl P {
         };
         loop {
             let x = |e| Box::new(X { e, line });
-            if self.eat(".") { let n = self.name()?; e = Ex::Attr(x(e), n); continue }
+            if self.eat(".") {
+                let n = self.name()?;
+                if n == "remove" && self.is("(") && !matches!(&e, Ex::Name(a) if a == "array") { return self.fail("x.remove(v) takes out the value v in Python, here it would be the place — write array.remove(x, place)") }
+                // Python cannot read `array.from`, PyneCore calls it from_items
+                let n = if n == "from_items" && matches!(&e, Ex::Name(a) if a == "array") { "from".into() } else { n };
+                e = Ex::Attr(x(e), n);
+                continue;
+            }
             if self.eat("[") {
                 let k = self.expr()?;
                 if self.is(":") { return self.fail("x[a:b] — one value at a time: x[1] is the value one bar ago") }
@@ -397,7 +464,11 @@ impl P {
                 continue;
             }
             if !self.is("(") { return Ok(X { e, line }) }
+            // the check for symbols (symbols() in mod.rs) reads the name in front of the bracket
+            if self.t[self.i - 1].t == T::Op(")") { return self.fail("(…)(…) — call a function by its name") }
             self.i += 1;
+            // acting() looks for the name right behind the bracket
+            if matches!(&e, Ex::Name(n) if n == "method_call") && !matches!((self.at(0), self.at(1)), (T::Str(_) | T::Name(_), T::Op("," | ")" | "."))) { return self.fail("method_call(…) — write its name first, as it is: method_call('push', x, …)") }
             let mut a = vec![];
             while !self.eat(")") {
                 if self.is("*") { return self.fail("* in a call — write each argument") }
@@ -406,8 +477,16 @@ impl P {
                 if self.word("for") { return self.fail("(… for …) — write the loop out") }
                 if !self.eat(",") && !self.is(")") { return self.found("\",\" or \")\"") }
             }
+            // Python works arguments out as they are written, here it is done in the order of the parameters
+            if a.iter().any(|x| x.0.is_some()) {
+                let of = |x: &X| [St { k: Sk::Expr(x.clone()), line }];
+                let calls = |x: &X| { let mut y = false; each(&of(x), &mut |x| y |= matches!(x.e, Ex::Call(..)), &mut |_| {}); y };
+                if a.iter().any(|x| Self::calls(&of(&x.1), effect, &self.does)) && a.iter().filter(|x| calls(&x.1)).count() > 1 { return self.fail("an argument that changes an array or sends an order next to another that is worked out — do it on a line of its own before the call") }
+            }
             // pine2pyne writes a.push(x) as method_call('push', a, x)
             let known = match &e { Ex::Name(n) if n == "method_call" && a.len() > 1 => 2, Ex::Name(n) if n == "len" && a.len() == 1 => 1, Ex::Name(n) if n == "Color" => 0, _ => 3 };
+            if let (2, Ex::Attr(..)) = (known, a.first().map_or(&Ex::Color, |x| &x.1.e)) { return self.fail("method_call(a.b, …) — write a.b(…)") }
+            if let (2, Some(Ex::Name(o))) = (known, a.get(1).map(|x| &x.1.e)) { if ["request", "input", "ticker"].contains(&o.as_str()) { return self.fail(format!("method_call(…, {o}) — write {o}.name(…)")) } }
             e = match known {
                 2 => { let (m, o) = (a.remove(0).1, a.remove(0)); match m.e { Ex::Str(m) => Ex::Call(x(Ex::Attr(Box::new(o.1), m)), vec![], a), _ => { a.insert(0, o); Ex::Call(Box::new(m), vec![], a) } } }
                 1 => Ex::Call(x(Ex::Attr(Box::new(a.remove(0).1), "size".into())), vec![], vec![]),
@@ -433,8 +512,8 @@ fn tail(mut b: Vec<St>, f: &str, line: u32) -> R<Vec<St>> {
         Sk::Expr(X { e: Ex::Call(_, _, mut a), .. }) => { if let Some(r) = rest.first() { return Err(Fail::new(r.line, "nothing after a return is ever done")) } Sk::Expr(a.remove(0).1) }
         Sk::If { c, mut a, b: mut e } => {
             if let (true, Some(r)) = (ends(&a) && ends(&e), rest.first()) { return Err(Fail::new(r.line, "nothing after a return is ever done")) }
-            let calls = |s: &St| { let mut n = 0; each(std::slice::from_ref(s), &mut |x| n += usize::from(matches!(x.e, Ex::Call(..))), &mut |_| {}); n };
-            let plain = matches!(&rest[..], [s] if ret(s) && calls(s) == 1);      // no call but the return itself: nothing with a memory of its own, so it can stand in both branches
+            let calls = |s: &St| { let mut n = 0; each(std::slice::from_ref(s), &mut |x| n += usize::from(match &x.e { Ex::Call(..) => true, Ex::Index(a, _) => !matches!(a.e, Ex::Name(_)), _ => false }), &mut |_| {}); n };
+            let plain = matches!(&rest[..], [s] if ret(s) && calls(s) == 1);      // no call but the return itself and no look back at an expression: nothing with a memory of its own, so it can stand in both branches
             let mut rest = Some(rest);
             for x in [&mut a, &mut e] {
                 if ends(x) { continue }
@@ -475,17 +554,23 @@ struct Scope {
     inner: HashSet<String>,
     /// Read by a def above from outside itself → the line of that def.
     used: HashMap<String, u32>,
+    /// Read so far outside the defs, or by a def used so far.
+    had: HashSet<String>,
+    /// What each def reads from outside itself.
+    free: HashMap<String, Vec<String>>,
 }
 impl Scope {
     fn new(params: &[Param]) -> Scope { Scope { seen: vec![params.iter().map(|p| p.name.clone()).collect()], ..Default::default() } }
     fn sees(&self, n: &str) -> bool { self.seen.iter().any(|s| s.contains(n)) }
-    fn read(&self, line: u32, x: &X) -> R<()> {
+    fn read(&mut self, line: u32, x: &X) -> R<()> {
         let mut bad = None;
         each(&[St { k: Sk::Expr(x.clone()), line }], &mut |x| match &x.e {
             Ex::Name(n) => if let Some(l) = self.unset.get(n) { bad = Some(format!("{n} may have no value here (it is set only on some ways, in the block at line {l}) — give it one before that block")) },
             Ex::Index(a, _) => if let Ex::Name(n) = &a.e { if self.inner.contains(n) { bad = Some(format!("{n}[…]: {n} is set for the first time inside this block and has no past — set it before the block")) } },
             _ => {}
         }, &mut |_| {});
+        let mut new: Vec<String> = names(&[St { k: Sk::Expr(x.clone()), line }]).into_iter().collect();
+        while let Some(n) = new.pop() { if self.had.insert(n.clone()) { new.extend(self.free.get(&n).into_iter().flatten().cloned()) } }
         bad.map_or(Ok(()), |w| Err(Fail::new(line, w)))
     }
     /// `n` gets a value on this line → true when it has to be declared.
@@ -579,10 +664,19 @@ impl Scope {
                 Sk::While { c, body } => { self.read(line, &c)?; let body = self.round(body, &mut [], line, &later, &mut out)?; Sk::While { c, body } }
                 Sk::Expr(x) => { self.read(line, &x)?; Sk::Expr(x) }
                 Sk::Fn { name: n, method, params, body } => {
+                    if self.had.contains(&n) { return Err(Fail::new(line, format!("{n} is used above its def — move the def up"))) }
+                    for p in &params {
+                        let Some(Ex::Name(d)) = p.def.as_ref().map(|x| if let Ex::Attr(o, _) = &x.e { &o.e } else { &x.e }) else { continue };
+                        if self.sees(d) { return Err(Fail::new(line, format!("{}={d}: a default is a plain value, and {d} can change — pass it in the call", p.name))) }
+                        self.used.insert(d.clone(), line);
+                    }
                     let own = sets(&body);
                     let mut free: Vec<String> = names(&body).into_iter().filter(|x| !own.contains(x) && !params.iter().any(|p| p.name == *x)).collect();
                     free.sort();
+                    let had = self.had.clone();
                     for x in &free { self.read(line, &name(x, line))? }
+                    self.had = had;      // Python looks these up when the def is used
+                    self.free.insert(n.clone(), free.clone());
                     let mut s = Scope::new(&params);
                     s.unset = own.into_iter().filter(|n| !s.sees(n)).map(|n| (n, line)).collect();
                     let body = s.block(body, &HashSet::new())?;

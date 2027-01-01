@@ -11,5 +11,6 @@ for x in "sma_trend 1d" "pullback 4h" "channel 1d"; do
   set -- $x
   printf '\n== %s\n' "$1"
   at-lab "$1" $where --targets BTC,ETH --tfs "$2"
-  judge "$1" $where --targets BTC --tfs "$2" | tail -n 1
+  said=$(judge "$1" $where --targets BTC --tfs "$2") || { printf '%s\n' "$said"; exit 1; }      # a pipe here would hide the failure
+  printf '%s\n' "$said" | tail -n 1
 done

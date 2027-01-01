@@ -298,6 +298,10 @@ pub const DRAW_FN: [&str; 16] = ["plotcandle", "plotbar", "hline", "fill", "bgco
 pub const PLOTS: [&str; 4] = ["plot", "plotshape", "plotchar", "alertcondition"];
 pub const SCALARS: [&str; 5] = ["int", "float", "bool", "string", "color"];
 /// What is known to exist but is not converted, with the reason.
+/// Does array.<m> change its array (result type marked `!` above).
+pub fn changes(m: &str) -> bool { FNS.lines().any(|l| { let mut c = l.split('|'); c.next().and_then(|n| n.strip_prefix("array.")) == Some(m) && c.nth(1).is_some_and(|t| t.ends_with('!')) }) }
+/// Is strategy.<m> (or strategy.risk.<m>) an order.
+pub fn orders(m: &str) -> bool { ORDERS.lines().any(|l| l.split('|').next().and_then(|n| n.rsplit('.').next()) == Some(m)) }
 pub fn known_unsupported(n: &str) -> Option<&'static str> {
     Some(match n {
         "barstate.islast" | "barstate.islastconfirmedhistory" | "last_bar_index" | "last_bar_time" | "timenow" => "a value that knows the last bar or the present time in advance",

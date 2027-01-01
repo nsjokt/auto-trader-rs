@@ -23,10 +23,12 @@ fn fetch(root: &Path, data: &Path, a: &str, b: &str) -> Res<Vec<String>> {
     let bot = super::run::build(root, "at-jobs")?;
     run(Command::new(bot).args(["replaydata", a, b]).current_dir(root).env("AT_DATA_ROOT", data)).map(|o| told(&o))
 }
-/// The first name ours has and the new table lacks. Lists may get shorter (an exchange changes its tiers).
+/// The first name ours has and the new table lacks, or has with nothing of the kind in it. Lists may get shorter (an exchange changes its tiers), not empty.
 fn lost(new: &Value, old: &Value, at: &str) -> Option<String> {
+    if old.is_null() { return None }
+    if std::mem::discriminant(new) != std::mem::discriminant(old) || old.as_array().is_some_and(|o| !o.is_empty()) && new.as_array().is_some_and(Vec::is_empty) { return Some(at.into()) }
     let Value::Object(o) = old else { return None };
-    o.iter().find_map(|(k, v)| { let at = format!("{at}/{k}"); match new.get(k) { Some(n) if n.is_object() == v.is_object() => lost(n, v, &at), _ => Some(at) } })
+    o.iter().find_map(|(k, v)| { let at = format!("{at}/{k}"); match new.get(k) { Some(n) => lost(n, v, &at), None => Some(at) } })
 }
 /// Replaces a file with the one from the container. Refused when its history is shorter — copying everything once cut the Mac's long histories in 115 files (12-23).
 pub fn take(new: &Path, old: &Path) -> Res<()> {

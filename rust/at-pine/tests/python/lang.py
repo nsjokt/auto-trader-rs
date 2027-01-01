@@ -71,6 +71,29 @@ while True:
 seen: Persistent[list[float]] = array.new_float()
 seen.push(close)
 
+# a loop that changes the list it walks sees the change
+chain = array.from_items(1.0, 2.0, 3.0, 4.0)
+for k, v in enumerate(chain):
+    if k + 1 < len(chain):
+        chain.set(k + 1, chain.get(k + 1) + v)
+grown = array.from_items(1.0)
+turns = 0
+for v in grown:
+    turns += 1
+    if turns == 2:
+        continue
+    if len(grown) < 6:
+        grown.push(9.0)
+left = array.from_items(1.0, 2.0, 3.0, 4.0)
+taken = 0.0
+for v in left:
+    taken += v
+    array.remove(left, 0)
+# a value of every bar, read on some bars only
+flow = 0.0
+if close > open:
+    flow = ta.obv
+
 plot(grade(close), "grade")
 plot(side, "side")
 plot(size * 10 + extra, "pair")
@@ -87,3 +110,7 @@ plot(n, "n")
 plot(len(seen), "len")
 plot(held(close), "held")
 plot(7 / 2 + 7 % 4, "div")
+plot(chain.get(3), "chain")
+plot(turns, "turns")
+plot(taken, "taken")
+plot(flow, "flow")
