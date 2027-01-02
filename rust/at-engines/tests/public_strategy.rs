@@ -218,10 +218,10 @@ fn every_switched_on_engine_is_in_the_compose_list_and_its_bars_are_collected() 
     if compose.is_some() && sample() { assert_eq!(missing(&with(SAMPLE, json!({"enabled": true, "coins": ["BTC", "NOCOIN"]}), &["BTC", "NOCOIN"])), ["docker-compose.yml --specs: sma_trend_binance_btc_1d", "docker-compose.yml --specs: sma_trend_binance_nocoin_1d", "config/instruments.yaml: BINANCE:NOCOINUSDT.SPOT 1d"]) }
 }
 
-/// The demo (compose.demo.yml): both sample files are switched on, every engine the config makes is in its list, and its bars are collected.
+/// The demo (compose.demo.yml): the sample files are switched on, every engine the config makes is in its list, and its bars are collected.
 #[test]
 fn the_demo_trades_the_samples() {
-    if !["sma_trend", "pullback"].iter().all(|n| at_engines::plugins::find(n).is_some()) { return }      // taken out by the owner
+    if !["sma_trend", "pullback", "heikin_run", "band_return", "strong_trend", "line_channel", "pivot_break"].iter().all(|n| at_engines::plugins::find(n).is_some()) { return }      // taken out by the owner
     let mut c = yaml::read(&root().join("config.yaml")).unwrap();
     yaml::merge(&mut c, yaml::read(&root().join("config/demo/samples.yaml")).unwrap(), "").unwrap();
     let p = plans(&c).unwrap();

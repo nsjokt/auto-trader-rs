@@ -15,7 +15,7 @@ x-common: &common
     - logs:/app/logs
     - reports:/app/reports
     - results:/app/results            # here too, or `down -v` leaves it: it skips what only a profile uses
-    - ./config/demo/samples.yaml:/app/config/private.yaml:ro            # switches the two sample files on
+    - ./config/demo/samples.yaml:/app/config/private.yaml:ro            # switches the sample files on
     - ./config/demo/maint_tiers.json:/app/data/maint_tiers.json:ro      # Binance's margin steps for manual orders
 
 services:
@@ -34,7 +34,7 @@ services:
     <<: *common
     environment:
       TRADING_MODE: paper
-    command: ["at-bot", "desk", "--specs", &specs "/app/data/rust/directional_binance_btc_1d.spec.json,/app/data/rust/directional_binance_eth_1d.spec.json,/app/data/rust/sma_trend_binance_btc_1d.spec.json,/app/data/rust/sma_trend_binance_eth_1d.spec.json,/app/data/rust/pullback_binance_btc_4h.spec.json,/app/data/rust/pullback_binance_eth_4h.spec.json,/app/data/manual/manual.spec.json", "--state", "/app/data", "--logs", "/app/logs", "--owner", "desk", "--md", "http://marketdata:8090", "--duties", "tell,account,alive", "--config", "/app/config.yaml"]
+    command: ["at-bot", "desk", "--specs", &specs "/app/data/rust/directional_binance_btc_1d.spec.json,/app/data/rust/directional_binance_eth_1d.spec.json,/app/data/rust/sma_trend_binance_btc_1d.spec.json,/app/data/rust/sma_trend_binance_eth_1d.spec.json,/app/data/rust/pullback_binance_btc_4h.spec.json,/app/data/rust/pullback_binance_eth_4h.spec.json,/app/data/rust/heikin_run_binance_btc_1h.spec.json,/app/data/rust/heikin_run_binance_eth_1h.spec.json,/app/data/rust/band_return_binance_btc_2h.spec.json,/app/data/rust/band_return_binance_eth_2h.spec.json,/app/data/rust/strong_trend_binance_btc_2h.spec.json,/app/data/rust/strong_trend_binance_eth_2h.spec.json,/app/data/rust/line_channel_binance_btc_2h.spec.json,/app/data/rust/line_channel_binance_eth_2h.spec.json,/app/data/rust/pivot_break_binance_btc_2h.spec.json,/app/data/rust/pivot_break_binance_eth_2h.spec.json,/app/data/manual/manual.spec.json", "--state", "/app/data", "--logs", "/app/logs", "--owner", "desk", "--md", "http://marketdata:8090", "--duties", "tell,account,alive", "--config", "/app/config.yaml"]
     depends_on:
       marketdata: {condition: service_healthy}
     healthcheck:

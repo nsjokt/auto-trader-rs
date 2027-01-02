@@ -8,6 +8,8 @@ instruments:
   tfs:
   - 1d
   - 4h
+  - 2h
+  - 1h
   ct_val: 1.0
   tick_size: 0.01
   calendar_id: 24x7
@@ -26,6 +28,8 @@ instruments:
   tfs:
   - 1d
   - 4h
+  - 2h
+  - 1h
   ct_val: 1.0
   tick_size: 0.01
   calendar_id: 24x7

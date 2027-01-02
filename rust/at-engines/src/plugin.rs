@@ -251,8 +251,9 @@ pub fn rehearse(x: &Plugin, stop: Option<f64>, bars: &[at_pine::Bar]) -> Res<(Ve
     seat.see(bars)?;
     seat.fit()?;
     let free = json!({"qty_step": 0.0, "qty_digits": null, "min_cost": 0.0, "min_base": 0.0, "fee": 0.0, "tiers": [], "tier_by_qty": false, "liq_fee": 0.0});
+    // a small share: with `plain` the wallet pays a little more than the ledger counts, and after some 1,700 trades with half of everything it could not pay for the next one
     let v = json!({"strategy": x.name, "name": x.name, "coin": "COIN", "interval": x.interval, "bar_seconds": step / 1000, "sector": "", "insts": spec_insts("binance", x.market, [&"COIN".to_string()]), "max_position_pct": SHARE, "catastrophic_sl_pct": stop.unwrap_or(EMERGENCY), "emergency_stop": stop.is_some(),
-                   "deploy_frac": 1.0, "multiplier": 1.0, "seed_usd": 1e6, "initial_capital": 1e6, "wallet": {"USDT": 1e6}, "wallet_key": "", "spot_fee": 0.0, "latency_mean_bps": 0.0, "latency_jitter_bps": 0.0, "perp": free, "perps": {},
+                   "deploy_frac": 1e-3, "multiplier": 1.0, "seed_usd": 1e6, "initial_capital": 1e6, "wallet": {"USDT": 1e6}, "wallet_key": "", "spot_fee": 0.0, "latency_mean_bps": 0.0, "latency_jitter_bps": 0.0, "perp": free, "perps": {},
                    "limits": {"max_orders_per_minute": 1000, "max_notional_per_coin_usd": 1e300, "max_positions_per_strategy": 1}});
     let e = General { plain: true, ..General::new(&v, Some(x))? };
     let mut cx = account(&v, &e.name)?;

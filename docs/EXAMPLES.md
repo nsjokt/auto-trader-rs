@@ -124,13 +124,30 @@ These are backtests: past prices, no order book, no real order. They do not say 
 docker compose -f compose.demo.yml up --build
 ```
 
-`http://127.0.0.1:8000/app/` shows `directional`, `sma_trend` and `pullback` on BTC and ETH with paper money at real prices. The verdicts of the command above are on the screen **Tests**, check by check. Open one and the trades it counted are there too, on the bars it was tested on: pick a trade and the chart goes to it.
+`http://127.0.0.1:8000/app/` shows `directional`, `sma_trend`, `pullback` and the five below on BTC and ETH with paper money at real prices. The verdicts of the command above are on the screen **Tests**, check by check. Open one and the trades it counted are there too, on the bars it was tested on: pick a trade and the chart goes to it.
 
 ![A verdict on the screen Tests, opened: its trades on the chart](img/tests.png)
 
 A file strategy buys only when its own signal comes. If `sma_trend` has been above its average for weeks, it waits for the next time the price crosses it; `pullback` may wait for months. `directional` follows the same rule as `sma_trend` with an engine of its own, and judges at once at the start. `channel` is a test candidate and does not trade.
 
-What switches the two files on is [`config/demo/samples.yaml`](../config/demo/samples.yaml), nothing else.
+So that there is something to watch, five more files trade in the demo that decide every one or two hours. Each buys spot, only when it holds nothing, and sells by its own rule:
+
+| File | Rule | Bars | Buys a year, both coins |
+|---|---|---|---|
+| [`heikin_run.pine`](../strategies/heikin_run.pine) | Buy three rising averaged candles without a lower wick, sell after two falling ones | 1 hour | about 430 |
+| [`band_return.py`](../strategies/band_return.py) | Buy under the lower Bollinger band, sell at the middle line | 2 hours | about 170 |
+| [`strong_trend.pine`](../strategies/strong_trend.pine) | Buy when a strong rise begins (ADX, RSI), sell under the average of 20 | 2 hours | about 210 |
+| [`line_channel.py`](../strategies/line_channel.py) | Buy far below a straight line through the last 100 closes, sell at the line | 2 hours | about 70 |
+| [`pivot_break.pine`](../strategies/pivot_break.pine) | Buy above the last confirmed high, sell below the last confirmed low | 2 hours | about 100 |
+
+Together that is two or three buys a day on average (Binance, 2017 to 2025), some days none and some days many. **They are there to be watched, not to earn:** all five fail the verdict, and four of them lost money on Binance with a cost of 0.20% a round trip. They are simpler relatives of rules in the next section. To judge one yourself:
+
+```bash
+rust/target/release/at-lab data --fetch --venues binance,upbit --markets spot --targets BTC,ETH --tfs 1h      # several minutes
+rust/target/release/at-lab judge pivot_break --venues binance,upbit --markets spot --targets BTC+ETH --tfs 2h
+```
+
+What switches the files on is [`config/demo/samples.yaml`](../config/demo/samples.yaml), nothing else.
 
 ## Ten more rules, in Rust
 

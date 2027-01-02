@@ -1,0 +1,23 @@
+//@version=6
+// name: pivot_break
+// what: buys a close above the last high that held for five bars, sells a close below the last such low
+// market: spot
+// interval: 2h
+
+// A pivot is the highest (or lowest) bar among five on each side, so it is known only five bars later. Long only.
+strategy("Break of the last pivot", overlay = true, default_qty_type = strategy.percent_of_equity, default_qty_value = 10)
+side = input.int(5, "Bars on each side of a pivot", minval = 1)
+var float top = na
+var float bottom = na
+high_found = ta.pivothigh(high, side, side)
+low_found = ta.pivotlow(low, side, side)
+if not na(high_found)
+    top := high_found
+if not na(low_found)
+    bottom := low_found
+if close > top and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+if close < bottom
+    strategy.close("Long")
+plot(top, "Last high")
+plot(bottom, "Last low")

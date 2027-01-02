@@ -1,0 +1,20 @@
+//@version=6
+// name: heikin_run
+// what: buys a run of three rising averaged candles without a lower wick, sells after two falling ones
+// market: spot
+// interval: 1h
+
+// Heikin-Ashi: every candle is averaged with the one before it, so that a run shows more clearly. Long only.
+strategy("Heikin-Ashi run", overlay = true, default_qty_type = strategy.percent_of_equity, default_qty_value = 10)
+fall = input.float(8, "Stop (% below the entry)", minval = 0.1)
+var float o = na
+var float c = na
+o := na(o) ? (open + close) / 2 : (o + c) / 2
+c := (open + high + low + close) / 4
+full = c > o and low >= o
+run = full and full[1] and full[2] and not full[3]
+if run and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+strategy.exit("Stop", "Long", stop = strategy.position_avg_price * (1 - fall / 100))
+if c < o and c[1] < o[1]
+    strategy.close("Long")

@@ -1,0 +1,19 @@
+//@version=6
+// name: strong_trend
+// what: buys when a strong rise begins (ADX over 25, RSI over 50), sells when the close falls under its average
+// market: spot
+// interval: 2h
+
+// ADX says how strong a trend is, not where it goes; the RSI says where. Long only.
+strategy("Strong trend", overlay = true, default_qty_type = strategy.percent_of_equity, default_qty_value = 10)
+length = input.int(14, "ADX and RSI length (bars)", minval = 2)
+strong = input.float(25, "A trend is strong above")
+[plus, minus, adx] = ta.dmi(length, length)
+average = ta.sma(close, 20)
+on = adx > strong and ta.rsi(close, length) > 50 and close > average
+if on and not on[1] and strategy.position_size == 0
+    strategy.entry("Long", strategy.long)
+strategy.exit("Stop", "Long", stop = strategy.position_avg_price * 0.92)
+if close < average
+    strategy.close("Long")
+plot(average, "Average")

@@ -17,7 +17,7 @@ Where it stands today:
 | Korean stocks (KOSPI) | daily bars | not yet | not yet |
 | Another country or exchange | [one file to add](docs/DEVELOPMENT.md) | — | — |
 
-- **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, plus manual paper orders from the screen. Ten more rules in Rust are there to be tested, not traded.
+- **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, five more strategy files that trade about three times a day in the demo, plus manual paper orders from the screen. Ten more rules in Rust are there to be tested, not traded.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
 
 > Backtest and paper-trading results do not guarantee future returns. The only performance numbers in this repository are the backtests of the three samples in [docs/EXAMPLES.md](docs/EXAMPLES.md), printed by a command you can run yourself.

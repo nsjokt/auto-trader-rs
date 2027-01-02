@@ -74,7 +74,7 @@ rust/target/release/at-lab judge my_rule --venues binance,upbit --markets spot -
 rm strategies/private/my_rule.pine                                     # take out, then build again
 ```
 
-The samples are `strategies/sma_trend.pine` and `strategies/pullback.py`. The file is Pine v5 or v6 as TradingView runs it, or Python as described below, with a header: the comment lines at the top (`//` in Pine, `#` in Python), one `key: value` each, ended by the first blank line.
+The samples are `strategies/sma_trend.pine`, `strategies/pullback.py` and five busier ones ([`EXAMPLES.md`](EXAMPLES.md)). The file is Pine v5 or v6 as TradingView runs it, or Python as described below, with a header: the comment lines at the top (`//` in Pine, `#` in Python), one `key: value` each, ended by the first blank line.
 
 | Key | Value | Needed |
 |---|---|---|
@@ -156,7 +156,7 @@ What the engine does with the script:
 **Never edit a file that is switched on.** An edited file is another strategy under an old name: give it a new name and judge it again. The settlement notices the edit and runs everything anew, but the ledger keeps the trades of both.
 
 Not seen before it happens: what a script does with bars that have not come yet (a rare branch that adds or trails), and the exchange's own price step, which is guessed from the bars.
-- The public copy carries the two samples only: the check of the public export fails on any other file directly in `strategies/`.
+- The public copy carries the sample files only: the check of the public export fails on any other file directly in `strategies/`.
 
 ### A strategy in words
 
