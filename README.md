@@ -27,6 +27,8 @@ Where it stands today:
 ## From an idea in words to paper trading
 Write down when to buy and when to sell, in any language. What comes out is a script you can read, a test built to reject it, and a paper account only if it survives and you say yes.
 
+New here? [docs/GUIDE.md](docs/GUIDE.md) explains it with pictures, [docs/JUDGING.md](docs/JUDGING.md) how a rule is judged.
+
 ![A strategy from file to verdict: the rule in Pine, the command that tests it, the checks it failed, and the screen that shows what it waits for on paper](docs/img/tour.gif)
 
 | Step | What happens |
@@ -118,6 +120,8 @@ What was learned on the way, and what will not be done: [docs/ROADMAP.md](docs/R
 ## Documentation
 | Document | Read it for |
 |---|---|
+| `docs/GUIDE.md` | **Start here.** How it works in plain words, with pictures: who does what, putting in a strategy, the screens, what happens when something breaks |
+| `docs/JUDGING.md` | How a strategy is judged: every check in plain words, choosing which decide, adding one |
 | `docs/ARCHITECTURE.md` | Structure: services, crates, the path of one bar, order states |
 | `docs/PRINCIPLES.md` | Invariants, what we aim for, what we avoid |
 | `docs/DEVELOPMENT.md` | Commands, where to change what, the change procedure |

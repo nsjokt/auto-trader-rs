@@ -1,5 +1,6 @@
 # Architecture
 
+> The same in plain words: [`GUIDE.md`](GUIDE.md).
 > Written from the code (2026-12-28). If this document and the code disagree, the code is right and this document gets fixed.
 > Principles: `docs/PRINCIPLES.md` · How to change things: `docs/DEVELOPMENT.md` · Index of design documents: `docs/README.md`.
 
@@ -11,7 +12,7 @@ This public copy carries the frame and one example strategy, the trend satellite
 
 ![System — nine services and where data flows](img/system.svg)
 
-The four diagrams in this document (`docs/img/*.svg`) are plain hand-written SVG in one style: the same grid, the same cards, blue for the order path and the shared stores, amber for standby and unknown. Edit the files directly. They carry no `width`/`height` attributes on purpose — GitHub's file view otherwise shrinks only the width and leaves blank bands above and below.
+The diagrams (`docs/img/*.svg`) are plain hand-written SVG in one style: the same grid, the same cards, blue for the order path and the shared stores, amber for standby and unknown. Edit the files directly. They carry no `width`/`height` attributes on purpose — GitHub's file view otherwise shrinks only the width and leaves blank bands above and below.
 
 ## 2. Crates (`rust/`)
 

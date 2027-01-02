@@ -43,3 +43,23 @@ fn a_file_that_cannot_be_meant_is_refused() {
     for (v, why) in [(json!({"sets": {"a": good}}), "use:"), (json!({"use": "b", "sets": {"a": good}}), "no set of checks b"), (json!({"use": "a"}), "sets:"), (json!({"use": "a", "sets": {"a": good}, "usee": 1}), "unknown key usee"), (json!({"use": "../a", "sets": {"../a": good}}), "letters, digits"), (json!(3), "not a table")] { let e = read(&v).unwrap_err(); assert!(e.contains(why), "{v}: {e}") }
     assert!(plans(Path::new("/no/such/folder")).is_err(), "no file is no empty set");
 }
+
+/// docs/JUDGING.md is what a reader believes: it names every check, no other, and says of each whether it decides in the set in use, and with which limit.
+#[test]
+fn the_page_on_judging_has_every_check() {
+    let page = std::fs::read_to_string(root().join("docs/JUDGING.md")).unwrap();
+    let plans = at_lab::checks::plans(root()).unwrap();
+    let used = plans.pick(None).unwrap();
+    let said: Vec<(String, String)> = page.lines().filter_map(|l| { let c: Vec<&str> = l.strip_prefix("| `")?.trim_end_matches('|').split(" | ").map(str::trim).collect(); (c.len() == 4).then(|| (c[0].trim_end_matches('`').into(), c[3].into())) }).collect();
+    let table = at_lab::checks::table(&plans);
+    let mut want: Vec<(String, String)> = CHECKS.iter().chain([&CLOSED]).map(|c| {
+        let always = table.lines().find(|l| l.starts_with(&format!("{:<44}", c.name))).unwrap()[44..].starts_with("always");
+        let word = if always { "always" } else if used.counts(c) { "yes" } else { "reading" };
+        let limit = used.limit(c);
+        (c.name.to_string(), if used.counts(c) && limit.is_finite() { format!("{word}, {limit:.2}") } else { word.into() })
+    }).collect();
+    let mut said = said;
+    said.sort();
+    want.sort();
+    assert_eq!(said, want);
+}

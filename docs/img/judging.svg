@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 690" role="img" aria-label="How a rule is judged: five groups of questions, then the closed year, then one of four answers">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12.5px;fill:#8b949e}
+.l{font-size:12px;fill:#8b949e}.n{font-size:13px;font-weight:600;fill:#58a6ff}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="690" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">How a rule is judged</text>
+<text class="hs" x="40" y="66">Five groups of questions, then one year of prices that nobody has looked at.</text>
+<rect class="card" x="40" y="96" width="880" height="54" rx="8"/>
+<text class="t" x="54" y="120">The rule and old prices</text>
+<text class="s" x="54" y="140">Everything up to one year before today. Fees and a worse price than the one on the chart are always in.</text>
+<path d="M330 150 L330 180" stroke="#58a6ff"/>
+<polygon points="330 180 326 172 334 172" fill="#58a6ff"/>
+<rect class="store" x="40" y="180" width="600" height="52" rx="8"/>
+<text class="n" x="54" y="204">1</text>
+<text class="t" x="74" y="204">Is the test itself honest?</text>
+<text class="s" x="54" y="224">No look into the future, enough trades, the same result twice, no kind fills.</text>
+<path d="M330 232 L330 246" stroke="#58a6ff"/>
+<polygon points="330 246 326 238 334 238" fill="#58a6ff"/>
+<path d="M640 206 L700 206" stroke="#f85149"/>
+<polygon points="700 206 692 202 692 210" fill="#f85149"/>
+<rect class="store" x="40" y="246" width="600" height="52" rx="8"/>
+<text class="n" x="54" y="270">2</text>
+<text class="t" x="74" y="270">Does it survive real life?</text>
+<text class="s" x="54" y="290">Higher costs, one bar late, coins that vanished.</text>
+<path d="M330 298 L330 312" stroke="#58a6ff"/>
+<polygon points="330 312 326 304 334 304" fill="#58a6ff"/>
+<path d="M640 272 L700 272" stroke="#f85149"/>
+<polygon points="700 272 692 268 692 276" fill="#f85149"/>
+<rect class="store" x="40" y="312" width="600" height="52" rx="8"/>
+<text class="n" x="54" y="336">3</text>
+<text class="t" x="74" y="336">Does it still work, and elsewhere too?</text>
+<text class="s" x="54" y="356">The last two years, the last year, other exchanges.</text>
+<path d="M330 364 L330 378" stroke="#58a6ff"/>
+<polygon points="330 378 326 370 334 370" fill="#58a6ff"/>
+<path d="M640 338 L700 338" stroke="#f85149"/>
+<polygon points="700 338 692 334 692 342" fill="#f85149"/>
+<rect class="store" x="40" y="378" width="600" height="52" rx="8"/>
+<text class="n" x="54" y="402">4</text>
+<text class="t" x="74" y="402">Was it luck?</text>
+<text class="s" x="54" y="422">Without its best trades, without its best year, against the luckiest of all tries.</text>
+<path d="M330 430 L330 444" stroke="#58a6ff"/>
+<polygon points="330 444 326 436 334 436" fill="#58a6ff"/>
+<path d="M640 404 L700 404" stroke="#f85149"/>
+<polygon points="700 404 692 400 692 408" fill="#f85149"/>
+<rect class="store" x="40" y="444" width="600" height="52" rx="8"/>
+<text class="n" x="54" y="468">5</text>
+<text class="t" x="74" y="468">Does it add anything?</text>
+<text class="s" x="54" y="488">Not the same bet as a strategy that already runs.</text>
+<path d="M640 470 L700 470" stroke="#f85149"/>
+<polygon points="700 470 692 466 692 474" fill="#f85149"/>
+<rect class="bad" x="700" y="180" width="220" height="316" rx="8"/>
+<text class="t" x="714" y="204">fail</text>
+<text class="s" x="714" y="224">One &quot;no&quot; is enough.</text>
+<text class="s" x="714" y="242"></text>
+<text class="s" x="714" y="260">All questions are still asked,</text>
+<text class="s" x="714" y="278">so you see every weak spot</text>
+<text class="s" x="714" y="296">and not only the first.</text>
+<text class="s" x="714" y="314"></text>
+<text class="s" x="714" y="332">The closed year stays closed.</text>
+<path d="M330 496 L330 522" stroke="#58a6ff"/>
+<polygon points="330 522 326 514 334 514" fill="#58a6ff"/>
+<rect class="warn" x="40" y="522" width="600" height="54" rx="8"/>
+<text class="t" x="54" y="546">The closed year</text>
+<text class="s" x="54" y="566">Opened once for an idea, only when nothing above failed or stayed unknown. No second try.</text>
+<path d="M640 549 L700 549" stroke="#f85149"/>
+<polygon points="700 549 692 545 692 553" fill="#f85149"/>
+<rect class="bad" x="700" y="522" width="220" height="54" rx="8"/>
+<text class="t" x="714" y="546">fail</text>
+<text class="s" x="714" y="566">It did not last.</text>
+<path d="M180 576 L180 602" stroke="#58a6ff"/>
+<polygon points="180 602 176 594 184 594" fill="#58a6ff"/>
+<path d="M480 576 L480 602" stroke="#58a6ff"/>
+<polygon points="480 602 476 594 484 594" fill="#58a6ff"/>
+<rect class="good" x="40" y="602" width="280" height="64" rx="8"/>
+<text class="t" x="54" y="626">pass</text>
+<text class="s" x="54" y="646">Not refuted. Now you decide.</text>
+<rect class="warn" x="340" y="602" width="280" height="64" rx="8"/>
+<text class="t" x="354" y="626">caution</text>
+<text class="s" x="354" y="646">Lives off few trades. You look.</text>
+<rect class="ext" x="640" y="602" width="280" height="64" rx="8"/>
+<text class="t" x="654" y="626">unknown</text>
+<text class="s" x="654" y="646">Not measured. That is never a pass.</text>
+</svg>

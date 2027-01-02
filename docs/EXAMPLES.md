@@ -112,7 +112,7 @@ The period is 2017 to the end of 2025. In words: `sma_trend` earned about as muc
 - **pass, fail in front of a line** means little: at least 20 trades and a return above zero, also when every entry comes one bar late.
 - **The last line, `verdict`, is the one that counts.** `fail` names the checks that failed, `unknown` what could not be measured (no paper trades to compare with; the last year is not opened for a strategy that failed), `caution` a weak spot.
 
-Good-looking returns and a failed verdict are no contradiction. Both coins rose a great deal in these years, and almost any rule that was often in the market earned something. The verdict asks whether the rule did it: is it better than the luckiest of many useless rules, does it hold without its best year and its best trades, did it still earn in the last year. Expect your own ideas to fail here too. The checks one by one: [`DEVELOPMENT.md`](DEVELOPMENT.md), section 3.
+Good-looking returns and a failed verdict are no contradiction. Both coins rose a great deal in these years, and almost any rule that was often in the market earned something. The verdict asks whether the rule did it: is it better than the luckiest of many useless rules, does it hold without its best year and its best trades, did it still earn in the last year. Expect your own ideas to fail here too. The checks one by one: [`JUDGING.md`](JUDGING.md).
 
 **The last year is closed.** All numbers end one year before today. That year is opened once, by the verdict, when everything else has passed.
 

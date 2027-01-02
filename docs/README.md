@@ -5,6 +5,8 @@
 
 | Document | Read it for |
 |---|---|
+| [`GUIDE.md`](GUIDE.md) | For everybody: how it works in plain words with pictures, putting in a strategy, the screens, what happens when something breaks |
+| [`JUDGING.md`](JUDGING.md) | How a strategy is judged: every check in plain words, choosing which decide, adding one |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Structure: services, crates, the path of one bar, order states, where data lives |
 | [`PRINCIPLES.md`](PRINCIPLES.md) | Invariants, what we aim for, what we avoid — each with its reason and its enforcement |
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | Commands, where to change what, the change procedure, documentation rules, traps |

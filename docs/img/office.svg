@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 760" role="img" aria-label="Who does what: a price collector fills the price shelf, a trader decides and writes every order into the book, a stand-in watches, and screens show it">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12.5px;fill:#8b949e}
+.l{font-size:12px;fill:#8b949e}.n{font-size:13px;font-weight:600;fill:#58a6ff}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="760" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">Who does what</text>
+<text class="hs" x="40" y="66">Think of a small office. Each box is a program of its own, so one can stop and the others go on.</text>
+<rect class="ext" x="40" y="96" width="880" height="54" rx="8"/>
+<text class="t" x="54" y="120">The markets, outside</text>
+<text class="s" x="54" y="140">Binance, OKX, Upbit, stock exchanges. Only public prices are read. No order ever goes out.</text>
+<rect class="card" x="40" y="196" width="250" height="98" rx="8"/>
+<text class="t" x="54" y="220">Price collector</text>
+<text class="s" x="54" y="240">marketdata</text>
+<text class="s" x="54" y="258">Fetches new prices, throws out</text>
+<text class="s" x="54" y="276">broken ones, keeps the rest.</text>
+<path d="M165 150 L165 196" stroke="#58a6ff"/>
+<polygon points="165 196 161 188 169 188" fill="#58a6ff"/>
+<rect class="store" x="350" y="196" width="570" height="98" rx="8"/>
+<text class="t" x="364" y="220">Price shelf</text>
+<text class="s" x="364" y="240">Files with every price ever checked. A finished bar is never changed.</text>
+<text class="s" x="364" y="258">Tests and trading read from the same shelf. That is why a test</text>
+<text class="s" x="364" y="276">can say what trading would have done.</text>
+<path d="M290 245 L350 245" stroke="#58a6ff"/>
+<polygon points="350 245 342 241 342 249" fill="#58a6ff"/>
+<rect class="good" x="350" y="350" width="270" height="116" rx="8"/>
+<text class="t" x="364" y="374">Trader</text>
+<text class="s" x="364" y="394">rustbot</text>
+<text class="s" x="364" y="412">At each bar end: buy, sell, or wait?</text>
+<text class="s" x="364" y="430">In between: has a stop been hit?</text>
+<text class="s" x="364" y="448">Holds the pretend money.</text>
+<rect class="warn" x="650" y="350" width="270" height="116" rx="8"/>
+<text class="t" x="664" y="374">Stand-in</text>
+<text class="s" x="664" y="394">rustguard</text>
+<text class="s" x="664" y="412">Watches the trader. If it goes</text>
+<text class="s" x="664" y="430">silent, takes its chair, sells what</text>
+<text class="s" x="664" y="448">must be sold, buys nothing new.</text>
+<path d="M485 294 L485 350" stroke="#58a6ff"/>
+<polygon points="485 350 481 342 489 342" fill="#58a6ff"/>
+<path d="M785 294 L785 350" stroke="#8b949e"/>
+<polygon points="785 350 781 342 789 342" fill="#8b949e"/>
+<rect class="card" x="40" y="350" width="250" height="116" rx="8"/>
+<text class="t" x="54" y="374">Your settings</text>
+<text class="s" x="54" y="394">config.yaml</text>
+<text class="s" x="54" y="412">Which strategies run, on which</text>
+<text class="s" x="54" y="430">coins, with what share</text>
+<text class="s" x="54" y="448">of the money.</text>
+<path d="M290 408 L350 408" stroke="#8b949e"/>
+<polygon points="350 408 342 404 342 412" fill="#8b949e"/>
+<rect class="store" x="40" y="522" width="880" height="72" rx="8"/>
+<text class="t" x="54" y="546">The book</text>
+<text class="s" x="54" y="566">the ledger</text>
+<text class="s" x="54" y="584">Every order is written down before it is sent, every trade and the purse after it. After a restart everybody reads on from here.</text>
+<path d="M485 466 L485 522" stroke="#58a6ff"/>
+<polygon points="485 522 481 514 489 514" fill="#58a6ff"/>
+<path d="M785 466 L785 522" stroke="#8b949e"/>
+<polygon points="785 522 781 514 789 514" fill="#8b949e"/>
+<rect class="card" x="40" y="650" width="205" height="80" rx="8"/>
+<text class="t" x="54" y="674">Screens</text>
+<text class="s" x="54" y="694">dashboard</text>
+<text class="s" x="54" y="712">What you see in the browser</text>
+<rect class="card" x="265" y="650" width="205" height="80" rx="8"/>
+<text class="t" x="279" y="674">Front desk</text>
+<text class="s" x="279" y="694">rustdesk</text>
+<text class="s" x="279" y="712">Alerts, account, heartbeat</text>
+<rect class="card" x="490" y="650" width="205" height="80" rx="8"/>
+<text class="t" x="504" y="674">Calendar</text>
+<text class="s" x="504" y="694">scheduler</text>
+<text class="s" x="504" y="712">Reports, backup, checks</text>
+<rect class="card" x="715" y="650" width="205" height="80" rx="8"/>
+<text class="t" x="729" y="674">Messenger</text>
+<text class="s" x="729" y="694">messenger</text>
+<text class="s" x="729" y="712">Alerts on your phone</text>
+<path d="M142 594 L142 650" stroke="#58a6ff"/>
+<polygon points="142 650 138 642 146 642" fill="#58a6ff"/>
+<path d="M367 594 L367 650" stroke="#8b949e"/>
+<polygon points="367 650 363 642 371 642" fill="#8b949e"/>
+<path d="M592 594 L592 650" stroke="#8b949e"/>
+<polygon points="592 650 588 642 596 642" fill="#8b949e"/>
+<path d="M817 594 L817 650" stroke="#8b949e"/>
+<polygon points="817 650 813 642 821 642" fill="#8b949e"/>
+</svg>

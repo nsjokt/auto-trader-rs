@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 412" role="img" aria-label="The way of an idea in five steps: write the rule, the program reads it, it is tested on the past, you decide, it trades with paper money">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12.5px;fill:#8b949e}
+.l{font-size:12px;fill:#8b949e}.n{font-size:13px;font-weight:600;fill:#58a6ff}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="412" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">The way of an idea</text>
+<text class="hs" x="40" y="66">Five steps. The program does four of them, one is yours.</text>
+<rect class="card" x="40" y="100" width="160" height="128" rx="8"/>
+<text class="n" x="54" y="124">1</text>
+<text class="t" x="74" y="124">Write</text>
+<text class="s" x="54" y="144">When to buy, when to</text>
+<text class="s" x="54" y="162">sell. In words, Pine,</text>
+<text class="s" x="54" y="180">Python or Rust.</text>
+<path d="M200 164.0 L220 164.0" stroke="#58a6ff"/>
+<polygon points="220 164.0 212 160.0 212 168.0" fill="#58a6ff"/>
+<rect class="card" x="220" y="100" width="160" height="128" rx="8"/>
+<text class="n" x="234" y="124">2</text>
+<text class="t" x="254" y="124">Read</text>
+<text class="s" x="234" y="144">The program turns it</text>
+<text class="s" x="234" y="162">into its own code, or</text>
+<text class="s" x="234" y="180">says what it cannot</text>
+<text class="s" x="234" y="198">follow.</text>
+<path d="M380 164.0 L400 164.0" stroke="#58a6ff"/>
+<polygon points="400 164.0 392 160.0 392 168.0" fill="#58a6ff"/>
+<rect class="store" x="400" y="100" width="160" height="128" rx="8"/>
+<text class="n" x="414" y="124">3</text>
+<text class="t" x="434" y="124">Test</text>
+<text class="s" x="414" y="144">Old prices, real costs,</text>
+<text class="s" x="414" y="162">and questions meant</text>
+<text class="s" x="414" y="180">to prove it wrong.</text>
+<path d="M560 164.0 L580 164.0" stroke="#58a6ff"/>
+<polygon points="580 164.0 572 160.0 572 168.0" fill="#58a6ff"/>
+<rect class="warn" x="580" y="100" width="160" height="128" rx="8"/>
+<text class="n" x="594" y="124">4</text>
+<text class="t" x="614" y="124">Decide</text>
+<text class="s" x="594" y="144">You read the result.</text>
+<text class="s" x="594" y="162">Nothing starts by</text>
+<text class="s" x="594" y="180">itself.</text>
+<path d="M740 164.0 L760 164.0" stroke="#58a6ff"/>
+<polygon points="760 164.0 752 160.0 752 168.0" fill="#58a6ff"/>
+<rect class="good" x="760" y="100" width="160" height="128" rx="8"/>
+<text class="n" x="774" y="124">5</text>
+<text class="t" x="794" y="124">Trade on paper</text>
+<text class="s" x="774" y="144">Real prices, pretend</text>
+<text class="s" x="774" y="162">money, the same code</text>
+<text class="s" x="774" y="180">that was tested.</text>
+<rect class="bad" x="310" y="290" width="340" height="92" rx="8"/>
+<text class="t" x="324" y="314">Most ideas end here</text>
+<text class="s" x="324" y="334">That is the good news: it cost nothing.</text>
+<text class="s" x="324" y="352">Change the idea, not the numbers, and try again.</text>
+<path d="M480 228 L480 290" stroke="#f85149"/>
+<polygon points="480 290 476 282 484 282" fill="#f85149"/>
+<text class="l" x="490" y="264">the test says no</text>
+<path d="M310 336 L120 336 L120 228" stroke="#8b949e"/>
+<polygon points="120 228 116 236 124 236" fill="#8b949e"/>
+<text class="l" x="130" y="326">a new idea</text>
+<rect class="card" x="720" y="290" width="200" height="92" rx="8"/>
+<text class="t" x="734" y="314">From then on</text>
+<text class="s" x="734" y="334">Its trades are compared</text>
+<text class="s" x="734" y="352">with the test.</text>
+<path d="M840 228 L840 290" stroke="#58a6ff"/>
+<polygon points="840 290 836 282 844 282" fill="#58a6ff"/>
+</svg>

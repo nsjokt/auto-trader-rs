@@ -125,7 +125,9 @@ fn same_bar(a: &Row, b: &Row, tick: f64) -> bool {
 #[derive(Clone)]
 pub struct Store { pub root: PathBuf }
 /// The only hand that writes to the store — it exists only while the lock is held. When the process dies the OS releases the lock (a leftover .writer.lock file is not a lock).
-pub struct Writer { store: Store, _lock: std::fs::File }
+pub struct Writer { store: Store, lock: std::fs::File }
+/// Freed by hand: closing the file is not enough while a program just started by another thread still has its copy of it.
+impl Drop for Writer { fn drop(&mut self) { if let Err(e) = self.lock.unlock() { eprintln!("could not free the lock of the store {} (freed when the file is closed): {e}", self.store.root.display()) } } }
 impl std::ops::Deref for Writer { type Target = Store; fn deref(&self) -> &Store { &self.store } }
 
 impl Store {
@@ -134,7 +136,7 @@ impl Store {
         let p = self.root.join(".writer.lock");
         let f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| at(&p)(&e))?;
         f.try_lock().map_err(|e| format!("another process is writing to the store: {} ({e})", self.root.display()))?;      // flock — the same lock as Python's fcntl.flock
-        Ok(Writer { store: self.clone(), _lock: f })
+        Ok(Writer { store: self.clone(), lock: f })
     }
 
     fn path(&self, s: &Series, rel: &str) -> PathBuf { self.root.join(&s.key).join(rel) }
