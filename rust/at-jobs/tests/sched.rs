@@ -1,15 +1,12 @@
 //! The job runner: reading the timetable in Korean time, overlaps, missed turns, time limits, records and failure alerts.
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_jobs::sched::{hits, when, Job, Sched, When, JOBS};
 use at_runtime::replay::parse_iso;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-fn dir(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_sched_{n}_{}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 /// Korean time → epoch s
 fn kst(s: &str) -> f64 { (parse_iso(&format!("{s}:00")).unwrap() / 1_000_000 - 9 * 3600) as f64 }
 fn on(w: &str, at: &str) -> bool { let When::Cron(c) = when(w).unwrap() else { panic!() }; hits(&c, kst(at) as i64 / 60) }

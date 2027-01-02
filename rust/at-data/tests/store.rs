@@ -1,4 +1,8 @@
 //! Writing to the store — only adding, gate, locking, merging, and what follows a death in mid-write or a full disk.
+#[path = "../../testkit/table.rs"]
+mod table;
+#[path = "../../testkit/temp.rs"]
+mod temp;
 use at_data::store::*;
 use at_runtime::store::BarStore;
 use std::path::{Path, PathBuf};
@@ -7,11 +11,8 @@ const H: i64 = 3_600_000;
 const D: i64 = 24 * H;
 const NOW: i64 = 4_000_000_000_000;
 
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_data_{name}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    d
-}
+/// Not made yet: the store makes its folder itself.
+fn dir(name: &str) -> PathBuf { temp::dir(name).join("store") }
 fn ser() -> Series { Series::new("binance", "spot", "BTC", "1h").unwrap() }
 fn row(t: i64, close: f64) -> Row { Row { open_time: t, open: close, high: close + 1.0, low: close - 1.0, close, base_vol: 1.0, quote_vol: None, source: "rest".into(), ingested_at: t + H, gate_version: 1, flag: 0 } }
 fn rows(ts: &[i64]) -> Vec<Row> { ts.iter().map(|t| row(*t, 100.0)).collect() }
@@ -323,9 +324,7 @@ fn files_look_like_the_ones_the_bot_already_reads() {
     for (vol, ok) in [(&x, true), (&n, false)] {
         let b = RecordBatch::try_from_iter_with_nullable([("open_time", &i), ("open", &x), ("high", &x), ("low", &x), ("close", &x), ("base_vol", vol), ("quote_vol", &n), ("source", &s), ("ingested_at", &i), ("gate_version", &g), ("flag", &u)].map(|(k, a)| (k, a.clone(), true))).unwrap();
         let p = d.join("null.parquet");
-        let mut w = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(&p).unwrap(), b.schema(), None).unwrap();
-        w.write(&b).unwrap();
-        w.close().unwrap();
+        table::save(&p, &b);
         assert_eq!(read_file(&p).is_ok(), ok);
     }
     let b = BarStore::open(&d, "binance", "spot", "BTC", "1h").unwrap().after(-1, NOW);

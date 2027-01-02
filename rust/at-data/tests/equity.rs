@@ -1,4 +1,7 @@
 //! Yahoo's answer → engine files and store. The answer is a real one (XLK, received 2026-12-26), shortened and edited by hand.
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_data::equity::*;
 use at_data::store::{Series, Store};
 use at_data::venue::{us as cal, Place};
@@ -6,12 +9,6 @@ use at_runtime::data::{read_dividends, read_open_close};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_data_eq_{name}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 fn open(m: i64, d: i64) -> i64 { cal::session(cal::day(2026, m, d)).unwrap().0 }
 fn after(m: i64, d: i64) -> i64 { cal::session(cal::day(2026, m, d)).unwrap().1 + cal::CLOSE_DELAY_MS }
 /// The market's source reads its own answer.

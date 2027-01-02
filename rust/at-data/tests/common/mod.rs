@@ -1,5 +1,7 @@
 //! A fake exchange and a fake clock. One clock per thread — the tests do the jobs one after another on the spot.
 #![allow(dead_code)]
+#[path = "../../../testkit/temp.rs"]
+mod temp;
 use at_data::{collect::{Cfg, Key, Svc}, door::{Door, Raw}, store::{Row, Series, Store}, venue};
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -16,11 +18,8 @@ pub fn now() -> i64 { NOW.get() }
 pub fn at(t: i64) { NOW.set(t) }
 
 pub fn dir(name: &str) -> PathBuf {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let d = std::env::temp_dir().join(format!("at_collect_{name}_{}_{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    static N: AtomicUsize = AtomicUsize::new(0);      // a test may start several worlds
+    temp::dir(&format!("{name}_{}", N.fetch_add(1, Ordering::Relaxed)))
 }
 pub fn key(id: &str, tf: &str) -> Key { (id.into(), tf.into()) }
 pub fn arg<'a>(u: &'a str, k: &str) -> Option<&'a str> { u.split(['?', '&']).find_map(|a| a.strip_prefix(k)?.strip_prefix('=')) }

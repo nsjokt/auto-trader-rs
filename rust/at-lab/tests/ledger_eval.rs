@@ -1,5 +1,8 @@
 //! Ledger verdicts (M104.5) — compared with the numbers the old Python evaluator gave for the same made-up ledgers (tests/data/ledger_eval_gold.json, made on 12-27 from the archive branch archive/python-20261226).
 //! For comparing real ledgers there is the ignored test at the very bottom (only the caller reads the values).
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_data::venue::us as cal;
 use at_jobs::ledger::book::{bar_j, lines, tail_hash, Txn};
 use at_jobs::ledger::collect::COINS;
@@ -15,12 +18,6 @@ use std::process::Command;
 const M: i64 = 60_000;
 const H4: i64 = 240 * M;
 const T0: i64 = 1_798_300_920_000;      // 2026-12-26T16:02 UTC, first cycle of the new clock
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_eval_{name}_{}", std::process::id()));
-    if d.exists() { std::fs::remove_dir_all(&d).unwrap() }
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 // ── made-up data: the same formulas as on the Python side ──
 fn tri(m: i64, p: i64) -> f64 { (m % (2 * p) - p).abs() as f64 / p as f64 }

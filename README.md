@@ -17,7 +17,7 @@ Where it stands today:
 | Korean stocks (KOSPI) | daily bars | not yet | not yet |
 | Another country or exchange | [one file to add](docs/DEVELOPMENT.md) | — | — |
 
-- **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, plus manual paper orders from the screen.
+- **Basic strategies only.** This repository carries the frame, one strategy with an engine of its own (`directional`: hold spot while the close is above a moving average) and three samples, in Pine, Python and Rust, plus manual paper orders from the screen. Ten more rules in Rust are there to be tested, not traded.
 - **The other strategies are not published.** The operating copy adds them through the same registration table (`rust/at-engines/src/registry.rs`); their code, config, documents and results stay private.
 
 > Backtest and paper-trading results do not guarantee future returns. The only performance numbers in this repository are the backtests of the three samples in [docs/EXAMPLES.md](docs/EXAMPLES.md), printed by a command you can run yourself.
@@ -70,7 +70,7 @@ Then open `http://127.0.0.1:8000/app/`. The first build takes a few minutes. It 
 ```bash
 docker compose -f compose.demo.yml run --rm samples
 ```
-Three strategies, written in Pine, Python and Rust, over the whole history of BTC and ETH on two exchanges, costs included. It prints the return of a year, the deepest fall and what just holding the coin gave, then the verdict of a test that is built to reject. The first time it builds for some minutes, then it takes two or three. The code, the output and how to read it: **[docs/EXAMPLES.md](docs/EXAMPLES.md)**.
+Three strategies, written in Pine, Python and Rust, over the whole history of BTC and ETH on two exchanges, costs included. It prints the return of a year, the deepest fall and what just holding the coin gave, then the verdict of a test that is built to reject. The first time it builds for some minutes, then it takes two or three. The code, the output and how to read it: **[docs/EXAMPLES.md](docs/EXAMPLES.md)**. Ten more rules in Rust are listed there too, from bands to the calendar; none of them passes the test.
 
 ## Working on it
 Needed: Docker, Rust (rustup), Node 22.
@@ -121,7 +121,7 @@ What was learned on the way, and what will not be done: [docs/ROADMAP.md](docs/R
 | `docs/ARCHITECTURE.md` | Structure: services, crates, the path of one bar, order states |
 | `docs/PRINCIPLES.md` | Invariants, what we aim for, what we avoid |
 | `docs/DEVELOPMENT.md` | Commands, where to change what, the change procedure |
-| `docs/EXAMPLES.md` | Three small strategies from the file to the returns |
+| `docs/EXAMPLES.md` | Three small strategies from the file to the returns, and ten more rules in Rust |
 | `docs/ROADMAP.md` | Where this came from, what we learned, what comes next |
 | `docs/README.md` | Documentation index |
 

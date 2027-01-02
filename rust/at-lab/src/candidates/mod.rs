@@ -4,8 +4,21 @@ use crate::data::Bars;
 use crate::sim::{Rules, Signals};
 
 /// Public candidates; `all()` lists the private ones (private/, M107.2) first, then these.
-pub static ALL: &[&Candidate] = &[&channel::IT];
+pub static ALL: &[&Candidate] = &[
+    &channel::IT, &mr_bands::IT, &heikin::IT, &adx_rules::IT, &regression_channel::IT, &dip_to_average::IT, &pivot_lines::IT, &volume_divergence::IT, &funding_jump::IT, &calendar_days::IT, &deep_dip::IT,
+];
+mod adx_rules;
+mod calendar_days;
 mod channel;
+mod deep_dip;
+mod dip_to_average;
+mod funding_jump;
+mod heikin;
+mod mr_bands;
+mod pivot_lines;
+mod regression_channel;
+mod volume_divergence;
+pub(crate) mod kit;
 #[cfg(private)]
 pub(crate) mod private;
 #[cfg(private)]

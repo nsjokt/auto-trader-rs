@@ -65,7 +65,7 @@ fn candidates_only_make_signals() {
     let wide = root().join("rust/at-lab/src/wide/private");      // rules that see thirty coins at once (M112)
     if wide.is_dir() { dirs.push(wide) }
     while let Some(d) = dirs.pop() { for p in fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) { if p.is_dir() { dirs.push(p) } else if !p.ends_with("mod.rs") { l.push((p.file_name().unwrap().to_string_lossy().into(), fs::read_to_string(&p).unwrap())) } } }
-    assert!(l.len() >= if root().join("rust/at-lab/src/candidates/private").is_dir() { 3 } else { 0 }, "no candidate file found {}", l.len());      // the public copy ships no candidate; the self-check below still bites
+    assert!(l.len() >= if root().join("rust/at-lab/src/candidates/private").is_dir() { 3 } else { 0 }, "no candidate file found {}", l.len());      // the self-check below bites without any
     let bad = |n: &str, t: &str| -> Vec<String> { ["std::fs", "File::", "at_runtime", "at_engines", "at_ops", "load(", "simulate(", "cost", "Trade", "USDT"].iter().filter(|w| t.lines().any(|l| l.split("//").next().unwrap().contains(*w))).map(|w| format!("{n}: {w}")).collect() };
     assert_eq!(bad("x", "let a = load(p); // cost"), ["x: load("]);
     let found: Vec<String> = l.iter().flat_map(|(n, t)| bad(n, t)).collect();

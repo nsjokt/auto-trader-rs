@@ -132,6 +132,33 @@ A file strategy buys only when its own signal comes. If `sma_trend` has been abo
 
 What switches the two files on is [`config/demo/samples.yaml`](../config/demo/samples.yaml), nothing else.
 
+## Ten more rules, in Rust
+
+More kinds of rules, to show what a candidate file can say: bands, averaged bars, trend strength, straight lines, pivots, volume, funding, the calendar. **None of them is worth trading.** On BTC and ETH every set that fits coins fails the verdict (January 2, 2027); some earned a little while the coins rose, less than holding them or by luck. Nothing was tuned to change that.
+
+| Name | Rule | Market and bars |
+|---|---|---|
+| [`mr_bands`](../rust/at-lab/src/candidates/mr_bands.rs) | Buy under a Bollinger, Keltner or Donchian band, sell at its middle | any, 1 day or 2 hours |
+| [`heikin`](../rust/at-lab/src/candidates/heikin.rs) | Three Heikin-Ashi bars in a row without a wick, in the direction of the four-hour one | any, 1 hour |
+| [`adx_rules`](../rust/at-lab/src/candidates/adx_rules.rs) | Go with a trend when ADX gets strong, or fade a far close while there is none | any, 1 day or 2 hours |
+| [`regression_channel`](../rust/at-lab/src/candidates/regression_channel.rs) | Fade the edge of a straight line through the last 100 closes | any, 2 or 4 hours |
+| [`dip_to_average`](../rust/at-lab/src/candidates/dip_to_average.rs) | Buy a dip to the average of 60 inside a rise | any, 1 day |
+| [`pivot_lines`](../rust/at-lab/src/candidates/pivot_lines.rs) | Breaks of, or bounces from, lines through confirmed highs and lows | any, 2 hours |
+| [`volume_divergence`](../rust/at-lab/src/candidates/volume_divergence.rs) | Buy the third new high on less volume | any, 1 day |
+| [`funding_jump`](../rust/at-lab/src/candidates/funding_jump.rs) | Go with a funding rate that jumped by half | perpetual futures, 8 hours |
+| [`calendar_days`](../rust/at-lab/src/candidates/calendar_days.rs) | Hold on certain days: turn of the month, January, before a holiday, expiries | coins, US or Korean stocks by set, 1 day or 1 hour |
+| [`deep_dip`](../rust/at-lab/src/candidates/deep_dip.rs) | Buy a fall of three deviations on heavy volume, sell at the average | any, 1 day |
+
+Run one like `channel`, from the repository folder:
+
+```bash
+rust/target/release/at-lab data --fetch --venues binance --markets spot --targets BTC,ETH --tfs 1d
+rust/target/release/at-lab mr_bands --venues binance --markets spot --targets BTC,ETH --tfs 1d
+rust/target/release/at-lab judge mr_bands --sets 1d_donch --venues binance --markets spot --targets BTC+ETH --tfs 1d
+```
+
+They are for testing only and cannot be switched on for paper trading. A set of `calendar_days` that follows a stock market refuses the bars of a coin, and says so.
+
 ## Make your own
 
 1. Copy `strategies/sma_trend.pine` or `strategies/pullback.py` to `strategies/private/my_rule.pine` (or `.py`; make the folder first), change `name:` in the first lines and then the rule.

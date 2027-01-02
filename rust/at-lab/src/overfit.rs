@@ -90,7 +90,8 @@ pub fn edge(c: &Candidate, set: &Set, tf: &str, syms: &[(String, Sym)], cost: f6
     };
     let own = days(set)?;
     // Sets are compared only where they were measured on the same bars
-    let others = c.sets.iter().filter(|s| (s.tf.is_empty() || s.tf == tf) && s.rules.path == set.rules.path).map(days).collect::<Res<Vec<_>>>()?;
+    let refused = |s: &Set| syms.iter().any(|x| !(c.signal)(&x.1.sig, &s.p).stop.is_empty());      // the calendar of a stock market on a coin: never measured on these bars
+    let others = c.sets.iter().filter(|s| (s.tf.is_empty() || s.tf == tf) && s.rules.path == set.rules.path && !refused(s)).map(days).collect::<Res<Vec<_>>>()?;
     // Half the useless rules that only buy looked '95% sure' while the market rose (M110.1): what just holding gave, for the share of it the rule carries, is no skill
     let held: Vec<Vec<f64>> = syms.iter().map(|(_, y)| moves(&y.sig.t.iter().zip(&y.sig.c).map(|x| (x.0 + y.sig.tf - 1.0, *x.1)).collect::<Vec<_>>())).collect();
     let market: Vec<f64> = (0..own.len()).map(|i| held.iter().map(|h| h[i]).sum::<f64>() / held.len() as f64).collect();

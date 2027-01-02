@@ -40,7 +40,7 @@ Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops ship
 
 | Task | Where | Also required |
 |---|---|---|
-| Try a new strategy idea in Rust | A candidate file in `rust/at-lab/src/candidates/` (signals only; sample: `channel.rs`) and its line in `mod.rs` | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
+| Try a new strategy idea in Rust | A candidate file in `rust/at-lab/src/candidates/` (signals only; samples: `channel.rs` and ten more, see [`EXAMPLES.md`](EXAMPLES.md)) and its two lines in `mod.rs` | Measure with costs via `at-lab`, verdict via `at-lab judge`. Write the pre-registration first |
 | Put in or take out a strategy as a file | `strategies/<name>.pine` or `strategies/<name>.py`, see below. Three samples with their results: [`EXAMPLES.md`](EXAMPLES.md) | `at-lab plugins`, then the same verdict path as any candidate |
 | Put in a strategy written in words | `strategies/<name>.idea.md` (the model writes the Pine file) or `strategies/<name>.llm.md` (the model judges by the text), see below | `at-lab write`, `at-lab plugins` |
 | Try someone else's Pine script without committing it | `at-lab import` | Same verdict path as any candidate |

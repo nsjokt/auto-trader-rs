@@ -1,4 +1,7 @@
 //! The LLM judgement ledgers — compared to the character with the answers of the old Python code (tests/data/ledger_gold.json, made on 12-26 with scripts/live_judge*). Recalculating the whole operating record = the ignored test at the bottom.
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_jobs::ledger::book::{self, broken, lines, settle, Bar, Pos, Txn};
 use at_jobs::ledger::js::{self, repr, round, J};
 use at_jobs::ledger::{collect, judge, llm, run_cycle, social, us, watch, xml, World};
@@ -8,12 +11,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 fn gold() -> J { js::parse(include_str!("data/ledger_gold.json")).unwrap() }
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_led_{name}_{}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 fn s(j: &J) -> &str { j.s().unwrap() }
 fn hexf(x: &str) -> f64 {      // float.hex()
     let (neg, x) = x.strip_prefix('-').map_or((false, x), |y| (true, y));

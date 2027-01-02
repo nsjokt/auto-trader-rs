@@ -1,5 +1,7 @@
 //! Data joined every day: old rows stay, the same time takes the new value, a failure is tried again an hour later. The answers are shortened from ones received on 2026-12-26.
 mod common;
+#[path = "../../testkit/table.rs"]
+mod table;
 use at_data::{archive::{merge, Archive}, door::{Door, Raw}};
 use at_runtime::data::read_cols;
 use common::{arg, at, dir, int, now, ok, D, H, M};
@@ -20,9 +22,7 @@ fn old(p: PathBuf, t: &str, cols: &[&str], utc: bool, rows: &[(i64, f64)]) {
     let mut c: Vec<(&str, ArrayRef)> = vec![(t, if utc { Arc::new(time.with_timezone("UTC")) } else { Arc::new(time) })];
     for n in cols { c.push((n, Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.1))))) }
     let b = RecordBatch::try_from_iter(c).unwrap();
-    let mut w = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(p).unwrap(), b.schema(), None).unwrap();
-    w.write(&b).unwrap();
-    w.close().unwrap();
+    table::save(&p, &b);
 }
 fn rows(p: &Path, t: &str, v: &str) -> Vec<(i64, f64)> {
     let mut c = read_cols(p, &[t, v]).unwrap().into_iter();

@@ -1,4 +1,11 @@
 //! Checking results — puts in failures, empty, short and odd answers and looks whether they show as errors instead of hiding. An answer that says it worked is not believed either.
+#[path = "../../testkit/service.rs"]
+mod service;
+#[path = "../../testkit/table.rs"]
+mod table;
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 #[path = "../../at-engines/tests/common/stop.rs"]
 mod stop;
 use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, TimestampNanosecondArray};
@@ -15,16 +22,9 @@ use at_runtime::risk::{check_l0, RestoredOpen, Risk, RiskLimits, L0};
 use at_runtime::store::BarStore;
 use at_runtime::wallet::SpotWallet;
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-fn dir(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_verify_{n}_{}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 
 // ── Ledger, wallet, limits ──
 
@@ -187,16 +187,7 @@ fn replay_funding_is_not_cut_at_a_thousand() {
 }
 
 /// A market data service that always sends the same body
-fn md(body: &'static str) -> Quotes {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let at = format!("http://{}", l.local_addr().unwrap());
-    std::thread::spawn(move || for s in l.incoming() {
-        let (mut s, mut b) = (s.unwrap(), [0u8; 4096]);
-        s.read(&mut b).unwrap();
-        s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
-    });
-    Quotes::new(&at)
-}
+fn md(body: &str) -> Quotes { Quotes::new(&service::always(body.into())) }
 
 #[test]
 fn the_market_data_service_is_checked_too() {
@@ -212,9 +203,7 @@ fn the_market_data_service_is_checked_too() {
 
 fn write(p: &Path, cols: Vec<(&str, ArrayRef)>) {
     let b = RecordBatch::try_from_iter_with_nullable(cols.into_iter().map(|(n, a)| (n, a, true))).unwrap();
-    let mut w = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(p).unwrap(), b.schema(), None).unwrap();
-    w.write(&b).unwrap();
-    w.close().unwrap();
+    table::save(p, &b);
 }
 
 #[test]

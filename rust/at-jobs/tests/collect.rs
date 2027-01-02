@@ -1,17 +1,13 @@
 //! The four small collectors — they only append and never touch old rows.
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_jobs::collect::{app_ranks, basis, bithumb, top_n};
 use at_jobs::Res;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 const NOW: i64 = 1_798_243_200_000_000;      // 2026-12-26T00:00
 const DAY: i64 = 86_400_000_000;
-fn dir(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_collect_{n}_{}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 fn ok(v: Value) -> Res<(u16, String)> { Ok((200, v.to_string())) }
 
 #[test]

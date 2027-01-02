@@ -142,3 +142,13 @@ fn no_trade_is_no_minus_zero() {
     let l = told(none, Rules { hold: 3, take: 0.02, open_first: true, ..PLAIN }, &syms(1500));
     assert_eq!(of(&l, "take-profit traded through"), Some("no trades"), "{l:?}");
 }
+/// Another set that refuses these bars (the calendar of a stock market on a coin) was not measured on them: it is left out. The set that is asked about must not refuse.
+#[test]
+fn a_set_that_refuses_the_bars_does_not_stop_the_others() {
+    fn rule(b: &Bars, p: &[f64; 4]) -> Signals { if p[0] < 0.0 { Signals { stop: "another market".into(), ..Default::default() } } else { every(b, p) } }
+    let (s, mut c, mut d) = (syms(1500), cand(&[7.0, 11.0]), cand(&[7.0, -1.0, 11.0]));
+    (c.signal, d.signal) = (rule, rule);
+    let sure = |c: &Candidate| edge(c, &c.sets[0], "1d", &s, 0.002).unwrap().sure(3).unwrap();
+    assert_eq!(sure(&d), sure(&c));
+    assert!(edge(&d, &d.sets[1], "1d", &s, 0.002).err().is_some_and(|e| e.contains("another market")));
+}

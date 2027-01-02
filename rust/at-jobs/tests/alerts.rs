@@ -1,17 +1,13 @@
 //! Sending alerts: the order left, trying again, stopping, dropping · nothing sent twice · secrets hidden · the shape of the request curl sends (fake server).
+#[path = "../../testkit/temp.rs"]
+mod temp;
+use temp::dir;
 use at_jobs::alerts::{flush, put, redact, Discord, Reply};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{Read, Write};
-use std::path::PathBuf;
 
 const T: f64 = 1_766_707_200.0;      // 2025-12-26 00:00 UTC = 09:00 KST
-fn dir(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_jobs_{n}_{}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
 fn code(c: u16) -> Reply { Reply { code: c, ..Default::default() } }
 fn letter(d: &std::path::Path, name: &str, t: f64, level: &str, text: &str) { std::fs::write(d.join(name), json!({"t": t, "level": level, "text": text, "source": null}).to_string()).unwrap() }
 fn names(d: &std::path::Path) -> Vec<String> {

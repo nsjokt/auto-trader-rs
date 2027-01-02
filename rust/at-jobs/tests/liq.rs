@@ -1,4 +1,6 @@
 //! Record of liquidations: amounts · paging · received twice is one row · going on after a stop · symbols that failed and spans past a day · cut-off files.
+#[path = "../../testkit/temp.rs"]
+mod temp;
 use at_jobs::daily::{append, last_alive, mark, read, Cell, Row};
 use at_jobs::liq::{cols, key, parse, Liq, Swept};
 use serde_json::{json, Value};
@@ -8,12 +10,7 @@ use std::path::{Path, PathBuf};
 
 const MIN: i64 = 60_000;
 const T: i64 = 1_798_243_200_000 + 600 * MIN;      // 2026-12-26 10:00 UTC
-fn dir(n: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at_liq_{n}_{}", std::process::id())).join("liquidations");
-    std::fs::remove_dir_all(d.parent().unwrap()).ok();
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+fn dir(n: &str) -> PathBuf { let d = temp::dir(n).join("liquidations"); std::fs::create_dir(&d).unwrap(); d }
 fn detail(ts: i64, px: &str, sz: &str) -> Value { json!({"bkPx": px, "sz": sz, "side": "buy", "posSide": "short", "ts": ts.to_string()}) }
 /// Fake exchange: times of liquidations per symbol. One page = `page` of them from the newest, only those before `after`.
 struct Okx { ev: HashMap<&'static str, Vec<(i64, &'static str)>>, page: usize, down: Vec<&'static str>, limited: u32, asked: Vec<String> }

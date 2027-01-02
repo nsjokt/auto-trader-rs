@@ -1,4 +1,6 @@
 //! Daily stock bars in the lab: prices without splits and dividends, a missing trading day stops, no fill on a halted day, the country's costs.
+#[path = "../../testkit/temp.rs"]
+mod temp;
 use at_data::calendar::{day, iso, DAY_MS};
 use at_data::query::Action;
 use at_data::snapshot::export;
@@ -10,12 +12,7 @@ use std::path::{Path, PathBuf};
 const DAY: f64 = 86400.0;
 /// 2026-12-24 noon UTC: both markets have finished the 23rd, neither the 24th.
 fn now() -> f64 { day(2026, 12, 24) as f64 * DAY + 43_200.0 }
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at-lab-stocks-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    for x in ["ohlcv", "futures"] { std::fs::create_dir_all(d.join("data").join(x)).unwrap() }
-    d
-}
+fn dir(name: &str) -> PathBuf { let d = temp::dir(name); for x in ["ohlcv", "futures"] { std::fs::create_dir_all(d.join("data").join(x)).unwrap() } d }
 fn opens(s: &Series, from: i64) -> Vec<i64> { s.calendar().unwrap().opens(from * DAY_MS, day(2026, 12, 23) * DAY_MS + DAY_MS - 1) }
 /// A store with these closes (from 2026-12-01, one per trading day) and its copy, as the running service makes it. Volume 0 = halted.
 fn kept(d: &Path, venue: &str, base: &str, closes: &[(f64, f64)], acts: &[(usize, f64, f64)]) -> Vec<i64> {

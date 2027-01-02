@@ -1,4 +1,8 @@
 //! Data check (at-lab data) — does it never call stale, missing or faulty data sound.
+#[path = "../../testkit/table.rs"]
+mod table;
+#[path = "../../testkit/temp.rs"]
+mod temp;
 use arrow_array::{ArrayRef, Float64Array, RecordBatch, TimestampNanosecondArray};
 use at_lab::data::{check, load, table, Item, No};
 use std::path::{Path, PathBuf};
@@ -9,17 +13,10 @@ const H: f64 = 3600.0;
 const NOW: f64 = 20_000.0 * DAY;
 type Bar = (f64, [f64; 5]);
 
-fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("at-lab-data-{}-{name}", std::process::id()));
-    std::fs::remove_dir_all(&d).ok();
-    for x in ["ohlcv", "futures"] { std::fs::create_dir_all(d.join(x)).unwrap() }
-    d
-}
+fn dir(name: &str) -> PathBuf { let d = temp::dir(name); for x in ["ohlcv", "futures"] { std::fs::create_dir_all(d.join(x)).unwrap() } d }
 fn put(p: PathBuf, cols: Vec<(&str, ArrayRef)>) {
     let b = RecordBatch::try_from_iter(cols).unwrap();
-    let mut w = parquet::arrow::ArrowWriter::try_new(std::fs::File::create(p).unwrap(), b.schema(), None).unwrap();
-    w.write(&b).unwrap();
-    w.close().unwrap();
+    table::save(&p, &b);
 }
 fn time(t: Vec<f64>) -> ArrayRef { Arc::new(TimestampNanosecondArray::from(t.into_iter().map(|t| (t * 1e9) as i64).collect::<Vec<_>>())) }
 fn write(p: PathBuf, l: &[Bar]) {
