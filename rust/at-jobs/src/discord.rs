@@ -227,7 +227,7 @@ fn risk(e: &Env) -> String {
     let r = e.get("/api/risk");
     if !r["error"].is_null() && none(&r["by_layer_24h"]) { return format!("❌ {}", text(&r["error"], "?")) }
     let money = |k: &str| num(&r[k]).filter(|x| *x != 0.0).map_or("—".into(), |x| format!("${x:.2}"));
-    let mut l = vec![format!("**⚠️ Risk exposure** — {}", e.clock(5)), format!("Capital: {}", money("capital")), format!("Initial: {}", money("initial_capital")), format!("Drawdown: {}", num(&r["drawdown_pct"]).map_or("—".into(), |d| format!("{d:+.2}%"))),
+    let mut l = vec![format!("**⚠️ Risk exposure** — {}", e.clock(5)), format!("Capital: {}", money("capital")), format!("Initial: {}", money("initial_capital")), format!("Since the start: {}", num(&r["drawdown_pct"]).map_or("—".into(), |d| format!("{d:+.2}%"))),
         String::new(), format!("**Risk Blocks (24h total {}, last 5m {})**", text(&r["total_blocks_24h"], "?"), text(&r["total_blocks_5m"], "?")), "```".into()];
     let (day, now) = (&r["by_layer_24h"], &r["by_layer_5m"]);
     let mut layers: Vec<&String> = [day, now].iter().filter_map(|m| m.as_object()).flat_map(|m| m.keys()).collect();

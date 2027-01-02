@@ -83,9 +83,9 @@ function Board() {
   const [open, setOpen] = useState(readOpen), toggle = (id: string) => { const n = { ...open, [id]: !open[id] }; setOpen(n); writeOpen(n); };
   const stopped = !!d && d.trading.trading_state !== 'ACTIVE', old = q.isError || (!!d && now - Date.parse(d.at) > 60_000);
   const items = safety.data?.items, broken = items?.filter(i => i.ok === false) ?? [], unsure = items?.filter(i => i.ok == null) ?? [], kept = items?.filter(i => i.ok).length ?? 0;
-  const safetyLost = safety.isError && !safety.data ? (safety.error as Error).message : null;
+  const safetyLost = safety.isError ? (safety.error as Error).message : null;      // also with an earlier answer: a safeguard may have broken since
   const problems = d ? d.unknown_orders.length + broken.length : 0, checks = d ? d.bad.length + unsure.length + (safetyLost ? 1 : 0) : 0;
-  const level = !d ? (q.isError ? 'bad' : '') : old || (!problems && (stopped || checks)) ? 'warn' : problems ? 'bad' : 'ok';
+  const level = !d ? (q.isError ? 'bad' : '') : old || (!problems && (stopped || checks)) ? 'warn' : problems ? 'bad' : items ? 'ok' : '';      // no all-clear before the safeguards were read
   const todo: [string, string][] = d ? [...d.unknown_orders.map(o => ['bad', `${t('Order with unknown result')}: ${o.symbol} ${o.side === 'buy' ? t('buy') : t('sell')}`] as [string, string]),
     ...broken.map(i => ['bad', `${srv(i.text)} — ${srv(i.detail)}`] as [string, string]), ...d.bad.map(b => ['warn', `${srv(b.label)} — ${srv(b.why)}`] as [string, string]),
     ...unsure.map(i => ['warn', `${srv(i.text)} — ${srv(i.detail)}`] as [string, string]), ...(safetyLost ? [['bad', t('{what} unreadable — {why}', { what: t('Safeguards'), why: safetyLost })] as [string, string]] : [])] : [];
@@ -97,14 +97,14 @@ function Board() {
     <div className="home">
       <section className={`hc lv-${level}`} data-card="ok"><h3>{t('① Is everything OK?')}</h3>
         {!d ? <span className={q.isError ? 'bad' : 'm'}>{q.isError ? t('Could not load the status — retrying ({err})', { err: (q.error as Error).message }) : t('Loading…')}</span> : <>
-          <b className={`big ${level}`}>{old ? t('Screen frozen · value from {age}', { age: ageText(d.at, now) }) : problems ? `✕ ${t('Problems: {n}', { n: problems })}` : stopped ? t('New entries stopped') : checks ? t('Things to check: {n}', { n: checks }) : `✓ ${t('Running normally')}`}</b>
-          {why.data ? <span className="m">{running === why.data.engines.length ? t('{n} strategies are watching the market', { n: running ?? 0 }) : t('{n} of {total} strategies are watching the market', { n: running ?? 0, total: why.data.engines.length })}</span>
+          <b className={`big ${level}`}>{old ? t('Screen frozen · value from {age}', { age: ageText(d.at, now) }) : problems ? `✕ ${t('Problems: {n}', { n: problems })}` : stopped ? t('New entries stopped') : checks ? t('Things to check: {n}', { n: checks }) : items ? `✓ ${t('Running normally')}` : t('Loading…')}</b>
+          {why.data ? <span className="m">{running === why.data.engines.length ? t('{n} strategies are watching the market', { n: running ?? 0 }) : t('{n} of {total} strategies are watching the market', { n: running ?? 0, total: why.data.engines.length })}{why.isError && <span className="warn"> · {t('Refresh failed, previous value')}</span>}</span>
             : why.isError ? <Lost what={t('Strategy states')} why={(why.error as Error).message} /> : null}
           <span className="m"><Term k="paper">{t('Paper trading')}</Term> {t('— no real money is used')}</span>
           {todo.length > 0 && <div className="todo">{todo.slice(0, 4).map(([c, x], i) => <Link key={i} to="/ops" className="chk"><span className={c}>{x}</span><span className="m">›</span></Link>)}
             {todo.length > 4 && <Link to="/ops" className="chk m">{t('More on the Checks screen: {n} ›', { n: todo.length - 4 })}</Link>}</div>}
           <Row a={<Term k="safeguards">{t('Safeguards')}</Term>} b={items ? (kept === items.length ? t('All {n} kept', { n: items.length }) : t('{k} of {n} kept', { k: kept, n: items.length })) : safetyLost ? t('unreadable') : '…'}
-            cls={items ? (kept === items.length ? 'ok' : broken.length ? 'bad' : 'warn') : safetyLost ? 'bad' : 'm'} />
+            cls={items ? (broken.length ? 'bad' : kept < items.length || safetyLost ? 'warn' : 'ok') : safetyLost ? 'bad' : 'm'} />
           <Row a={t('Blocked today')} b={d.blocked_24h} />
           <Row a={t('Coin capital')} b={<b title={srv(d.coin_error)}>{d.coin_error ? t('unreadable') : usd(d.coin_usd)}</b>} /><Row a={t('US stocks')} b={<b title={srv(d.equity_error)}>{d.equity_error ? t('unreadable') : usd(d.equity_usd)}</b>} />
           <span className="hacts"><Link to="/ops">{t('Open the Checks screen ›')}</Link>
@@ -124,8 +124,8 @@ function Board() {
       <section className="hc" data-card="now"><h3>{t('③ What is it doing now?')}</h3>
         {d ? <><b className="head">{held == null ? t('Coin positions held: {n} · stock holdings unknown', { n: d.open_coin }) : held === 0 ? t('Holding nothing right now') : t('Positions held: {n}', { n: held })}</b>
           <span className="m">{t('Open')}: {t('Coin')} {d.open_coin} · {t('Stock')} {d.open_equity ?? t('unknown')}</span></> : !q.isError && <span className="m">{t('Loading…')}</span>}
-        {why.isError && !why.data && <Lost what={t('Entry conditions')} why={(why.error as Error).message} />}
-        {jour.isError && !jour.data && <Lost what={t('Trade journal')} why={(jour.error as Error).message} />}
+        {why.isError && <Lost what={t('Entry conditions')} why={(why.error as Error).message} />}
+        {jour.isError && <Lost what={t('Trade journal')} why={(jour.error as Error).message} />}
         {lines.map((l, i) => <div className="nl" key={i}><span className="m n">{kst(l.at)}</span><span className={l.tone}>{l.text}</span></div>)}
         {!lines.length && why.data && jour.data && <span className="m">{t('No decisions or trades to show yet')}</span>}
         <Link to="/engines" className="go">{t('Why each strategy is or is not buying ›')}</Link>

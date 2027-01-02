@@ -26,10 +26,11 @@ Market data and the ledger are not in the repository. Without them the stack sta
 | Before a deploy: tests → settlement → diff against the previous settlement | `at-ops lock --first at-ops gate` |
 | UI checks | `cd webapp && npx tsc --noEmit && npx vitest run` |
 | Same conditions as CI, before a push | `bash .github/ci-local.sh` |
+| After a push: did it arrive, did GitHub's tests pass | `at-ops ci` |
 | Does a test really bite? | `at-ops mutate tests/mutations/<list>.yaml --tests <names>` |
 | Deploy and verify, unattended | `at-ops ship all`: screen tests → gate → rehearsal of the closes → waits for a quiet moment → release → status → screen check. Stops at the first step that does not end well. One service only: `at-ops lock --first at-ops release <service>` |
 | Is every screen in the chosen language? | `at-ops screen --lang` |
-| What is running, what is wrong | `at-ops status` · `at-ops logs 15m` |
+| What is running, what is wrong | `at-ops status` · `at-ops logs 15m` · closed trades: `at-ops closed 7d` |
 | Rehearse a bar close | `at-ops lock at-ops clock daily` · stock sessions, one rehearsal per market with a registered symbol or an engine: `at-ops lock at-ops clock stocks` · everything: `clock all` |
 | A separate working copy | `at-ops tree add <folder>` (from the last commit of main, uncommitted edits stay behind) · remove with `at-ops tree rm <folder>` |
 

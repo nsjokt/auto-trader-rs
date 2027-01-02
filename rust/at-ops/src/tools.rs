@@ -123,11 +123,12 @@ pub fn mutate(root: &Path, list: &Path, tests: &[String], only: &[usize], limit:
     drop(first);
     if let (false, out) = base { println!("{}", out.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")); return Err("the original fails — failed tests are repaired first".into()) }      // the first run includes the build, so it gets a long limit
     if let Some(i) = only.iter().find(|i| **i >= l.len()) { return Err(format!("--only {i}: the list has only 0~{}", l.len() as i64 - 1)) }
-    let (mut bad, mut ran) = (vec![], 0);
+    let (mut bad, mut ran, mut other) = (vec![], 0, 0);
     for (i, m) in l.iter().enumerate() {
         let get = |k: &str| m.get(k).ok_or_else(|| format!("#{i}: no {k}"));
         let (f, old, new) = (root.join(get("file")?), get("old")?, get("new")?);
-        if f.extension().is_none_or(|x| (x == "rs") == ui(tests)) { continue }
+        let file = get("file")?;
+        if (file.starts_with("webapp/") || file.starts_with("dashboard/")) != ui(tests) { other += 1; continue }      // by folder, not by ending: shell scripts are tested from Rust, and four of them were left out of a "pass" (2027-01-02)
         if !only.is_empty() && !only.contains(&i) {
             // an entry left out is still looked up: changing a line makes older entries stale, and the gate found that only an hour later (01-01)
             if std::fs::read_to_string(&f).map_or(0, |s| s.matches(old.as_str()).count()) != 1 { println!("not found #{i} (not chosen)"); bad.push(format!("not found #{i}")) }
@@ -158,7 +159,8 @@ pub fn mutate(root: &Path, list: &Path, tests: &[String], only: &[usize], limit:
         println!("{v} #{i} {head} {who:?}{}", if whole.is_some() && v == "caught" { " — by a test that is not in --tests" } else { "" });
         if v != "caught" { bad.push(format!("{v} #{i}")) }
     }
-    if ran == 0 { return Err("not one entry was run — screen tests (webapp/…) run only .ts and .tsx entries, Rust tests only .rs entries".into()) }
+    if ran == 0 { return Err("not one entry was run — screen tests (webapp/…) run only the entries of webapp/ and dashboard/, Rust tests only the others".into()) }
+    if other > 0 { println!("{other} entries were not run: they need {} tests", if ui(tests) { "Rust" } else { "screen (webapp/…)" }) }
     Ok(bad)
 }
 

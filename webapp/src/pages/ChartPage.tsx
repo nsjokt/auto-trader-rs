@@ -8,6 +8,7 @@ import SplitView from '../components/SplitView';
 import { useExtras } from '../chart/useExtras';
 import { dropLines, moveLines, PLine } from '../chart/extras';
 import { chartData } from '../chart/data';
+import { tradeKey } from '../lib/selection';
 import { pnlClass, pnlText, signed, usd } from '../lib/format';
 import { dayOnly } from '../lib/time';
 import { keys, ko, press, reasonKo } from '../board/lib';
@@ -55,7 +56,7 @@ export default function ChartPage() {
   const [menu, setMenu] = useState(false);
   const [edit, setEdit] = useState<string | null>(null);
   const [tab, setTab] = useState<'pos' | 'watch' | 'trades'>('pos');
-  const [selTrade, setSelTrade] = useState<number | null>(null);
+  const [selTrade, setSelTrade] = useState<string | null>(null);      // tradeKey: a new trade in front would move a row number to another trade
   const [ready, setReady] = useState(false);
   const [indErr, setIndErr] = useState('');
   const [drawErr, setDrawErr] = useState('');      // could not save drawings · could not read saved drawings
@@ -73,7 +74,7 @@ export default function ChartPage() {
   const sel = useRef('');                     // current selection — late answers are dropped
   const lazy = useRef({ loading: false, noMore: false, emptyUntil: 0, restoring: false });
   const lines = useRef<PLine[]>([]), selLines = useRef<PLine[]>([]);
-  const pendingJump = useRef<number | null>(null);
+  const pendingJump = useRef<{ of: string; at: number | null } | null>(null);      // of = the selection it was meant for: when its bars fail, the next symbol must not jump there
   const indRef = useRef(ind); indRef.current = ind;
   const whole = useRef(false);        // this change = the user picked a preset (every indicator field was chosen)
   const notUser = useRef(false);      // this settings change = not a field the user chose (came from the saved copy · strategy's default indicators) → not saved
@@ -208,7 +209,7 @@ export default function ChartPage() {
       if (xRef.current.srOn()) xRef.current.srApply();
       else if (mode === 'strategy') { overlay(key).catch(drawFail); } else { V.current.setMarkers([]); setPos(null); }
       if (fresh) { xRef.current.loadAlerts(); xRef.current.afterFresh(); }
-      if (isNew && pendingJump.current != null) { const t = pendingJump.current; pendingJump.current = null; jumpTo(t); }
+      if (isNew && pendingJump.current) { const j = pendingJump.current; pendingJump.current = null; if (j.at != null && j.of === `${strat}|${coin}`) jumpTo(j.at); }
     } catch (e: any) { if (sel.current === key) fail(e.message); }
   }, [selKey, overlay, render]);   // eslint-disable-line react-hooks/exhaustive-deps
   const loadRef = useRef(load); loadRef.current = load;
@@ -337,7 +338,7 @@ export default function ChartPage() {
     const c = coinOf(p.symbol), sk = stratForEngine(p.engine || '', Object.keys(strats));
     const ts = p.opened_at ? utcSec(p.opened_at) : null;
     setMode('strategy'); setTab('trades');
-    if ((sk && sk !== strat) || c !== coin) { pendingJump.current = ts; setExtra(c); if (sk) setStrat(sk); setCoin(c); }
+    if ((sk && sk !== strat) || c !== coin) { pendingJump.current = { of: `${sk || strat}|${c}`, at: ts }; setExtra(c); if (sk) setStrat(sk); setCoin(c); }
     else if (ts != null) jumpTo(ts);
   };
   const clickTrade = (i: number) => {
@@ -347,7 +348,7 @@ export default function ChartPage() {
       ...(t.entry_price != null ? [[ser, ser.createPriceLine({ price: +t.entry_price, color: '#58a6ff', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: isBotOrder(t) ? orderWord(t) : tr('Entry') })] as PLine] : []),
       ...(t.exit_price != null ? [[ser, ser.createPriceLine({ price: +t.exit_price, color: '#f0b90b', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: tr('Exit') })] as PLine] : []),
     ];
-    setSelTrade(i); jumpTo(utcSec(t.closed_at || t.opened_at));
+    setSelTrade(tradeKey(t)); jumpTo(utcSec(t.closed_at || t.opened_at));
   };
 
   // drag the bottom panel's height (same key as /tv)
@@ -511,7 +512,7 @@ export default function ChartPage() {
           {tab === 'trades' ? (mode !== 'strategy' ? <div className="muted">{tr('Shown in strategy mode')}</div> : trades.length ? (
             <table><thead><tr><th>{ordersOnly ? tr('Order') : tr('Exit')}</th><th>{tr('Side')}</th><th>{ordersOnly ? tr('Fill price') : tr('Entry price')}</th><th>{tr('Exit price')}</th><th>{tr('P&L')}</th></tr></thead><tbody>
               {trades.map((t, i) => (
-                <tr key={i} className={selTrade === i ? 'sel' : ''} {...keys(() => clickTrade(i))} title={`${reasonKo(t.reason || null)} · ${sizeText(t.size_usd)}`}>
+                <tr key={i} className={selTrade === tradeKey(t) ? 'sel' : ''} {...keys(() => clickTrade(i))} title={`${reasonKo(t.reason || null)} · ${sizeText(t.size_usd)}`}>
                   <td className="muted">{t.closed_at ? kstShort(t.closed_at) : isBotOrder(t) && t.opened_at ? dayOnly(t.opened_at) : ''}</td>
                   <td>{isBotOrder(t) ? orderWord(t) : ko(t.side)}</td>
                   <td>{fmtPx(t.entry_price)}</td><td>{fmtPx(t.exit_price)}</td>

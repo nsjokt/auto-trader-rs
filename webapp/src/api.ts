@@ -92,7 +92,10 @@ export class NotFound extends Error {}
 /** The reply body. A 'success' with a broken body is a failure — passed on as empty it would be drawn as 'none'. A failure reply may have no body (the caller reports by status). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function bodyOf(r: Response): Promise<any> {
-  try { return (await r.json()) ?? {}; } catch { if (r.ok) throw new Error(t('Could not read the server reply')); return {}; }
+  let b = null;
+  try { b = await r.json(); } catch { b = null; }      // broken = as good as null: a failure on the next line when the reply says success
+  if (b == null && r.ok) throw new Error(t('Could not read the server reply'));
+  return b ?? {};
 }
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url);

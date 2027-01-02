@@ -9,7 +9,7 @@ vi.mock('react', async orig => {
   return { ...R, default: R, useState, useEffect };
 });
 vi.mock('../board/ui', async orig => ({ ...(await orig<any>()),
-  usePanel: (name: string) => (name === 'top' ? H.top : { data: undefined, isError: false, error: null }),
+  usePanel: (name: string) => (name === 'top' ? H.top : { data: name === 'safety' ? { items: [] } : undefined, isError: false, error: null }),
   usePick: () => ({ pick: { hidden: [] }, set() {}, uni: undefined }) }));
 import BoardPage from '../pages/BoardPage';
 afterEach(() => { vi.useRealTimers(); });

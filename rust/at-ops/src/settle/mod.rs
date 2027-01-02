@@ -106,8 +106,12 @@ fn draw(dir: &Path, art: &[(String, String)]) -> Res<()> {
 pub fn jumps(hist: &[Vec<String>], day: &str) -> Vec<String> {
     let Some(last) = hist.iter().map(|r| r[0].as_str()).filter(|d| *d < day).max() else { return vec![] };
     let at = |d: &str, k: &str| hist.iter().find(|r| r[0] == d && r[3] == k).and_then(|r| r[5].parse::<f64>().ok());
-    hist.iter().filter(|r| r[0] == day).filter_map(|r| { let (a, b) = (at(last, &r[3])?, r[5].parse::<f64>().ok()?); let usd = |v: f64| format!("${}{}", if v < 0.0 { "-" } else { "" }, crate::text::comma(v, 0));
-        ((b - a).abs() > (0.2 * a.abs()).max(200.0)).then(|| format!("{}: {} → {}", name(&r[3]), usd(a), usd(b))) }).collect()
+    let usd = |v: f64| format!("${}{}", if v < 0.0 { "-" } else { "" }, crate::text::comma(v, 0));
+    let mut l: Vec<String> = hist.iter().filter(|r| r[0] == day).filter_map(|r| { let (a, b) = (at(last, &r[3])?, r[5].parse::<f64>().ok()?);
+        ((b - a).abs() > (0.2 * a.abs()).max(200.0)).then(|| format!("{}: {} → {}", name(&r[3]), usd(a), usd(b))) }).collect();
+    // A strategy without one trade has no row today: nothing to compare it with, so it is looked for from the other side
+    l.extend(hist.iter().filter(|r| r[0] == last && !hist.iter().any(|x| x[0] == day && x[3] == r[3])).filter_map(|r| { let a = at(last, &r[3])?; (a.abs() > 200.0).then(|| format!("{}: {} → no trades any more (switched off, or its data is missing)", name(&r[3]), usd(a))) }));
+    l
 }
 
 const HIST: &str = "date,commit,config,scope,final_usd,pnl_usd,cagr_pct,mdd_pct,sharpe,trades";

@@ -149,6 +149,7 @@ export function useExtras(c: ExtrasCtx) {
       chartData.backtest(c.strat, c.coin).then(d => {
         if (n !== srReq.current || k !== keyRef.current || s !== c.sel.current || srRef.current !== 'backtest') return;
         if (d.error) { srFail(tr('Backtest failed: {why}', { why: d.error })); if (srBt.current) { srBt.current = false; c.reload(); } return; }
+        if ((d.trades || []).some((t: any) => t.pnl_usd == null)) throw new Error(tr('Some trades are missing P&L'));
         srData.current = {
           mode: 'backtest', trades: (d.trades || []).map((t: any) => normTrade(t.entry_time, t.exit_time, t.direction, t.pnl_usd)),
           equity: (d.equity || []).filter((e: any) => e.equity != null).map((e: any) => ({ ts: utcSec(e.t), equity: e.equity })),
@@ -289,7 +290,7 @@ export function useExtras(c: ExtrasCtx) {
               <div>{tr('Balance')} <b>{srBox.bal != null ? '$' + Math.round(srBox.bal).toLocaleString() : '—'}</b>
                 {srBox.bal != null && srData.current.initial ? <span className={pnlClass((srBox.bal / srData.current.initial - 1) * 100)}> {signed((srBox.bal / srData.current.initial - 1) * 100, 2)}%</span> : null}</div>) : null}
             {srData.current?.trades.length && srData.current.trades.every(t => t.order) ? <div>{tr('{n} orders · rebalancing, so there is no per-trade P&L', { n: srBox.orders })}</div>
-              : <div>{tr('P&L')} <b className={pnlClass(srBox.cum, 0)}>{signed(srBox.cum, 0, '$')}</b> · {tr('Trades')} {srBox.n} · {tr('Win rate')} {srBox.n ? Math.round(srBox.wins / srBox.n * 100) : 0}%</div>}
+              : <div>{tr('P&L')} <b className={pnlClass(srBox.cum, 0)}>{signed(srBox.cum, 0, '$')}</b> · {tr('Trades')} {srBox.n} · {tr('Win rate')} {srBox.n ? `${Math.round(srBox.wins / srBox.n * 100)}%` : '—'}</div>}
             {srData.current?.mode === 'backtest' ? (
               <div className="muted">{tr('All:')} MDD {srData.current.stats.mdd ?? '—'}% · Calmar {srData.current.stats.calmar ?? '—'} · Sharpe {srData.current.stats.sharpe ?? '—'} · n={srData.current.stats.n ?? '—'}</div>) : null}
             {srData.current?.mode === 'backtest' && (srData.current.seedCoins ?? 1) > 1 ? <div className="muted">{tr('Return and MDD are this symbol\'s share of the seed shared by {n} symbols', { n: srData.current.seedCoins! })}</div> : null}
@@ -312,7 +313,7 @@ export function useExtras(c: ExtrasCtx) {
         {tick ? (
           <div className="tape"><b>⚡ {c.coin}USDT</b> <span className="muted">{tr('{n} trades', { n: tape.n })}</span>
             <div className="tapebar"><div style={{ width: `${(tape.buy / ((tape.buy + tape.sell) || 1) * 100).toFixed(1)}%` }} /></div>
-            <div>{tr('Buy')} <b className="up">{(tape.buy / ((tape.buy + tape.sell) || 1) * 100).toFixed(1)}%</b> · {tr('Sell')} <b className="down">{(tape.sell / ((tape.buy + tape.sell) || 1) * 100).toFixed(1)}%</b></div>
+            <div>{tr('Buy')} <b className="up">{tape.n ? `${(tape.buy / (tape.buy + tape.sell) * 100).toFixed(1)}%` : '—'}</b> · {tr('Sell')} <b className="down">{tape.n ? `${(tape.sell / (tape.buy + tape.sell) * 100).toFixed(1)}%` : '—'}</b></div>
             {tape.err ? <div className="down">{tr('{err} — below are the last values received', { err: tape.err })}</div> : null}
             <div className="muted">{tr('Price {px} · from Binance trades', { px: tape.px || '—' })}</div>
           </div>) : null}

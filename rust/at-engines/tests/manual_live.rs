@@ -224,3 +224,49 @@ fn manual_open_must_record_actual_rounded_notional_as_size_usd() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!((got - want).abs() < 1e-6, "the ledger's size_usd is too large: got={got} != filled={want}");
 }
+
+/// The order of one tick in live.rs: redo (waiting or unsold) → stop watch (left out without a price) → requests → unsold only for what is still held.
+fn live_tick(v: &mut Env) {
+    v.t += 5.0;
+    v.cx.clock.set(v.t);
+    if v.cx.waiting("manual") || !v.cx.unsold.is_empty() { v.e.redo(&mut v.cx).unwrap() }
+    for mut g in v.e.guard_targets() {
+        let Ok(px) = v.cx.price(&g.inst_id, &g.symbol) else { continue };
+        if let Some(x) = evaluate_tick(&mut g.pos, px) { v.e.guard_close(&mut v.cx, &g.pid, x.reason).unwrap() }
+    }
+    v.e.on_tick(&mut v.cx).unwrap();
+    let open = v.e.open_ids();
+    v.cx.unsold.retain(|p| open.contains(p));
+}
+
+#[test]
+fn a_close_answered_rejected_is_not_carried_out_later_but_a_stop_is() {
+    let none = at_runtime::market::HistMarket::new;
+    let mut v = fresh("late_close");
+    v.ask("a1", "AAVE", "long", 100.0, 0.05);
+    v.tick();
+    v.cx.market = none();                                     // neither price nor order book
+    v.ask_close("c1", "manual_a1");
+    for _ in 0..3 { live_tick(&mut v) }
+    assert_eq!(v.req("c1").0, "new", "still tried");
+    v.px(101.0);
+    live_tick(&mut v);
+    assert_eq!((v.e.open_ids().len(), v.why()), (0, vec!["manual_close".to_string()]), "quotes back within the minute: closed");
+
+    let mut v = fresh("late_close2");
+    v.ask("a1", "AAVE", "long", 100.0, 0.05);
+    v.tick();
+    v.cx.market = none();
+    v.ask_close("c1", "manual_a1");
+    for _ in 0..14 { live_tick(&mut v) }                      // 70 s
+    assert!(v.req("c1").0 == "rejected" && v.req("c1").1.contains("press again"));
+    v.px(103.0);
+    live_tick(&mut v);
+    assert_eq!((v.e.open_ids(), v.why()), (vec!["manual_a1".to_string()], vec![]), "told 'press again', so nothing is closed by itself");
+    v.cx.market = none();
+    v.e.guard_close(&mut v.cx, "manual_a1", at_core::guard::Reason::Stop).unwrap();      // a stop that found no order book
+    for _ in 0..14 { live_tick(&mut v) }
+    v.px(103.0);
+    live_tick(&mut v);
+    assert_eq!((v.e.open_ids().len(), v.why()), (0, vec!["stop_loss".to_string()]), "a stop is tried until it works");
+}

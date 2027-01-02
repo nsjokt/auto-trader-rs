@@ -1,4 +1,5 @@
 //! Tools for settlement, deploy, checks and tests (M102.4). Runs on the Mac (the host) — the only part that runs in a container is the bar-close emulator's curl (clock.rs).
+pub mod ci;
 pub mod clock;
 /// Private part (M107.2) — present in the operating repository only; build.rs sets `cfg(private)` when the folder is there.
 #[cfg(private)]

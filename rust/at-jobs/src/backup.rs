@@ -120,6 +120,19 @@ pub fn daily(data: &Path, dest: &Path, now: f64) -> Res<String> {
         if !v.is_object() { return Err(format!("not a stock wallet: {name}")) }
         said.push(name.clone());
     }
+    let named = |p: &PathBuf, len: usize, dash: &[usize]| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".tar.gz")).is_some_and(|n| n.len() == len && n.starts_with("20") && n.bytes().enumerate().all(|(i, c)| if dash.contains(&i) { c == b'-' } else { c.is_ascii_digit() }));
+    let (day_file, early) = (|p: &PathBuf| named(p, 10, &[4, 7]), |p: &PathBuf| named(p, 17, &[4, 7, 10]));
+    // A ledger that came back empty is whole and countable too: 14 such days would push out the last archive with trades
+    if let Some(last) = list(dest)?.into_iter().filter(|p| day_file(p) || early(p)).max() {
+        let (old, rows) = (tmp.0.join("old"), |c: &Counts| c.iter().map(|x| x.1).sum::<i64>());
+        fs::create_dir_all(&old).map_err(io(&old))?;
+        let was = tar(&["-xzf", &last.to_string_lossy(), "-C", &old.to_string_lossy(), "trades.db"]).and_then(|()| Connection::open_with_flags(old.join("trades.db"), OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| counts(&c)).map_err(|e| e.to_string()));
+        match (was, dbs.iter().find(|d| d.0 == "trades.db").map(|d| rows(&d.1))) {
+            (Ok(w), Some(n)) if n * 2 < rows(&w) => return Err(format!("trades.db has {n} rows, {} had {} — not put in place and nothing deleted. If this is meant, move the old archives away", last.display(), rows(&w))),
+            (Ok(_), _) => {}
+            (Err(e), _) => said.push(format!("could not be compared with {}: {e}", last.display())),
+        }
+    }
     if out.exists() {      // an earlier copy of the same day stays, with the time it was made in its name
         let at = fs::metadata(&out).and_then(|m| m.modified()).map_err(io(&out))?.duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs_f64();
         let hms: String = iso_naive(((at + 9.0 * 3600.0) * 1e6) as i64)[11..19].replace(':', "");
@@ -127,8 +140,6 @@ pub fn daily(data: &Path, dest: &Path, now: f64) -> Res<String> {
     }
     fs::rename(&part.0, &out).map_err(io(&out))?;
 
-    let day_file = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".tar.gz")).is_some_and(|n| n.len() == 10 && n.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() }));
-    let early = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".tar.gz")).is_some_and(|n| n.len() == 17 && n.starts_with("20") && n.bytes().enumerate().all(|(i, c)| if [4, 7, 10].contains(&i) { c == b'-' } else { c.is_ascii_digit() }));
     let here = list(dest)?;
     let (mut days, mut extra): (Vec<&PathBuf>, Vec<&PathBuf>) = (here.iter().filter(|p| day_file(p)).collect(), here.iter().filter(|p| early(p)).collect());
     for l in [&mut days, &mut extra] { l.sort(); for old in &l[..l.len().saturating_sub(KEEP)] { fs::remove_file(old).map_err(io(old))? } }

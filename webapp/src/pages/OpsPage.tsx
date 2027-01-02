@@ -54,7 +54,7 @@ function EquityPanel() {
   return (
     <div className="panel">
       <b>{t('Account equity')}</b>{' '}
-      <span className="muted">{t('Recorded daily at 09:00 KST, {n} days', { n: m.days })}{last && last.equity != null ? ` · ${t('last')} $${Math.round(last.equity).toLocaleString()}` : ''}</span>
+      <span className="muted">{t('Recorded daily at 09:00 KST, {n} days', { n: m.days })}{last && last.equity != null ? ` · ${t('last')} $${Math.round(last.equity).toLocaleString()}` : ''}</span>{q.isError && <span className="down"> {t('Refresh failed — last value')}</span>}
       {pts.length >= 2
         ? <svg viewBox="0 0 300 60" style={{ width: '100%', height: 60, display: 'block', margin: '6px 0' }} preserveAspectRatio="none">
             <path d={sparkPath(pts.map(p => p.equity), 300, 60)} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />

@@ -17,6 +17,7 @@ use std::path::Path;
 
 pub const STALE_S: f64 = 60.0;         // a request older than this is not carried out — so that a stale order does not go out late when the engine stopped and came back
 const MIN_USD: f64 = 5.0;
+const BY_HAND: &str = "manual_close";
 const STOP: (f64, f64) = (0.001, 0.5);  // allowed range of the stop distance (a ratio)
 
 struct Position { pid: String, coin: String, dir: Side, entry_us: i64, opened_us: i64, entry: f64, qty: f64, fee: f64, size_usd: f64, sl: f64, wallet_pid: String }
@@ -52,7 +53,7 @@ impl Manual {
                 if cx.waiting_pid(&pid) { continue }                                   // still asking how the close ended — redo goes on with it
                 if !self.has(&pid) { end(cx, "done", "already closed, or no such holding")?; continue }
                 if old { end(cx, "rejected", "an old request — press again")?; continue }
-                self.close(cx, &pid, "manual_close")?;
+                self.close(cx, &pid, BY_HAND)?;
                 if !self.has(&pid) { end(cx, "done", "")? }                            // if it could not be closed (no order book), again on the next tick
                 continue;
             }
@@ -112,19 +113,22 @@ impl Manual {
         Ok(None)
     }
 
+    /// A close asked for by hand is tried again by its request row, for as long as that row is open — kept here as well, it went out after the person had been told "rejected — press again" (2027-01-02).
+    fn later(&mut self, cx: &mut Ctx, pid: &str, reason: &str) { if reason != BY_HAND { self.again.later(cx, pid, reason.into()) } }
+
     fn close(&mut self, cx: &mut Ctx, pid: &str, reason: &str) -> Res<()> {
         let k = self.pos.iter().position(|p| p.pid == pid).ok_or("no such position")?;
         let i = self.insts.get(&self.pos[k].coin).ok_or("no such symbol")?.clone();
         let last = last_px(cx, &i);
         let fund = cx.funding_try(&i.id, &i.symbol, self.pos[k].entry_us.div_euclid(1000), cx.clock.us().div_euclid(1000));
-        let Some((bids, asks)) = cx.order_book(&i.id, &i.symbol) else { self.again.later(cx, pid, reason.into()); return Ok(()) };
+        let Some((bids, asks)) = cx.order_book(&i.id, &i.symbol) else { self.later(cx, pid, reason); return Ok(()) };
         let us = cx.clock.us();
         let o = Order { engine: &self.name, pid, inst: &i.id, symbol: &i.symbol, buy: self.pos[k].dir == Side::Short, why: "close", want: self.pos[k].qty, unit: "base" };
         let Some(r) = cx.send(o, |cx| Ok(cx.perp(&self.name)?.close(&self.pos[k].wallet_pid, (&bids, &asks), last, fund.as_deref().unwrap_or(&[]), us)))? else { self.again.add(pid, Again::Close(reason.into())); return Ok(()) };
         let x = match r {
             Ok(x) => x,
             Err(PerpError::NotFound) => return Err(format!("{pid}: held in the ledger but not in the futures wallet — a person has to check")),
-            Err(e) => { eprintln!("{}: {pid} closing failed {e:?} — again", self.name); self.again.later(cx, pid, reason.into()); return Ok(()) }
+            Err(e) => { eprintln!("{}: {pid} closing failed {e:?} — again", self.name); self.later(cx, pid, reason); return Ok(()) }
         };
         cx.funding_lost(&self.name, &i.symbol, &fund);
         let fund = fund.unwrap_or_default();
