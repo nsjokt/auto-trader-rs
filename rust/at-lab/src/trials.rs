@@ -1,5 +1,5 @@
 //! What was tried and what was looked at, for every idea — so that trying often and looking twice cannot make luck look like skill.
-//! Two rules: (1) the last year is kept from every measurement of a candidate; the judgement opens it once, when everything else has passed. (2) the limit of the placebo is divided by everything tried for the idea so far, not only by the parameter sets of today.
+//! Two rules: (1) the last year is kept from every measurement of a candidate; the judgement opens it once, when everything else has passed. (2) the more was tried for the idea so far, the more a result must show (the checks "better than luck" and "placebo"), not only for the parameter sets of today.
 //! One book for all working copies (results/lab/trials.jsonl of the main folder). It begins on 2026-12-31: what was tried before is not in it.
 use crate::candidates::{Candidate, Set};
 use crate::data::{Bars, Sym};
@@ -48,14 +48,17 @@ pub fn key(c: &Candidate, set: &Set, market: &str, target: &str, tf: &str) -> Re
     coins.sort_unstable();
     // a rule that never acts on the made-up bars is told apart by its file, if it has one
     let file = if fills.is_empty() && g.dir.iter().all(|d| *d == 0) { crate::plugins::mark(c.id, "") } else { String::new() };
-    Ok(sha256(format!("{:?} {:?} {fills:?} {file} {:?} {:?} {market} {coins:?} {tf}", g.dir, g.exit, set.p, set.rules).as_bytes())[..16].into())
+    let more = if g.exit_short.is_empty() && g.line.is_empty() { String::new() } else { format!(" {:?} {:?}", g.exit_short, g.line) };      // only when there is one: the keys written before stay as they are
+    Ok(sha256(format!("{:?} {:?}{more} {fills:?} {file} {:?} {:?} {market} {coins:?} {tf}", g.dir, g.exit, set.p, set.rules).as_bytes())[..16].into())
 }
 
 /// web = the folder the screen reads verdicts from (reports/judge of the main folder; the web server sees reports/ but not results/).
 pub struct Book { pub file: PathBuf, pub web: PathBuf }
 /// The closed year, opened.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Opened { pub key: String, pub to: f64, pub said: String, pub ok: bool }
+pub struct Opened { pub key: String, pub to: f64, pub said: String, pub ok: bool, /** (sum of the returns in %, how sure the year earned) — none in rows from before 2027-01-02 */ pub got: Option<(f64, f64)> }
+/// Did the closed year hold up? need = how sure it must be that it earned (0 = the sum is enough).
+pub fn held(gain: f64, sure: Option<f64>, need: f64) -> bool { gain > 0.0 && (need == 0.0 || sure.is_some_and(|x| x >= need)) }
 impl Book {
     fn rows(&self, idea: &str) -> Res<Vec<J>> { Ok(lines(&self.file)?.into_iter().filter(|r| r.get("idea").and_then(J::s) == Some(idea)).collect()) }
     fn add(&self, row: J) -> Res<()> {
@@ -69,19 +72,24 @@ impl Book {
         Ok(have.len())
     }
     pub fn opened(&self, id: &str) -> Res<Vec<Opened>> {
-        self.rows(idea(id))?.iter().filter(|r| r.get("opened").is_some()).map(|r| Ok(Opened { key: r.str("key")?.into(), to: r.num("opened")?, said: r.str("said")?.into(), ok: r.get("ok") == Some(&true.into()) })).collect()
+        self.rows(idea(id))?.iter().filter(|r| r.get("opened").is_some()).map(|r| Ok(Opened { key: r.str("key")?.into(), to: r.num("opened")?, said: r.str("said")?.into(), ok: r.get("ok") == Some(&true.into()), got: if r.get("sure").is_some() { Some((r.num("gain")?, r.num("sure")?)) } else { None } })).collect()
     }
-    /// The last check: the year nobody has seen. sound = everything else passed. → (what it says, passed; None = stays closed or says nothing)
-    pub fn last_year(&self, id: &str, key: &str, now: f64, sound: bool, play: &dyn Fn(f64) -> Res<(usize, f64)>) -> Res<(String, Option<bool>)> {
+    /// The last check: the year nobody has seen. sound = everything else passed, usual = by the set of checks in use (no other may open it). need = how sure it must be that the year earned. play = from when → trades, sum of their returns, how sure. → (what it says, passed; None = stays closed or says nothing)
+    pub fn last_year(&self, id: &str, key: &str, now: f64, (sound, usual): (bool, bool), need: f64, play: &dyn Fn(f64) -> Res<(usize, f64, Option<f64>)>) -> Res<(String, Option<bool>)> {
         let old = self.opened(id)?;
-        if let Some(o) = old.iter().find(|o| o.key == key) { return Ok((format!("{} (opened on {}, not measured again)", o.said, day(o.to)), Some(o.ok))) }
+        if let Some(o) = old.iter().find(|o| o.key == key) {
+            let ok = match o.got { Some((gain, sure)) => Some(held(gain, Some(sure), need)), None if need == 0.0 => Some(o.ok), None => None };
+            return Ok((format!("{} (opened on {}, not measured again)", o.said, day(o.to)) + if ok.is_none() { " · how sure it is was not written down then" } else { "" }, ok))
+        }
         if !sound { return Ok(("stays closed: it is opened only when everything else has passed".into(), None)) }
+        if !usual { return Ok(("stays closed: only the set of checks in use opens it".into(), None)) }
         let from = old.iter().map(|o| o.to).fold(cut(now), f64::max);
         if now - from < LOCK { return Ok((format!("already opened for other rules of this idea on {} — a new year is full on {}", day(from), day(from + LOCK)), None)) }
-        let (n, sum) = play(from)?;
+        let (n, sum, sure) = play(from)?;
         if n < FEW { return Ok((format!("stays closed: {n} trades since {}, at least {FEW} are needed", day(from)), None)) }
-        let (said, ok) = (format!("{sum:+.1}% ({n} trades since {})", day(from)), sum > 0.0);
-        self.add(obj! {"idea" => idea(id), "id" => id, "key" => key, "opened" => now, "said" => said.as_str(), "ok" => ok, "at" => iso_ms((now * 1000.0) as i64)})?;      // written before it is shown
+        let Some(sure) = sure else { return Ok(("stays closed: how sure it is cannot be told from these days".into(), None)) };
+        let (said, ok) = (format!("{sum:+.1}% ({n} trades since {}), {:.1}% sure", day(from), (sure * 1000.0).floor() / 10.0), held(sum, Some(sure), need));
+        self.add(obj! {"idea" => idea(id), "id" => id, "key" => key, "opened" => now, "said" => said.as_str(), "ok" => ok, "gain" => sum, "sure" => sure, "at" => iso_ms((now * 1000.0) as i64)})?;      // written before it is shown
         Ok((said, Some(ok)))
     }
 }

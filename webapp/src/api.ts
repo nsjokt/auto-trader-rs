@@ -115,9 +115,9 @@ export interface PineDoc { script: string; coin: string; interval: string; marke
   reject: string[]; check: Record<string, number>; detail: BtDetail | null; open: { opened_at: string; size_usd: number }[] | null }
 export interface PineWatch { script: string; coin: string; interval: string; market: string }
 export interface PineAlertLog { key: string; bar_ms: number; lines: string[]; at: string }
-export interface Axis { name: string; value: string; rule: string; result: 'pass' | 'caution' | 'fail' | 'unknown' }
+export interface Axis { name: string; value: string; rule: string; result: 'pass' | 'caution' | 'fail' | 'unknown'; /** false = measured for reading, it decides nothing; verdicts from before 2027-01-02 do not say, there every check decided */ counts?: boolean }
 /** One judgement of `at-lab judge`; a file the server could not read has only its name and the reason. */
-export type Verdict = { name: string; error: string } | { name: string; what: string; set: string; venue: string; market: string; target: string; tf: string; day: string; verdict: Axis['result']; seen_to: string; tried: number; file: string; trades?: boolean; axes: Axis[]; notes?: { name: string; value: string; rule: string }[] };
+export type Verdict = { name: string; error: string } | { name: string; what: string; set: string; venue: string; market: string; target: string; tf: string; day: string; verdict: Axis['result']; seen_to: string; tried: number; file: string; trades?: boolean; /** the set of checks that decided, and whether it is the one in use (config/judge.yaml) */ checks?: string; in_use?: boolean; axes: Axis[]; notes?: { name: string; value: string; rule: string }[] };
 /** The bars a rule was tested on and the trades it made there (times in seconds, pct = after costs). bars = [time, open, high, low, close]. */
 export interface Drawn { symbol: string; bars: [number, number, number, number, number][]; trades: { side: number; opened: number; closed: number; entry: number; exit: number; pct: number; reason: string }[] }
 export const getVerdictTrades = (file: string) => get<Drawn[]>(`/api/v2/verdicts/${encodeURIComponent(file)}/trades`);

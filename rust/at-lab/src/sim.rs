@@ -30,7 +30,9 @@ pub const PLAIN: Rules = Rules { hold: 0, stop: 0.0, take: 0.0, path: "", open_f
 /// Per signal bar: dir = at the next open after it ends, +1 buys · −1 sells · 0. exit = closes at the next open (empty = no exit by condition).
 /// What decides its own fills, such as a converted Pine script, writes its trades straight into fills (dir and exit stay empty). stop = why no signal could be made.
 #[derive(Clone, Debug, Default)]
-pub struct Signals { pub dir: Vec<i8>, pub exit: Vec<bool>, pub fills: Option<Vec<Fill>>, pub stop: String, /** number of trades closed on a line inside a bar */ pub inside: usize }
+pub struct Signals { pub dir: Vec<i8>, pub exit: Vec<bool>, pub fills: Option<Vec<Fill>>, pub stop: String, /** number of trades closed on a line inside a bar */ pub inside: usize,
+    /** exits of a short (empty = exit counts for both sides) */ pub exit_short: Vec<bool>,
+    /** stop price of a trade entered on this bar's signal; it stays where it is. Without a number the bar enters nothing (empty = no such line) */ pub line: Vec<f64> }
 /// ret = return after costs and funding, mae = worst move against it while held (negative), bars = number of fill bars held.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trade { pub side: i8, pub entry_t: f64, pub exit_t: f64, pub entry: f64, pub exit: f64, pub reason: &'static str, pub ret: f64, pub bars: usize, pub mae: f64 }
@@ -40,13 +42,14 @@ pub struct Run { pub trades: Vec<Trade>, pub equity: Vec<(f64, f64)>, pub realiz
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats { pub apr: f64, pub total: f64, pub mdd_realized: f64, pub mdd_mtm: f64, pub calmar: f64, pub sharpe: f64, pub sortino: f64, pub win: f64, pub trades: usize, pub avg: f64, pub exposure: f64 }
 
-/// One trade entered at the open of fill bar e: (entry index, exit index, exit price, reason, worst move against it). None when it cannot enter.
-pub fn one(b: &Bars, out: &[bool], e: usize, side: i8, r: &Rules) -> Option<(usize, usize, f64, &'static str, f64)> {
+/// One trade entered at the open of fill bar e: (entry index, exit index, exit price, reason, worst move against it). None when it cannot enter. through = how far the price must go beyond the take-profit before it fills (0 = touched is enough).
+pub fn one(b: &Bars, out: &[bool], e: usize, side: i8, r: &Rules, through: f64, line: Option<f64>) -> Option<(usize, usize, f64, &'static str, f64)> {
     let (n, d) = (b.t.len(), side as f64);
     let i = (e..n).find(|i| !b.o[*i].is_nan())?;                                  // if the exchange was closed then, the first open after it
     let (p, due) = (b.o[i], if r.hold > 0 { e + r.hold } else { usize::MAX });
     if due <= i { return None }
-    let (sl, tp) = (p * (1.0 - d * r.stop), p * (1.0 + d * r.take));
+    let (sl, tp) = (line.unwrap_or(p * (1.0 - d * r.stop)), p * (1.0 + d * r.take));
+    if line.is_some_and(|x| !(d * (p - x) > 0.0)) { return None }                 // no line, or the price opens beyond it: nothing to enter
     let past = |x: f64, line: f64, up: bool| if up { x >= line } else { x <= line };
     let slip = |x: f64| x * (1.0 - d * r.stop_slip);
     let (mut mae, mut called, mut last) = (0.0f64, false, i);
@@ -57,11 +60,11 @@ pub fn one(b: &Bars, out: &[bool], e: usize, side: i8, r: &Rules) -> Option<(usi
         let back = |mae: f64, x: f64| mae.min(d * (x / p - 1.0));
         if let (true, Some(why)) = (r.open_first, at_open) { return Some((i, j, b.o[j], why, back(mae, b.o[j]))) }
         let (worst, best) = if side > 0 { (b.l[j], b.h[j]) } else { (b.h[j], b.l[j]) };
-        if r.stop > 0.0 && past(worst, sl, side < 0) {                            // if take-profit was touched in the same bar too, it counts as a stop (the order is unknown)
+        if (r.stop > 0.0 || line.is_some()) && past(worst, sl, side < 0) {                            // if take-profit was touched in the same bar too, it counts as a stop (the order is unknown)
             let x = slip(if r.open_first && past(b.o[j], sl, side < 0) { b.o[j] } else { sl });
             return Some((i, j, x, "disaster_sl", back(back(mae, worst), x)));
         }
-        if r.take > 0.0 && past(best, tp, side > 0) { return Some((i, j, tp, "take_profit", back(mae, worst))) }
+        if r.take > 0.0 && past(best, tp * (1.0 + d * through), side > 0) { return Some((i, j, tp, "take_profit", back(mae, worst))) }
         if let Some(why) = at_open { return Some((i, j, b.o[j], why, back(mae, b.o[j]))) }
         mae = back(mae, worst);
         last = j;
@@ -69,23 +72,31 @@ pub fn one(b: &Bars, out: &[bool], e: usize, side: i8, r: &Rules) -> Option<(usi
     (!r.whole).then(|| (i, last, b.c[last], "eod", mae))
 }
 
-/// Signals → (side to enter, exit) per fill bar. late = how many signal bars late.
-fn place(s: &Sym, g: &Signals, late: usize) -> Res<(Vec<i8>, Vec<bool>)> {
+struct Placed { dir: Vec<i8>, long: Vec<bool>, short: Vec<bool>, line: Vec<f64> }
+/// Signals → what happens per fill bar. late = how many signal bars late.
+fn place(s: &Sym, g: &Signals, late: usize) -> Res<Placed> {
     let n = s.path.t.len();
     if g.dir.len() != s.sig.t.len() || !(g.exit.is_empty() || g.exit.len() == g.dir.len()) { return Err(format!("signals {} and exits {} differ from the {} bars", g.dir.len(), g.exit.len(), s.sig.t.len())) }
-    let (mut dir, mut out) = (vec![0; n], vec![false; if g.exit.is_empty() { 0 } else { n }]);
-    for (k, x) in s.next.iter().enumerate() {
-        let at = x + late * s.per;
+    if [g.exit_short.len(), g.line.len()].iter().any(|k| ![0, g.dir.len()].contains(k)) { return Err(format!("exits of shorts {} and stop lines {} differ from the {} bars", g.exit_short.len(), g.line.len(), g.dir.len())) }
+    let bars = |k: usize| if k == 0 { 0 } else { n };
+    let mut x = Placed { dir: vec![0; n], long: vec![false; bars(g.exit.len())], short: vec![false; bars(g.exit_short.len())], line: vec![f64::NAN; bars(g.line.len())] };
+    for (k, next) in s.next.iter().enumerate() {
+        let at = next + late * s.per;
         if at >= n { continue }
         if !(-1..=1).contains(&g.dir[k]) { return Err(format!("a signal must be -1, 0 or 1 ({})", g.dir[k])) }
-        dir[at] = g.dir[k];
-        if let Some(x) = g.exit.get(k) { out[at] = *x }
+        x.dir[at] = g.dir[k];
+        if let Some(o) = g.exit.get(k) { x.long[at] = *o }
+        if let Some(o) = g.exit_short.get(k) { x.short[at] = *o }
+        if let Some(l) = g.line.get(k) { x.line[at] = *l }
     }
-    Ok((dir, out))
+    if g.exit_short.is_empty() { x.short = x.long.clone() }
+    Ok(x)
 }
 
 /// One symbol, one trade after another without overlap. cost = round-trip cost ratio, start = enters from this time (s) on.
-pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: f64) -> Res<Run> {
+pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: f64) -> Res<Run> { simulate_through(s, g, r, cost, late, start, 0.0) }
+/// The same with a take-profit that fills only after the price went `through` beyond it. No field of `Rules`: those are part of the key in the book of tries, and a new one would forget every try so far.
+pub fn simulate_through(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: f64, through: f64) -> Res<Run> {
     if !(cost > 0.0 && cost < 1.0) { return Err(format!("the cost must be above 0 ({cost})")) }
     if !g.stop.is_empty() { return Err(g.stop.clone()) }
     if r.lock && r.hold == 0 { return Err("lock waits for the time stop, and there is none (hold 0)".into()) }
@@ -105,7 +116,7 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         // shortcut: not with the optimistic old rules (open_first off: judge refuses those with a stop or a take-profit) and not on bars shorter than 8 hours (one settlement at most, at the very start), so that both stay equal to the old Python tool trade by trade
         let extra = if (r.open_first || g.fills.is_some()) && b.tf >= 8.0 * 3600.0 { d * s.within[j] } else { 0.0 };
         let extra = match reason { "eod" => extra, "time_stop" | "signal_exit" => 0.0, "script" if x == b.o[j] => 0.0, _ => extra.max(0.0) };
-        let gone = r.stop == 0.0 && mae <= -1.0;                                  // a short without a stop whose price doubles = liquidated on the spot (coming back earns nothing)
+        let gone = r.stop == 0.0 && g.line.is_empty() && mae <= -1.0;                                  // a short without a stop whose price doubles = liquidated on the spot (coming back earns nothing)
         let (ret, reason) = if gone { (-1.0, "liquidated") } else { (net(x, j) - extra, reason) };
         let cap = (cap * (1.0 + ret)).max(0.0);
         run.trades.push(Trade { side, entry_t: b.t[i], exit_t: b.t[j], entry: p, exit: x, reason, ret, bars: j - i, mae });
@@ -115,7 +126,7 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         cap
     };
     if let Some(f) = &g.fills {
-        if !r.path.is_empty() || r.hold > 0 || r.stop > 0.0 || r.take > 0.0 || !g.dir.is_empty() || !g.exit.is_empty() { return Err("no exit rules are put on top of a signal that fills by itself".into()) }
+        if !r.path.is_empty() || r.hold > 0 || r.stop > 0.0 || r.take > 0.0 || !g.dir.is_empty() || !g.exit.is_empty() || !g.exit_short.is_empty() || !g.line.is_empty() { return Err("no exit rules are put on top of a signal that fills by itself".into()) }
         let mut free = 0;
         for f in f {
             if f.entry.0 < free || f.exit.is_some_and(|x| x.0 < f.entry.0) || f.side.abs() != 1 || !(f.entry.1 > 0.0) { return Err(format!("trades overlap or are reversed: {f:?}")) }
@@ -135,11 +146,11 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         run.exposure = held as f64 / (n - from) as f64;
         return Ok(run);
     }
-    let (dir, out) = place(s, g, late)?;
+    let Placed { dir, long: out, short: out_short, line } = place(s, g, late)?;
     let mut e = from;
     while e < n {
         let short = r.whole && e + s.per * (1 - late.min(1)) + r.hold >= n;      // so that it uses the same signals as the one a bar late — the one on time also asks for one more bar
-        let Some((i, j, x, reason, mae)) = (dir[e] != 0 && !short).then(|| one(b, &out, e, dir[e], r)).flatten() else { e += 1; continue };
+        let Some((i, j, x, reason, mae)) = (dir[e] != 0 && !short).then(|| one(b, if dir[e] > 0 { &out } else { &out_short }, e, dir[e], r, through, line.get(e).copied())).flatten() else { e += 1; continue };
         cap = book(&mut run, cap, (dir[e], i, b.o[i]), (j, x, reason, mae));
         if cap == 0.0 { break }                                                  // bankrupt — going on with negative capital would turn the next big loss into a profit
         e = if r.lock { e + r.hold.max(1) } else { j + 1 };

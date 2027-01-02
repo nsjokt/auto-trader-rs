@@ -297,3 +297,25 @@ fn a_line_touched_exactly_is_filled() {
     let b = play(conf(), &bars, |k, b| if k == 0 { b.entry("S", false, N, N, N, "", 0.0); b.exit("X", "S", N, N, [N, 96.66, N, 102.1], FLAT) });
     assert_eq!(trades(&b), [(-1.0, 1.0, 1.0, 100.0, 2.0, 102.1)]);
 }
+
+/// Coins that cost next to nothing are held by the million, and there the last digit of a number is worth about a lot. Whichever way all of it is closed, nothing is left and the next entry is a new position (found 2027-01-02: 34097226.62341789 left 1e-8 behind and years of trades became one).
+#[test]
+fn closing_everything_leaves_nothing_of_a_coin_held_by_the_million() {
+    let mut x = 3_409_722_662_341_789u64;
+    for i in 0..4_000 {
+        let q = x as f64 * 1e-8 * 10f64.powi(i % 5);      // 1e5 to 1e12 coins
+        let p = 1000.0 / q;
+        let c = |margin: f64| Conf { capital: 1001.0, lot: 1e-8, tick: p / 1e6, margin: [margin; 2], ..conf() };
+        let bars = [[p; 4]; 5];
+        for (way, any) in [("close", false), ("close", true), ("all", false), ("exit", false), ("turn", false)] {
+            let b = play(Conf { any, ..c(0.0) }, &bars, |k, b| match (k, way) {
+                (0, _) => b.entry("L", true, q, N, N, "", 0.0),
+                (1, "close") => b.close("L", N, N, false, 0), (1, "all") => b.close_all(false, 0), (1, "exit") => b.exit("X", "L", N, N, [N, p * 0.5, N, N], FLAT), (1, "turn") => b.entry("S", false, q, N, N, "", 0.0),
+                (3, "turn") => b.entry("L", true, q, N, N, "", 0.0), (3, _) => b.close("L", N, N, false, 0), (2, _) => b.entry("L", true, q, N, N, "", 0.0), _ => {}
+            });
+            let n = |p: u64| b.closed.iter().chain(&b.open).filter(|t| t.pos == p).count();
+            assert!((1..=3).all(|p| n(p) <= 1) && n(1) == 1 && n(2) == 1, "{way} {any} {q}: {:?}", b.closed.iter().chain(&b.open).map(|t| (t.pos, t.qty)).collect::<Vec<_>>());
+        }
+        x = (x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)) % 10_000_000_000_000_000 + 10_000_000_000_000;
+    }
+}

@@ -57,7 +57,7 @@ pub fn dead(l: &[Vec<Asked>]) -> Vec<String> {
 pub fn axis(id: &str, sec: &serde_json::Value, syms: &[(String, Sym)]) -> Option<Axis> {
     let p = find(id)?;
     let (value, ok) = match same(p, sec, syms) { Ok(x) => x, Err(e) => (e, false) };
-    Some(Axis { name: "same as the paper engine", value, rule: "every entry and exit bar of the engine's replay and of the script are the same (a stop within the bar may differ in price only). What the emergency stop closed first is only counted".into(), from: "design M107.4b", ok: Some(ok) })
+    Some(Axis { name: "same as the paper engine", value, rule: "every entry and exit bar of the engine's replay and of the script are the same (a stop within the bar may differ in price only). What the emergency stop closed first is only counted".into(), from: "design M107.4b", ok: Some(ok), counts: true })
 }
 fn same(p: &Plugin, sec: &serde_json::Value, syms: &[(String, Sym)]) -> Res<(String, bool)> {
     if !p.paper.is_empty() { return Err(format!("cannot be traded on paper — {}", p.paper.join(" · "))) }

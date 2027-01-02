@@ -7,7 +7,7 @@ use crate::sim::{Rules, Signals};
 pub static ALL: &[&Candidate] = &[&channel::IT];
 mod channel;
 #[cfg(private)]
-mod private;
+pub(crate) mod private;
 #[cfg(private)]
 fn private() -> &'static [&'static Candidate] { private::ALL }
 #[cfg(not(private))]

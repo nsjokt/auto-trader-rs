@@ -75,34 +75,34 @@ Both fetch the bars of BTC and ETH from Binance and Upbit, from the first one th
 
 ## What came out
 
-On 1 January 2027, without the lines about files. A line starts with the exchange, the market, the coin and the length of a bar; `base` is the set of parameters:
+On 2 January 2027, without the lines about files. A line starts with the exchange, the market, the coin and the length of a bar; `base` is the set of parameters:
 
 ```
 == sma_trend
 pass binance/spot/BTC/1d base: 56 trades · +47.9% a year · deepest fall -64.1% · just holding +45.8% a year
-pass binance/spot/ETH/1d base: 54 trades · +40.6% a year · deepest fall -74.5% · just holding +32.3% a year
-pass upbit/spot/BTC/1d base: 50 trades · +49.4% a year · deepest fall -65.7% · just holding +50.8% a year
-pass upbit/spot/ETH/1d base: 43 trades · +32.0% a year · deepest fall -71.6% · just holding +36.7% a year
-verdict: fail · fail [concentration (10%, at most 10 trades), regime (years), T1 share of the best year, T3 losing years, placebo] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
+pass binance/spot/ETH/1d base: 54 trades · +40.5% a year · deepest fall -74.5% · just holding +32.4% a year
+pass upbit/spot/BTC/1d base: 50 trades · +49.3% a year · deepest fall -65.7% · just holding +50.7% a year
+pass upbit/spot/ETH/1d base: 43 trades · +32.0% a year · deepest fall -71.6% · just holding +36.9% a year
+verdict: fail · fail [concentration (10%, at most 10 trades), better than luck, still alive] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
 
 == pullback
 pass binance/spot/BTC/4h base: 29 trades · +0.0% a year · deepest fall -34.8% · just holding +45.7% a year
-fail binance/spot/ETH/4h base: 31 trades · -6.1% a year · deepest fall -49.4% · just holding +32.4% a year
+fail binance/spot/ETH/4h base: 31 trades · -6.1% a year · deepest fall -49.4% · just holding +32.5% a year
 fail upbit/spot/BTC/4h base: 35 trades · -1.3% a year · deepest fall -40.5% · just holding +50.5% a year
-fail upbit/spot/ETH/4h base: 37 trades · -8.3% a year · deepest fall -53.5% · just holding +36.7% a year
-verdict: fail · fail [slippage (0.4% round trip), slippage (0.3% per side), last two years (from the end of the data), concentration (10%, at most 10 trades), survivorship, regime (years), exchange consistency, T1 share of the best year, T2 yearly return without that year, T3 losing years, placebo, fill assumptions] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
+fail upbit/spot/ETH/4h base: 37 trades · -8.3% a year · deepest fall -53.5% · just holding +36.8% a year
+verdict: fail · fail [slippage (0.4% round trip), slippage (0.3% per side), last two years (from the end of the data), concentration (10%, at most 10 trades), survivorship, exchange consistency, T2 yearly return without that year, better than luck, still alive, fill assumptions] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
 
 == channel
 pass binance/spot/BTC/1d base: 39 trades · +51.4% a year · deepest fall -54.0% · just holding +45.8% a year
-pass binance/spot/ETH/1d base: 42 trades · +42.5% a year · deepest fall -67.9% · just holding +32.3% a year
-pass upbit/spot/BTC/1d base: 40 trades · +58.5% a year · deepest fall -72.5% · just holding +50.8% a year
-pass upbit/spot/ETH/1d base: 38 trades · +73.8% a year · deepest fall -65.9% · just holding +36.7% a year
-verdict: fail · fail [T1 share of the best year, T4 worst month] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
+pass binance/spot/ETH/1d base: 42 trades · +42.5% a year · deepest fall -67.9% · just holding +32.4% a year
+pass upbit/spot/BTC/1d base: 40 trades · +58.5% a year · deepest fall -72.5% · just holding +50.7% a year
+pass upbit/spot/ETH/1d base: 38 trades · +73.7% a year · deepest fall -65.9% · just holding +36.9% a year
+verdict: fail · fail [better than luck, still alive] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
 ```
 
 Your numbers will differ a little: the newest year is left out on purpose (see below), so the period moves on every day.
 
-The period is 2017 to the end of 2025. In words: `sma_trend` earned about as much as holding the coin. `channel` earned more, and how much more depends on the exchange: +42.5% a year with ETH on Binance, +73.8% on Upbit, by the same rule. A gap like that shows how much chance is in such a number. Both fell by more than half on the way. `pullback` earned nothing.
+The period is 2017 to the end of 2025. In words: `sma_trend` earned about as much as holding the coin. `channel` earned more, and how much more depends on the exchange: +42.5% a year with ETH on Binance, +73.7% on Upbit, by the same rule. A gap like that shows how much chance is in such a number. Both fell by more than half on the way. `pullback` earned nothing.
 
 ## How to read it
 
@@ -112,7 +112,7 @@ The period is 2017 to the end of 2025. In words: `sma_trend` earned about as muc
 - **pass, fail in front of a line** means little: at least 20 trades and a return above zero, also when every entry comes one bar late.
 - **The last line, `verdict`, is the one that counts.** `fail` names the checks that failed, `unknown` what could not be measured (no paper trades to compare with; the last year is not opened for a strategy that failed), `caution` a weak spot.
 
-Good-looking returns and a failed verdict are no contradiction. Both coins rose a great deal in these years, and almost any rule that was often in the market earned something. The verdict asks whether the rule did it: is it better than the same number of trades at random times, does it hold without its best year and its best trades, did it earn in most years. Expect your own ideas to fail here too. The checks one by one: [`DEVELOPMENT.md`](DEVELOPMENT.md), section 3.
+Good-looking returns and a failed verdict are no contradiction. Both coins rose a great deal in these years, and almost any rule that was often in the market earned something. The verdict asks whether the rule did it: is it better than the luckiest of many useless rules, does it hold without its best year and its best trades, did it still earn in the last year. Expect your own ideas to fail here too. The checks one by one: [`DEVELOPMENT.md`](DEVELOPMENT.md), section 3.
 
 **The last year is closed.** All numbers end one year before today. That year is opened once, by the verdict, when everything else has passed.
 

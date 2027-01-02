@@ -8,10 +8,11 @@
 //!   at-ops status                     containers · state of each engine · the screen's checks (red = fail)
 //!   at-ops logs [15m]                 error lines of each container (equal lines counted together)
 //!   at-ops closed [7d|30d|90d|all]    the closed trades of every engine, newest first: size, P&L, why it closed (read from the running screen)
+//!   at-ops costs [7d|30d|90d|since_isolation|all]   what the paper fills cost: every trade beside the price of the minute it was filled in, asked at the exchange (default since the wallets were separated, 2026-11-21 — the ledger before is not to be trusted; about a second a trade)
 //!   at-ops ci                         after a push: is main on GitHub, and did its tests of that commit pass (waits up to an hour, pushes nothing)
 //!   at-ops drill                      stops rustbot for 90 seconds: does rustguard take over and give back
 //!   at-ops clock [situation…|all]     bar-close emulator: runs the code of this folder in temporary containers whose clock stands just before the next close (about 7 minutes a situation, operation is only read). daily (default) · bar2h · daily_late · daily_missing · daily_guard · stocks (stock daily bars — once for each market with an engine that is on; a market that cannot be rehearsed is a fail). load=<number> = that many copies of the operating engines run along at midnight (load test). with=<yaml> = the file is laid over the copy's config only (to try a strategy that is not on yet — section, share, wallet part). Example: at-ops lock at-ops clock all
-//!   at-ops screen [address…] [--base http://127.0.0.1:8000] [--secs 15] [--out results/render]   screen check: opens the seven screens in desktop and phone width, looks for errors, too wide pages and code values and keeps pictures, then looks whether the board's values keep changing and whether all panels follow a new symbol or interval. With addresses only those screens (without the board's check over time). Reads only
+//!   at-ops screen [address…] [--base http://127.0.0.1:8000] [--secs 15] [--out results/render]   screen check: opens the seven screens in desktop and phone width, looks for errors, too wide pages and code values and keeps pictures, then looks whether the board's values keep changing and whether all panels follow a new symbol or interval, and works the chart page with the mouse (drawings, replay, alerts, overlays, failing answers; nothing it does is saved). With addresses only those screens (/app/ and /app/chart with what is done on them). Reads only
 //!   at-ops screen --lang [address…] [--base …]   every screen in English and Korean with everything unfolded: which texts stayed in the other language (about 3 minutes). Notes, headlines and reasons of the model stay as they were written
 //!   at-ops hook guard|save|open       Claude Code hooks (called by .claude/hooks/run.sh): asks the user before live or sizing is changed · keeps the session record · puts it into a new session
 //!   at-ops backup-check               is the last ledger backup new, does it unpack, is it whole
@@ -29,7 +30,7 @@
 //!   at-ops watchdog --check [--root repository]   only looks, starts nothing and alerts nobody (with --root the ledger backup too)
 //! Everywhere: --root repository (default = searched upwards from the present folder).
 use at_jobs::alerts;
-use at_ops::{ci, clock, hook, screen, settle, ship, stack, tools, tree, watchdog, Res};
+use at_ops::{chart, ci, clock, fills, hook, screen, settle, ship, stack, tools, tree, watchdog, Res};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -166,6 +167,12 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         "logs" => { few(1)?; verdict(ops().logs(rest.first().map_or("15m", String::as_str))?) }
         "ci" => { few(0)?; at_runtime::live::catch_signals(); verdict(ci::go(&root, "gh", &at_ops::nap)?) }
         "closed" => { few(1)?; for l in ops().closed(rest.first().map_or("7d", String::as_str))? { println!("{l}") } verdict(vec![]) }
+        "costs" => {
+            few(1)?;
+            let now = (at_ops::now_s() * 1000.0) as i64;
+            for l in ops().costs(rest.first().map_or("since_isolation", String::as_str), &mut |p, c, t| fills::minute(p, c, t, now))? { println!("{l}") }
+            verdict(vec![])
+        }
         "drill" => { few(0)?; at_runtime::live::catch_signals(); verdict(ops().drill()?) }
         "clock" => { at_runtime::live::catch_signals(); verdict(clock::go(&root, rest)?) }
         "screen" => {
@@ -177,11 +184,11 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
             if a.flags.contains_key("lang") { return verdict(screen::languages(base, &all, &out)?) }
             let mut bad = screen::pages(base, &all, &out, 4.0)?;
             println!("pictures = {}", out.display());
-            if rest.is_empty() {
-                let (b, unsure) = screen::board(base, secs)?;
-                bad.extend(b);
-                if bad.is_empty() && !unsure.is_empty() { return Err(format!("unknown (what was looked at is fine) — {}", unsure.join(" · "))) }
-            }
+            let on = |p: &str| all.iter().any(|x| x == p);
+            if on("/app/chart") { bad.extend(chart::chart(base)?) }
+            let (b, unsure) = if on("/app/") { screen::board(base, secs)? } else { (vec![], vec![]) };
+            bad.extend(b);
+            if bad.is_empty() && !unsure.is_empty() { return Err(format!("unknown (what was looked at is fine) — {}", unsure.join(" · "))) }
             verdict(bad)
         }
         "backup-check" => { few(0)?; println!("{}", stack::backup_check(&root.join("reports/db_backup"), at_ops::now_s(), 26.0)?); verdict(vec![]) }

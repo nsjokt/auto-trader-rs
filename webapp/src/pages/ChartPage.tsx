@@ -258,7 +258,7 @@ export default function ChartPage() {
     }).catch(e => { clearTimeout(wd); L.loading = false; setStatus(tr('Past bars failed (drag to retry): {why}', { why: e.message })); });
   };
   const lazyRef = useRef(lazyLoad); lazyRef.current = lazyLoad;
-  (window as any).__appChart = { bars: () => bars.current, sel: () => sel.current, lazy: (f: number) => lazyRef.current(f), range: () => V.current?.chart().timeScale().getVisibleLogicalRange(), V: () => V.current };   // for the interaction check (scripts/app_chart_check.py)   // the chart subscribes once at first → always the latest function
+  (window as any).__appChart = { bars: () => bars.current, sel: () => sel.current, lazy: (f: number) => lazyRef.current(f), range: () => V.current?.chart().timeScale().getVisibleLogicalRange(), V: () => V.current };   // for the chart check (rust/at-ops/src/chart.rs)   // the chart subscribes once at first → always the latest function
 
   const jumpTo = async (ts: number) => {
     const key = sel.current;
@@ -445,7 +445,7 @@ export default function ChartPage() {
       <div className={split ? 'cmain nosside' : 'cmain'}>
         <div className="cstage">
           <div ref={box} className="cprice" id="pPrice" style={{ visibility: split ? 'hidden' : 'visible' }} />
-          {split && ready ? <SplitView strat={strat} coin={coin} iv={iv} onStatus={setStatus} /> : null}
+          {split && ready && coin ? <SplitView strat={strat} coin={coin} iv={iv} onStatus={setStatus} /> : null}
           <div ref={legend} className="clegend" />
           <div ref={objtree} className="cobjtree" />
           <div ref={drawEdit} className="pop drawedit" style={{ display: 'none' }} />

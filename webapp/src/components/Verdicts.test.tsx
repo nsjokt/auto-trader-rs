@@ -32,6 +32,14 @@ it('what failed comes first, then what could not be told; what passed is folded;
   expect(h).toContain('versions tried for this idea so far: 3');
   expect(h).not.toMatch(/<button|<a /);
 });
+it('a check that does not decide is shown apart and counted nowhere; a verdict by another set of checks says so', () => {
+  const h = of([{ ...one, axes: [axis('sample', 'pass'), { ...axis('placebo', 'fail'), counts: false }], checks: 'mine', in_use: false }]);
+  expect(h).toContain('1 of 1 checks passed');
+  expect(h).not.toContain('1 failed');
+  expect(h.indexOf('Show 1 more checks that do not decide')).toBeLessThan(h.indexOf('Better than chance'));
+  expect(h).toContain('By the set of checks &quot;mine&quot;');
+  expect(of([{ ...one, checks: 'standard', in_use: true }])).not.toContain('By the set of checks');
+});
 it('an unreadable file is named and is no verdict; a check this screen does not know keeps its own name', () => {
   const h = of([{ name: 'half', error: 'could not read the verdict file' }, { ...one, axes: [axis('brand new check', 'pass')] }]);
   expect(h).toContain('could not read the verdict file');

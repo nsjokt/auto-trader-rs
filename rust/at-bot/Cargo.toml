@@ -8,3 +8,7 @@ publish = false
 at-engines = { path = "../at-engines" }
 at-runtime = { path = "../at-runtime" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+arrow-array = "53"
+parquet = { version = "53", default-features = false, features = ["arrow", "snap"] }

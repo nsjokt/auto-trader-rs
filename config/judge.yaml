@@ -1,0 +1,51 @@
+# Which checks decide the verdict on a strategy candidate (at-lab judge).
+# true = the check decides. false, or no line at all = it is still measured and shown, but for reading only.
+# A number instead of true = it decides with that limit (only for checks that take one). `at-lab checks` lists every check and every set.
+# Always decide, so they need no line: sample, repeatable, no ruin, look-ahead, fill assumptions, the closed last year.
+#
+# Change the set BEFORE a candidate is measured. A set picked because something passes it proves nothing.
+# How often a set is wrong: `at-lab calibrate` judges rules without any skill and rules with a known edge by every set below.
+# `at-lab judge … --checks <set>` shows what another set would say; only the one in use opens the closed year, and only its pass leads to paper trading.
+
+use: standard
+
+sets:
+  # Since 2027-01-02 (the user). Registered before it was measured, 1000 runs a column: of the strong trends planted into three pairs of coins it finds 11 to 66%, the set before 1 to 11%.
+  standard:
+    slippage (0.4% round trip): true
+    slippage (0.3% per side): true
+    entering one bar late: true
+    last two years (from the last exit): true
+    last two years (from the end of the data): true
+    concentration (10%, at most 10 trades): true
+    concentration (20 trades): true          # missing only this one is a caution, a person decides
+    survivorship: true
+    exchange consistency: true
+    T2 yearly return without that year: true
+    T6 calendar years: true
+    correlation with operation: true
+    better than luck: 0.99
+    still alive: 0.80
+    the closed last year: 0.70
+
+  # Until 2027-01-02
+  before:
+    slippage (0.4% round trip): true
+    slippage (0.3% per side): true
+    entering one bar late: true
+    last two years (from the last exit): true
+    last two years (from the end of the data): true
+    concentration (10%, at most 10 trades): true
+    concentration (20 trades): true
+    survivorship: true
+    regime (years): 0.70
+    exchange consistency: true
+    T1 share of the best year: true
+    T2 yearly return without that year: true
+    T3 losing years: true
+    T4 worst month: true
+    T5 losing months in a row: true
+    T6 calendar years: true
+    correlation with operation: true
+    placebo: true
+    the closed last year: 0          # only its sum

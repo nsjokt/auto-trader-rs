@@ -7,11 +7,15 @@
 //!     strategies/private/<name>.idea.md (a strategy in words) → <name>.pine next to it, written by the subscription's model: one call, a second one when the converter refuses the first script. Never overwrites a script.
 //!   at-lab <candidate|operating strategy> --venues binance --markets spot --targets BTC+ETH,SOL --tfs 2h,1d
 //!          [--sets name,…] [--start date] [--end date] [--no-common] [--min-trades 20] [--workers N] [--data folder] [--out folder] [--trades file] [--root repository]
-//!   at-lab judge <candidate> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets name] [--settle settlement folder] [--workers N] [--data folder] [--out folder] [--root repository]
+//!   at-lab judge <candidate> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets name] [--checks set] [--settle settlement folder] [--workers N] [--data folder] [--out folder] [--root repository]
 //!     Promotion verdict (one cell, first exchange = where it would run). The period is always all of the data — it cannot be chosen. Exit code 0 pass · 2 fail, unknown or caution · 1 the run failed. Writes neither config nor waiting list.
 //!     --targets: a comma = another cell, + = the symbols of one cell · --no-common = each cell uses all its own data instead of the common period · --trades = one line per trade
-//!   at-lab calibrate [--venue binance] [--market spot] [--targets BTC+ETH] [--tf 1d] [--rules channel,…] [--runs 400] [--workers N] [--data folder] [--out file] [--root repository]
+//!   at-lab checks [--root repository]
+//!     Every check of the verdict and the sets of them in config/judge.yaml: which decide, with which limit, and which are for reading.
+//!   at-lab calibrate [--venue binance] [--market spot] [--targets BTC+ETH] [--tf 1d] [--rules channel,…] [--runs 400] [--first 0] [--workers N] [--data folder] [--out file] [--root repository]
 //!     How often the judge is wrong: judges rules that enter by dice and rules on prices whose direction was tossed anew (every pass is a mistake), then the same with a trend of known size put in (every miss is one). Keeps no count of tries.
+//!   at-lab wide <bundle> [--rules name,…] [--data folder] [--workers N] [--out file] [--root repository]
+//!     Rules that look at thirty coins side by side (ranks, distance to BTC, several exchanges), moved from the archive branch: returns per rule and exchange over the period they were registered for. No verdict: what became of them stands in their files.
 //!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data folder] [--workers N] [--root repository]
 //!     Before measuring, looks at the bar and funding files the cells will read: end time · missing bars · bad values. Exit code 1 when one is stale, missing or faulty.
 //!     --fetch = gets the files that are missing for the symbols named in --targets, continues stale files from the exchange, asks it for the bars missing in between (what it does not have either is written to data/holes.json) and looks again. A cell stops at a hole nobody asked about. When an overlapping bar differs from the exchange's value it says so and replaces it
@@ -70,11 +74,11 @@ fn go() -> Res<(String, i32)> {
     }
     if name == "calibrate" {
         let mut f: HashMap<String, String> = HashMap::new();
-        while let Some(x) = it.next() { if !["--venue", "--market", "--targets", "--tf", "--rules", "--runs", "--workers", "--data", "--out", "--root"].contains(&x.as_str()) { return Err(format!("unknown argument {x}")) } let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
+        while let Some(x) = it.next() { if !["--venue", "--market", "--targets", "--tf", "--rules", "--runs", "--first", "--workers", "--data", "--out", "--root"].contains(&x.as_str()) { return Err(format!("unknown argument {x}")) } let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
         let (root, now) = (at_ops::root(f.get("--root"))?, at_ops::now_s());
         let text = |k: &str, d: &str| f.get(k).map_or(d.to_string(), |s| s.clone());
         let num = |k: &str, d: usize| f.get(k).map_or(Ok(d), |v| v.parse::<usize>().map_err(|_| format!("{k}: not a number ({v})")));
-        let a = at_lab::calibrate::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venue: text("--venue", "binance"), market: text("--market", "spot"), target: text("--targets", "BTC+ETH").to_uppercase(), tf: text("--tf", "1d"), rules: text("--rules", "channel").split(',').map(String::from).collect(), runs: num("--runs", 400)?, workers: num("--workers", std::thread::available_parallelism().map_err(|e| e.to_string())?.get())?, now };
+        let a = at_lab::calibrate::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venue: text("--venue", "binance"), market: text("--market", "spot"), target: text("--targets", "BTC+ETH").to_uppercase(), tf: text("--tf", "1d"), rules: text("--rules", "channel").split(',').map(String::from).collect(), runs: num("--runs", 400)?, first: num("--first", 0)? as u64, workers: num("--workers", std::thread::available_parallelism().map_err(|e| e.to_string())?.get())?, now, plans: at_lab::checks::plans(&root)? };
         let md = at_lab::calibrate::run(&a)?;
         let out = f.get("--out").map_or(root.join("results/lab/calibrate").join(format!("{}.md", at_ops::settle::today(now))), PathBuf::from);
         if let Some(d) = out.parent() { std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))? }
@@ -111,8 +115,25 @@ fn go() -> Res<(String, i32)> {
         let one = ["--markets", "--targets", "--tfs"].iter().all(|k| rest.iter().any(|r| r.0 == *k && !r.1.contains(',')));
         return if one { Ok((String::new(), run(true)?)) } else { Ok(("no verdict for more than one cell — one at a time with at-lab judge".into(), 0)) };
     }
+    if name == "wide" {
+        let u = "usage: at-lab wide <bundle> [--rules name,…] [--data folder] [--workers N] [--out file] [--root repository]";
+        let id = it.next().ok_or(u)?;
+        let mut f: HashMap<String, String> = HashMap::new();
+        while let Some(x) = it.next() { if !["--rules", "--data", "--workers", "--out", "--root"].contains(&x.as_str()) { return Err(format!("unknown argument {x}")) } let v = it.next().ok_or_else(|| format!("{x} needs a value"))?; f.insert(x, v); }
+        let b = at_lab::wide::all().iter().find(|b| b.id == id).ok_or_else(|| format!("no bundle {id} — {}", at_lab::wide::all().iter().map(|b| b.id).collect::<Vec<_>>().join(", ")))?;
+        let root = at_ops::root(f.get("--root"))?;
+        let only: Vec<String> = f.get("--rules").map_or(vec![], |r| r.split(',').map(str::to_string).collect());
+        let workers = f.get("--workers").map_or(Ok(8), |w| w.parse().map_err(|_| format!("--workers {w}")))?;
+        let (rows, md) = at_lab::wide::run(&f.get("--data").map_or(root.join("data"), PathBuf::from), b, &only, workers)?;
+        let out = f.get("--out").map_or(root.join("results/lab/wide").join(format!("{id}-{}.md", at_ops::settle::today(at_ops::now_s()))), PathBuf::from);
+        if let Some(d) = out.parent() { std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))? }
+        at_ops::replace(&out, &md)?;
+        if rows.is_empty() { return Err(format!("{}: not one rule ran", out.display())) }
+        return Ok((format!("{} rows → {}", rows.len(), out.display()), 0));
+    }
     if name == "list" {
         for c in candidates::all() { println!("{:<22} {} · parameter sets {}", c.id, c.what, c.sets.len()) }
+        for b in at_lab::wide::all() { println!("{:<22} {} · rules {} (at-lab wide)", b.id, b.what, b.rules.len()) }
         println!("operating strategies: {}", at_engines::registry::strategies().iter().map(|s| s.decl.id).collect::<Vec<_>>().join(" "));
         return Ok((String::new(), 0));
     }
@@ -121,6 +142,10 @@ fn go() -> Res<(String, i32)> {
         let (what, root) = match (it.next(), it.next().as_deref(), it.next(), it.next()) { (Some(n), None, ..) => (n, None), (Some(n), Some("--root"), Some(r), None) => (n, Some(r)), _ => return Err(u.into()) };
         let w = at_lab::idea::World { bin: "claude", day: at_ops::settle::today(at_ops::now_s()), clock: &|| (at_ops::now_s() * 1000.0) as i64, nap: &|s| std::thread::sleep(std::time::Duration::from_secs_f64(s)) };
         return at_lab::idea::go(&at_ops::root(root.as_ref())?, &what, &w).map(|s| (s, 0));
+    }
+    if name == "checks" {
+        let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("usage: at-lab checks [--root repository]".into()) };
+        return Ok((at_lab::checks::table(&at_lab::checks::plans(&at_ops::root(root.as_ref())?)?).trim_end().into(), 0));
     }
     if name == "plugins" {
         let root = match (it.next().as_deref(), it.next(), it.next()) { (None, ..) => None, (Some("--root"), Some(r), None) => Some(r), _ => return Err("usage: at-lab plugins [--root repository]".into()) };
@@ -131,10 +156,10 @@ fn go() -> Res<(String, i32)> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--no-common" | "--start" | "--end" | "--min-trades" | "--trades" if judge => return Err(format!("a verdict does not take {x} — with a chosen span or bar it would be no verdict")),
-            "--settle" if !judge => return Err("--settle only goes with judge".into()),
+            "--settle" | "--checks" if !judge => return Err(format!("{x} only goes with judge")),
             "--no-common" => common = false,
             "--fetch" => fetch_data = true,
-            "--venues" | "--markets" | "--targets" | "--tfs" | "--sets" | "--start" | "--end" | "--min-trades" | "--workers" | "--data" | "--out" | "--settle" | "--trades" | "--root" => { let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
+            "--venues" | "--markets" | "--targets" | "--tfs" | "--sets" | "--start" | "--end" | "--min-trades" | "--workers" | "--data" | "--out" | "--settle" | "--checks" | "--trades" | "--root" => { let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
             _ => return Err(format!("unknown argument {x}\n{usage}")),
         }
     }
@@ -168,8 +193,8 @@ fn go() -> Res<(String, i32)> {
         start: date("--start")?, end: date("--end")?, common, min_trades: num("--min-trades", 20)?, workers: num("--workers", cores)?, now, root, name };
     let out = f.get("--out").map_or(a.root.join("results/lab").join(&a.name).join(at_ops::settle::today(now)), PathBuf::from);
     if judge {
-        let (v, line) = at_lab::judge::run(&a, &f.get("--settle").map_or(a.root.join("results/settlement"), PathBuf::from), &out, &book)?;
-        return Ok((line, if v == "pass" { 0 } else { 2 }));
+        let (v, line) = at_lab::judge::run(&a, f.get("--checks").map(String::as_str), &f.get("--settle").map_or(a.root.join("results/settlement"), PathBuf::from), &out, &book)?;
+        return Ok((line.clone(), if v == "pass" && line.starts_with("verdict: ") { 0 } else { 2 }));      // "verdict by <set>: pass" = another set than the one in use, no pass
     }
     let lab = candidates::find(&a.name);
     if lab.is_some() {

@@ -128,8 +128,10 @@ dependencies = [
 name = "at-bot"
 version = "0.1.0"
 dependencies = [
+ "arrow-array",
  "at-engines",
  "at-runtime",
+ "parquet",
  "serde_json",
 ]
 

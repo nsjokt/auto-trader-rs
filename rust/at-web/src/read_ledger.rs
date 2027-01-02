@@ -242,7 +242,7 @@ fn context(cx: &Ctx, q: &Req, _: &[&str]) -> Resp {
 /// What `at-lab judge` said (reports/judge), the newest first. A file that is not a whole verdict is told, not left out.
 fn verdicts(cx: &Ctx) -> Res<Value> {
     let whole = |j: &Value| ["name", "what", "set", "venue", "market", "target", "tf", "day", "seen_to"].iter().all(|k| j[*k].is_string()) && j["tried"].is_u64() && ["pass", "caution", "fail", "unknown"].iter().any(|v| j["verdict"] == *v)
-        && j["axes"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|a| ["name", "value", "rule"].iter().all(|k| a[*k].is_string()) && ["pass", "caution", "fail", "unknown"].iter().any(|v| a["result"] == *v)))
+        && j["axes"].as_array().is_some_and(|l| !l.is_empty() && l.iter().all(|a| ["name", "value", "rule"].iter().all(|k| a[*k].is_string()) && ["pass", "caution", "fail", "unknown"].iter().any(|v| a["result"] == *v) && (a["counts"].is_null() || a["counts"].is_boolean())))      // before 2027-01-02 every check counted
         && (j["notes"].is_null() || j["notes"].as_array().is_some_and(|l| l.iter().all(|n| ["name", "value", "rule"].iter().all(|k| n[*k].is_string()))));      // verdicts from before 2026-12-31 have none
     let mut out: Vec<Value> = files(&cx.root.join("reports/judge"), ".json")?.iter().filter_map(|f| match json_file(f) { Ok(None) => None, Ok(Some(mut j)) if whole(&j) => { j["file"] = json!(name(f).trim_end_matches(".json")); Some(j) } _ => Some(json!({"name": name(f).trim_end_matches(".json"), "error": "could not read the verdict file"})) }).collect();
     out.sort_by(|a, b| b["day"].as_str().cmp(&a["day"].as_str()));

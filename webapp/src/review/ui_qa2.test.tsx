@@ -79,7 +79,7 @@ it('C-1 chart markers and the selected trade lines do not say short either', () 
   expect(words).not.toContain('short');
   expect(words).toBe('sell sell');      // (fixer)
 });
-it('SCR-1 when the selection changes the previous symbol trade markers are cleared (source check — the real behaviour is checked in a browser by scripts/app_chart_check.py item 11)', () => {
+it('SCR-1 when the selection changes the previous symbol trade markers are cleared (source check — the real behaviour is held by the C2 test of ui_qa4_chart)', () => {
   const end = chartPageSrc.indexOf('[ready, selKey]);'), effect = chartPageSrc.slice(chartPageSrc.lastIndexOf('useEffect(', end), end);
   expect(effect).toContain('onSelection()');
   expect(effect).toContain('setMarkers([])');

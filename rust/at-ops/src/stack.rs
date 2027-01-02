@@ -79,25 +79,44 @@ impl Ops<'_> {
     }
 
     // ── reading ──
-    /// Closed trades of all engines but the judgement ledgers, newest first. A field that is missing is an error, no blank.
-    pub fn closed(&self, period: &str) -> Res<Vec<String>> {
-        if !["7d", "30d", "90d", "all"].contains(&period) { return Err(format!("{period}: 7d, 30d, 90d or all")) }
+    /// Closed trades of all engines but the judgement ledgers, as the screen gives them: (engine, trade).
+    fn trades(&self, period: &str) -> Res<Vec<(String, Value)>> {
+        if !["7d", "30d", "90d", "since_isolation", "all"].contains(&period) { return Err(format!("{period}: 7d, 30d, 90d, since_isolation or all")) }
         let all = self.json(&format!("/api/v2/engines?period={period}"))?;
-        let mut out: Vec<(String, String)> = vec![];
+        let mut out = vec![];
         for e in all["engines"].as_array().filter(|l| !l.is_empty()).ok_or("the screen names no engine")? {
             let name = e["engine"].as_str().ok_or("an engine without a name")?;
             let d = self.json(&format!("/api/v2/engines/{name}?period={period}"))?;
             if !d["judge"].is_null() { continue }      // a judgement ledger of the language model: its trades are looked at on the day of its verdict, not before
-            for t in d["trades"].as_array().ok_or_else(|| format!("{name}: no list of trades"))? {
-                let s = |k: &str| t[k].as_str().ok_or_else(|| format!("{name}: a trade without {k}"));
-                let n = |k: &str| t[k].as_f64().ok_or_else(|| format!("{name}: a trade without {k}"));
-                out.push((s("closed_at")?.into(), format!("{} ← {} {name} {} {} · ${:.2} · {:+.2} $ ({:+.2}%) · {}", s("closed_at")?, s("opened_at")?, s("symbol")?, t["side"].as_str().unwrap_or("-"), n("size_usd")?, n("pnl_usd")?, n("pnl_pct")?, t["reason"].as_str().unwrap_or("no reason recorded"))));
-            }
+            out.extend(d["trades"].as_array().ok_or_else(|| format!("{name}: no list of trades"))?.iter().map(|t| (name.to_string(), t.clone())));
+        }
+        Ok(out)
+    }
+    /// The same as text, newest first. A field that is missing is an error, no blank.
+    pub fn closed(&self, period: &str) -> Res<Vec<String>> {
+        let mut out: Vec<(String, String)> = vec![];
+        for (name, t) in self.trades(period)? {
+            let s = |k: &str| t[k].as_str().ok_or_else(|| format!("{name}: a trade without {k}"));
+            let n = |k: &str| t[k].as_f64().ok_or_else(|| format!("{name}: a trade without {k}"));
+            out.push((s("closed_at")?.into(), format!("{} ← {} {name} {} {} · ${:.2} · {:+.2} $ ({:+.2}%) · {}", s("closed_at")?, s("opened_at")?, s("symbol")?, t["side"].as_str().unwrap_or("-"), n("size_usd")?, n("pnl_usd")?, n("pnl_pct")?, t["reason"].as_str().unwrap_or("no reason recorded"))));
         }
         out.sort_by(|a, b| b.cmp(a));
         let mut l: Vec<String> = out.into_iter().map(|x| x.1).collect();
         if l.is_empty() { l.push("no trade was closed in this span".into()) }
         Ok(l)
+    }
+    /// What the fills cost against the market (fills.rs). Trades it cannot hold beside one market are counted, not hidden.
+    pub fn costs(&self, period: &str, open: &mut dyn FnMut(at_data::venue::Place, &str, i64) -> Res<f64>) -> Res<Vec<String>> {
+        let (specs, mut l, mut left) = (self.seats()?.specs, vec![], BTreeMap::<String, usize>::new());
+        for (name, t) in self.trades(period)? {
+            match specs.get(&name).and_then(|s| crate::fills::place(s, t["symbol"].as_str()?)) {
+                Some((p, coin)) => l.push(crate::fills::cost(&name, &t, &mut |at| open(p, coin, at))?),
+                None => *left.entry(name).or_default() += 1,
+            }
+        }
+        let mut out = if l.is_empty() { vec!["no trade to measure in this span".into()] } else { [vec![crate::fills::HEAD.to_string()], crate::fills::table(&l)].concat() };
+        out.extend(left.iter().map(|(n, k)| format!("not measured (two legs, stocks, or no spec): {n} {k}")));
+        Ok(out)
     }
     fn state(&self, svc: &str) -> Res<State> {
         let s = self.dk(&["inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}} {{.State.StartedAt}}", &container(svc)])?;

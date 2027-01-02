@@ -61,6 +61,8 @@ impl Broker {
     fn grid(&self, q: f64) -> f64 { (q / self.c.lot).round() * self.c.lot }
     /// Down to whole lots. A quantity that is whole but for the rounding error of its size stays as it is.
     fn floor(&self, q: f64) -> f64 { let n = q / self.c.lot; let r = n.round(); (if (n - r).abs() < (n.abs() * 1e-15).max(1e-6) { r } else { n.floor() }) * self.c.lot }
+    /// Is q nothing but the rounding error of a quantity as large as `of`? Every 'is anything left' asks here (12-31 and 2027-01-02: a fixed limit left a hundred-millionth of a cheap coin behind, and the next trades went on in a position that was over).
+    fn nil(&self, q: f64, of: f64) -> bool { q <= (self.c.lot * 0.5).max(of.abs() * 1e-15) }
     fn slip(&self, dir: f64) -> f64 { dir * self.c.slip * self.c.tick }
     /// The value on the tick grid. One that is on it already stays as it is (multiplying again changes the last bit, and a fill at the open would differ from the open).
     fn snap(&self, p: f64) -> f64 { let q = (p / self.c.tick).round() * self.c.tick; if (q - p).abs() <= p.abs() * 1e-12 { p } else { q } }
@@ -99,7 +101,7 @@ impl Broker {
                 let (limit, stop, arm, _) = self.lines(e, l, d);
                 if !na(arm) || l.trail.iter().any(|t| t.0 == (e.id, e.from)) { return Err(TRAIL) }
                 if na(limit) && na(stop) { continue }
-                if self.lots.len() > 1 || q < l.left - self.c.lot * 0.5 { return Err(PART) }      // `share` never gives one lot whole to two exits
+                if self.lots.len() > 1 || !self.nil(l.left - q, l.qty) { return Err(PART) }      // `share` never gives one lot whole to two exits
                 out = Some((limit, stop));
             }
         }
@@ -111,6 +113,7 @@ impl Broker {
     /// (position, number of entries with a share left) once all market orders placed so far are filled — this tells whether a new entry adds or reverses.
     fn ahead(&self) -> (f64, usize) {
         let mut size = self.size();
+        let held = size;
         let mut left: Vec<(S, f64)> = self.lots.iter().map(|l| (l.id, l.left)).collect();
         for o in self.orders.iter().chain(&self.soon).filter(|o| na(o.limit) && na(o.stop)) {
             let mut q = match o.kind { Kind::All => size.abs(), Kind::Close { pct } if na(pct) => left.iter().filter(|l| l.0 == o.id).map(|l| l.1).sum(), Kind::Close { pct } => pct, _ => o.qty };
@@ -123,7 +126,7 @@ impl Broker {
                 }
             }
         }
-        (self.grid(size), left.iter().filter(|l| l.1 > self.c.lot * 0.5).count())
+        (self.grid(size), left.iter().filter(|l| !self.nil(l.1, held)).count())
     }
     fn place(&mut self, kind: Kind, id: S, dir: f64, qty: f64, limit: f64, stop: f64, oca: S, oca_type: f64) {
         let old = self.orders.iter().find(|o| o.kind == kind && o.id == id).map(|o| (o.seq, o.bar));
@@ -214,7 +217,7 @@ impl Broker {
     fn reduce(&mut self, mut q: f64, p: f64, id: S, only: Option<u64>) {
         let whole = q;
         let mut k = 0;
-        while q > self.c.lot * 0.5 && k < self.open.len() {
+        while !self.nil(q, whole) && k < self.open.len() {
             if only.is_some_and(|l| self.open[k].lot != l) { k += 1; continue }
             let have = self.open[k].qty;
             let part = q.min(have);
@@ -230,7 +233,7 @@ impl Broker {
             self.count[if t.profit > 0.0 { 0 } else if t.profit < 0.0 { 1 } else { 2 }] += 1.0;
             self.closed.push(t);
             q = self.grid(q - part);
-            if have - part > self.c.lot * 0.5 { self.open[k].qty = self.grid(have - part); self.open[k].fee -= share; k += 1 } else { self.open.remove(k); }
+            if !self.nil(have - part, have) { self.open[k].qty = self.grid(have - part); self.open[k].fee -= share; k += 1 } else { self.open.remove(k); }
         }
         if !self.open.is_empty() { self.note(PART) }
     }
@@ -286,7 +289,7 @@ impl Broker {
                         return;
                     }
                 }
-                if flip { self.reduce(back, p, o.id, None); if back < pos.abs() - self.c.lot * 0.5 { self.spend(back, |_| true) } else { self.lots.clear() } }
+                if flip { self.reduce(back, p, o.id, None); if !self.nil(pos.abs() - back, pos) { self.spend(back, |_| true) } else { self.lots.clear() } }
                 if o.kind == Kind::Raw || self.allow == 0.0 || self.allow == o.dir { self.begin(o, q, p); if let Some(b) = &mut self.batch { if o.kind == Kind::Entry && market { b.opened = o.dir } } }
             }
         }
@@ -325,14 +328,14 @@ impl Broker {
         for x in self.exits.iter().filter(|x| x.lots.contains(&lot) && !l.done.contains(&(x.id, x.from))) {
             let want = if na(x.qty) { let q = self.floor(l.qty * x.pct / 100.0); if q == 0.0 { self.c.lot } else { q } } else { self.floor(x.qty) };
             let q = want.min(left);
-            if x.seq == e { return (q > self.c.lot * 0.5).then_some(q) }
+            if x.seq == e { return (!self.nil(q, l.qty)).then_some(q) }
             left -= q;
         }
         None
     }
     fn tidy(&mut self) {
-        let lot = self.c.lot;
-        self.lots.retain(|l| l.left > lot * 0.5);
+        let gone: Vec<u64> = self.lots.iter().filter(|l| self.nil(l.left, l.qty)).map(|l| l.seq).collect();
+        self.lots.retain(|l| !gone.contains(&l.seq));
         if self.open.is_empty() { self.lots.clear() }
         let (lots, orders) = (&self.lots, &self.orders);
         self.exits.retain(|e| lots.iter().any(|l| e.lots.contains(&l.seq)) || e.wait.iter().any(|s| orders.iter().any(|o| o.seq == *s)));

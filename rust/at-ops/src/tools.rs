@@ -110,8 +110,23 @@ fn watch(mut c: Command, limit: Duration) -> Res<(bool, String)> {
     Ok((ok, if late { s + LATE } else { s }))
 }
 /// Puts the broken file back, however this ends.
-struct Undo<'a>(&'a Path, String);
-impl Drop for Undo<'_> { fn drop(&mut self) { if let Err(e) = replace(self.0, &self.1) { eprintln!("⚠️ could not be put back — put it back with git: {e}") } } }
+struct Undo<'a>(&'a Path, String, Option<PathBuf>);
+impl Drop for Undo<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = replace(self.0, &self.1) { eprintln!("⚠️ could not be put back — put it back with git: {e}"); return }      // git stays locked: what is broken must not be committed
+        if let Some(l) = &self.2 { if let Err(e) = std::fs::remove_file(l) { eprintln!("⚠️ {}: {e} — remove it by hand", l.display()) } }
+    }
+}
+/// While a fault is in the code git's own lock is held, so that it cannot be committed (2027-01-02: a commit was made in the middle of a run and only by luck held none). None = not a git folder.
+fn no_commit(root: &Path) -> Res<Option<PathBuf>> {
+    let o = Command::new("git").args(["rev-parse", "--git-path", "index.lock"]).current_dir(root).output().map_err(|e| format!("git: {e}"))?;
+    if !o.status.success() { return Ok(None) }
+    let l = root.join(String::from_utf8_lossy(&o.stdout).trim());
+    for _ in 0..100 {
+        match File::create_new(&l) { Ok(_) => return Ok(Some(l)), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => std::thread::sleep(Duration::from_millis(100)), Err(e) => return Err(format!("{}: {e}", l.display())) }
+    }
+    Err(format!("{} is there: a git command is running, or a run was killed with its fault still in the code — look at `git diff`, then remove the file", l.display()))
+}
 
 /// Breaks one place per entry and sees whether the tests catch it. Returns = missed, failed builds, quotes not found.
 pub fn mutate(root: &Path, list: &Path, tests: &[String], only: &[usize], limit: Duration, lock: Option<&Path>) -> Res<Vec<String>> {
@@ -141,7 +156,7 @@ pub fn mutate(root: &Path, list: &Path, tests: &[String], only: &[usize], limit:
         let src = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
         let head: String = old.chars().take(60).collect();
         if src.matches(old.as_str()).count() != 1 { println!("not found #{i} {head}"); bad.push(format!("not found #{i}")); continue }
-        let back = Undo(&f, src);
+        let back = Undo(&f, src, no_commit(root)?);
         std::fs::write(&f, back.1.replace(old.as_str(), new)).map_err(|e| format!("{}: {e}", f.display()))?;
         let mut r = try_tests(root, tests, limit);
         // When the chosen tests did not catch it, all tests of that crate once more — a forgotten test name gave a false 'missed' several times (12-27, 28)
