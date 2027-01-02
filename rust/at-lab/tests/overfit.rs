@@ -59,3 +59,11 @@ fn what_a_candidate_is_told() {
     // too little or nothing to say is not a number
     for l in [say(&cand(&[5.0, 7.0]), 100, 3), say(&cand(&[0.0]), 1500, 3)] { assert!(l[0].starts_with("unknown"), "{l:?}") }
 }
+/// Holding the market and nothing else is no skill, however much the market rose (M110.1: before, half of the useless long rules were called sure).
+#[test]
+fn what_the_market_gave_is_no_skill() {
+    fn hold(b: &Bars, _: &[f64; 4]) -> Signals { Signals { dir: vec![1; b.t.len()], ..Default::default() } }
+    let l = notes(&Candidate { signal: hold, ..cand(&[1.0]) }, &cand(&[1.0]).sets[0], "1d", &syms(1500), 0.001, 1).unwrap();
+    let p: f64 = l[0].value.split('%').next().unwrap().parse().unwrap_or_else(|_| panic!("{}", l[0].value));
+    assert!(p < 90.0, "{}", l[0].value);
+}

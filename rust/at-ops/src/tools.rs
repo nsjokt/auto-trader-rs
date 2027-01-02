@@ -364,6 +364,22 @@ pub fn suite(root: &Path, out: &Path, side: usize) -> Res<Vec<String>> {
     println!("rust: passed {} · bundles {}, {side} at a time · {:.0} s (one after another {:.0} s) · longest {}", done.iter().filter_map(|x| x.2.as_ref().ok()).sum::<usize>(), done.len(), t0.elapsed().as_secs_f64(), done.iter().map(|x| x.1).sum::<f64>(), done.iter().take(3).map(|x| format!("{} {:.0} s", x.0, x.1)).collect::<Vec<_>>().join(" · "));
     Ok(done.into_iter().filter_map(|(n, _, r, log)| r.err().map(|e| format!("test {n}: {e} — {}", log.display()))).collect())
 }
+/// Chosen tests of one crate. Returns = what failed and why. Nothing that ran is a failure too: for cargo a misspelt name is "0 passed" and exit code 0.
+pub fn some(root: &Path, krate: &str, files: &[String], name: &str) -> Res<Vec<String>> {
+    let mut c = cargo(root);
+    c.args(["test", "--release", "--no-fail-fast", "-p", krate]);
+    for f in files { c.args(["--test", f]); }
+    if !name.is_empty() { c.arg(name); }
+    let o = c.stdin(Stdio::null()).output().map_err(|e| format!("cargo: {e}"))?;
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let sums: Vec<(usize, usize)> = out.lines().filter_map(tally).collect();
+    let (good, bad) = sums.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    println!("passed {good} · failed {bad} · bundles {}", sums.len());
+    let mut l: Vec<String> = out.split("\n---- ").skip(1).map(|s| s.split("\nfailures:").next().unwrap_or(s).trim().chars().take(1500).collect()).collect();
+    if !o.status.success() && l.is_empty() { l.push(format!("{}: {}", o.status, err.lines().filter(|x| !x.trim_start().starts_with("Compiling")).take(40).collect::<Vec<_>>().join("\n"))) }
+    if o.status.success() && good == 0 { l.push(format!("no test ran: -p {krate} {} {name}", files.join(" "))) }
+    Ok(l)
+}
 /// The last line of a test executable → (passed, failed). None without that line — it ended before running everything.
 pub fn tally(o: &str) -> Option<(usize, usize)> {
     let l = o.lines().rev().find(|x| x.starts_with("test result: "))?;

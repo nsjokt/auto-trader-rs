@@ -6,7 +6,7 @@ use crate::sim::Signals;
 use at_pine::broker::Broker;
 use at_pine::play::{Player, Rule};
 use at_pine::plugins::Pick;
-use at_pine::rt::{Feed, Script, Sym};
+use at_pine::rt::{Asked, Feed, Script, Sym};
 use at_pine::Bar;
 use std::rc::Rc;
 
@@ -19,6 +19,8 @@ fn play<A: Script>(b: &Bars, make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> A) ->
     Ok((p.s, p.v))
 }
 pub(crate) fn chart(b: &Bars) -> Vec<Bar> { (0..b.t.len()).map(|i| Bar { t: b.t[i] * 1000.0, o: b.o[i], h: b.h[i], l: b.l[i], c: b.c[i], v: b.v[i] }).collect() }
+/// How the conditions of a script came out over these bars.
+pub fn asked<A: Script>(b: &Bars, make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> A) -> Result<Vec<Asked>, String> { Ok(play(b, make)?.0.watched()) }
 /// Fills of a strategy() script → trades.
 pub fn fills<A: Script>(b: &Bars, make: impl FnOnce(Sym, &str, Rc<dyn Feed>) -> A) -> Signals {
     match play(b, make) {

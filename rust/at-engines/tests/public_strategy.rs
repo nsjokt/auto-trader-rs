@@ -165,6 +165,11 @@ fn a_section_without_its_file_is_told_and_its_holding_is_closed() {
     // switched off, or a switched-on section that is not a strategy at all
     assert_eq!(at_engines::spec::lost(&with("lost_file", json!({"enabled": false}), &[])), Vec::<String>::new());
     assert_eq!(at_engines::spec::lost(&cfg()), Vec::<String>::new());
+    // a stock section with a misspelt name is told too
+    let mut c = cfg();
+    c["equity"]["no_such_rule"] = json!({"enabled": true});
+    let bad = at_engines::spec::lost(&c);
+    assert!(bad.len() == 1 && bad[0].contains("no_such_rule"), "{bad:?}");
 }
 /// A wrong section stops that engine alone, and says which key.
 #[test]

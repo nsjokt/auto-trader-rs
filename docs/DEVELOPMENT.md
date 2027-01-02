@@ -17,10 +17,11 @@ Market data and the ledger are not in the repository. Without them the stack sta
 
 ## 2. Commands
 
-`at-ops` is `rust/target/release/at-ops`. The last line of every command is the verdict; the exit code is 0 or 1.
+`at-ops` is `rust/target/release/at-ops`. The last line of a command is the verdict (not for `settle`, `wait`, `lock`); the exit code is 0 or 1.
 
 | Goal | Command |
 |---|---|
+| Chosen Rust tests: why they fail, and a fail when none ran | `at-ops lock at-ops test at-lab --tests sim [part of a name]` — look at the passed count |
 | All Rust tests | `at-ops lock at-ops tests` |
 | Before a deploy: tests → settlement → diff against the previous settlement | `at-ops lock --first at-ops gate` |
 | UI checks | `cd webapp && npx tsc --noEmit && npx vitest run` |
@@ -30,7 +31,7 @@ Market data and the ledger are not in the repository. Without them the stack sta
 | Is every screen in the chosen language? | `at-ops screen --lang` |
 | What is running, what is wrong | `at-ops status` · `at-ops logs 15m` |
 | Rehearse a bar close | `at-ops lock at-ops clock daily` · stock sessions, one rehearsal per market with a registered symbol or an engine: `at-ops lock at-ops clock stocks` · everything: `clock all` |
-| A separate working copy | `at-ops tree add <folder>` · remove with `at-ops tree rm <folder>` |
+| A separate working copy | `at-ops tree add <folder>` (from the last commit of main, uncommitted edits stay behind) · remove with `at-ops tree rm <folder>` |
 
 Heavy commands go through `at-ops lock` so only one runs at a time. `at-ops ship` and `at-ops mutate` take their own turns and are not wrapped in `lock`. A gate that found differences leaves `results/gate/differences.txt` and keeps comparing with the settlement before the change until the difference is gone or the file is deleted (= it was looked at and is meant).
 
@@ -111,7 +112,9 @@ A `strategy()` uses its own entries and exits and takes none of the last four ke
 Two rules keep luck from looking like skill:
 
 - **The last year is closed.** `at-lab <name>` and `at-lab judge` measure up to one year before today. When everything else has passed, the verdict opens that year, once for an idea, and writes the result down.
-- **Two numbers to read beside the verdict**, no part of it: how sure the result is better than the luckiest of that many tries (deflated Sharpe ratio, 95% is the usual bar), and how often the best parameter set of one half of the time is among the worse ones in the other (probability of backtest overfitting, 50% = coin toss).
+- **Two numbers to read beside the verdict**, no part of it: how sure the result is better than the luckiest of that many tries (deflated Sharpe ratio, 95% is the usual bar), and how often the best parameter set of one half of the time is among the worse ones in the other (probability of backtest overfitting, 50% = coin toss). What just holding the market gave is taken out of the first one: a rule that only buys looks skilled in a market that rose.
+- **The judge is tested too.** `at-lab calibrate` lets it judge rules that enter by dice and prices whose direction was tossed anew (every pass is a mistake), then the same prices with a trend of known size in them (every miss is one): how often each check, and all of them together, is wrong. What came out on BTC and ETH, daily bars: useless rules pass in 0 to 0.4% of 1000 tries, a strong planted trend is found in 2 to 11%. So a "fail" on two coins is weak evidence.
+- **A condition that was never true is named.** For a strategy file the verdict lists the conditions that were false on every bar, apart from those that could not be told because a value was missing. Look there first when there are few trades or none.
 - **A bundle (`BTC+ETH+SOL`) has a purse for each symbol.** The table below the cells shows the same trades out of one capital, with equal shares and with equal swings. It is for reading: the verdict keeps the purses.
 - **Bars are checked before they are used.** A cell stops at times out of order, odd values, a step of 2 to 1 or more between two bars (a new unit, or another coin's data), and a missing bar nobody asked the exchange about. `at-lab data --fetch` asks: what the exchange has is stored, what it does not have either is written to `data/holes.json`, and the table then says how many are missing. The fetch of `at-ops settle` looks for the same in its hour and day bars, and for stored values that changed; it says so at its end and goes on.
 - **In a fresh download no verdict says pass:** without a settlement (`results/settlement`) the correlation with the running strategies is unknown, and unknown is no pass.

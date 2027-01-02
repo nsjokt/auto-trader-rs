@@ -5,7 +5,7 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-
 import { getEngine, getEngines, NotFound, PERIODS, type Period } from '../api';
 import ConfirmBox from '../components/ConfirmBox';
 import EngineChart from '../components/EngineChart';
-import EngineList, { EngineSelect } from '../components/EngineList';
+import EngineList, { BAD, EngineSelect } from '../components/EngineList';
 import PeriodPicker from '../components/PeriodPicker';
 import PositionCards from '../components/PositionCards';
 import StatsBar from '../components/StatsBar';
@@ -83,7 +83,7 @@ export default function EnginePage() {
 
   const sm = list.data?.summary;
   const openN = engines.reduce((a, e) => a + e.open, 0);
-  const bad = engines.filter(e => e.parity_badge !== 'ok' && e.parity_badge !== 'none').length;
+  const bad = engines.filter(e => BAD(e.parity_badge)).length;
 
   return (
     <>

@@ -398,7 +398,7 @@ fn day_sum(cx: &Ctx, _: &Pick) -> Res<Value> {
     let mut notes: Vec<(f64, String, String)> = led::status(cx)?.iter().flat_map(|(e, d)| d["notes"].as_array().into_iter().flatten().filter_map(|n| Some((n[0].as_f64()?, e.clone(), n[1].as_str()?.to_string()))).collect::<Vec<_>>()).collect();
     notes.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(json!({"closed": one(&c, &format!("SELECT COUNT(*) FROM trades WHERE closed_at >= ? AND {REAL}"), [&since])?, "pnl": round(num(&c, &format!("SELECT SUM(pnl_usd) FROM trades WHERE closed_at >= ? AND {REAL}"), [&since])?, 2),
-        "opened": one(&c, "SELECT COUNT(*) FROM open_positions WHERE opened_at >= ?", [&since])?, "interest": round(num(&c, "SELECT SUM(pnl_usd) FROM trades WHERE closed_at >= ? AND trade_type = 'floor'", [&since])?, 2),
+        "opened": one(&c, &format!("SELECT COUNT(*) FROM (SELECT engine, symbol, opened_at FROM open_positions WHERE opened_at >= ?1 UNION SELECT engine, symbol, opened_at FROM trades WHERE opened_at >= ?1 AND {REAL})"), [&since])?, "interest": round(num(&c, "SELECT SUM(pnl_usd) FROM trades WHERE closed_at >= ? AND trade_type = 'floor'", [&since])?, 2),
         "blocked": one(&c, "SELECT COUNT(*) FROM risk_blocks WHERE blocked_at >= ?", [&since])?, "notes": notes.iter().take(5).map(|(t, e, x)| json!({"at": z(*t), "engine": e, "text": x})).collect::<Vec<_>>()}))
 }
 

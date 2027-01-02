@@ -17,7 +17,7 @@ const DAY: f64 = 86400.0;
 /// How much of the end is kept closed.
 pub const LOCK: f64 = 365.0 * DAY;
 /// Fewer trades than this in the closed year say nothing; then it stays closed.
-const FEW: usize = 5;
+pub(crate) const FEW: usize = 5;
 
 /// Measurements of a candidate end here (midnight).
 pub fn cut(now: f64) -> f64 { ((now - LOCK) / DAY).floor() * DAY }

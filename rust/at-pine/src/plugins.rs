@@ -1,6 +1,6 @@
 //! The plug-in folder `strategies/` (M107 step 4): one file = one strategy, and the file is the registration. at-engines' build.rs calls `build` here.
 //! A file that cannot be used never stops that build: it stays in the list as refused, with line numbers and reasons.
-use crate::convert::{convert_file, is_python, symbols, Fail, Out};
+use crate::convert::{convert_as, convert_file, is_python, symbols, Fail, Out};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -183,14 +183,14 @@ fn read(file: &str, path: &Path, probe: &[&OsStr], work: &Path) -> Entry {
     let made = match run(Command::new(probe[0]).args(&probe[1..]).arg(path), &work.join("convert.log"), 60) {
         Ok((Some(0 | 1), _)) => {      // the probe survived on a main thread's stack; here the same work gets a far larger one
             let (text, origin) = (src.to_string(), file.to_string());
-            std::thread::Builder::new().stack_size(256 << 20).spawn(move || convert_file(&origin, &text, &origin)).map_err(|e| format!("no room could be made for the conversion: {e}")).and_then(|t| t.join().map_err(|_| "the converter stopped".into())).unwrap_or_else(|e| Err(vec![Fail::new(1, e)]))
+            std::thread::Builder::new().stack_size(256 << 20).spawn(move || { let plain = convert_file(&origin, &text, &origin)?; convert_as(&origin, &text, &origin, true).map(|o| (unfit(&plain.code), o)) }).map_err(|e| format!("no room could be made for the conversion: {e}")).and_then(|t| t.join().map_err(|_| "the converter stopped".into())).unwrap_or_else(|e| Err(vec![Fail::new(1, e)]))
         }
         Ok((code, log)) => Err(vec![Fail::new(1, format!("the converter did not survive it (brackets or conditions nested too deep, or a fault of the converter): {} — {}", ended(code), log.lines().find(|l| !l.trim().is_empty()).unwrap_or("")))]),
         Err(e) => Err(vec![Fail::new(1, format!("the conversion could not be run: {e}"))]),
     };
     match made {
         Err(v) => bad.extend(v),
-        Ok(o) => { if bad.is_empty() { if let Err(e) = x.head.pick.check(&o, "") { bad.push(Fail::new(x.head.pick_line, e)) } } (x.strategy, x.paper, x.code) = (o.strategy, unfit(&o.code), o.code); if x.head.market == "equity" { x.paper.push("a strategy file trades coins only, on stocks it can be tested but not traded".into()) } }
+        Ok((unfit, o)) => { if bad.is_empty() { if let Err(e) = x.head.pick.check(&o, "") { bad.push(Fail::new(x.head.pick_line, e)) } } (x.strategy, x.paper, x.code) = (o.strategy, unfit, o.code); if x.head.market == "equity" { x.paper.push("a strategy file trades coins only, on stocks it can be tested but not traded".into()) } }
     }
     bad.sort_by_key(|f| f.line);
     x.why = bad.iter().map(|f| f.to_string()).collect();

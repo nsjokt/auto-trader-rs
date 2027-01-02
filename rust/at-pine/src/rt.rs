@@ -80,10 +80,18 @@ pub trait Feed {
 }
 
 /// The bars so far and the information about the chart.
-pub struct Cx { pub b: Bar, pub bar_index: f64, pub tf: S, pub sym: Sym, past: Ser<Bar>, pub feed: Rc<dyn Feed> }
+pub struct Cx { pub b: Bar, pub bar_index: f64, pub tf: S, pub sym: Sym, past: Ser<Bar>, pub feed: Rc<dyn Feed>, saw: Vec<[u64; 3]> }
 impl Cx {
-    pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>) -> Cx { Cx { b: Bar::na(), bar_index: -1.0, tf: intern(&norm_tf(tf)), sym, past: Ser::default(), feed } }
+    pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>) -> Cx { Cx { b: Bar::na(), bar_index: -1.0, tf: intern(&norm_tf(tf)), sym, past: Ser::default(), feed, saw: vec![] } }
     pub fn next(&mut self, b: Bar) { if self.bar_index >= 0.0 { self.past.put(self.bar_index, self.b) } self.bar_index += 1.0; self.b = b }
+    /// Counts one look at condition k and gives its answer back.
+    pub fn saw(&mut self, k: usize, no_value: bool, v: bool) -> bool {
+        if self.saw.len() <= k { self.saw.resize(k + 1, [0; 3]) }
+        let n = &mut self.saw[k];
+        *n = [n[0] + 1, n[1] + u64::from(no_value), n[2] + u64::from(v)];
+        v
+    }
+    pub fn asked(&self, k: usize) -> [u64; 3] { self.saw.get(k).copied().unwrap_or_default() }
     pub fn at(&self, k: f64) -> Bar { self.past.at(-2.0, || self.b, k) }
     pub fn end(&self) -> f64 { tf_end(self.b.t, self.tf) }
     pub fn index(&self, k: f64) -> f64 { if k.is_nan() { self.bar_index } else if k <= self.bar_index { self.bar_index - k.trunc() } else { NAN } }
@@ -384,16 +392,22 @@ pub fn parse_bool(k: &str, v: &str) -> Result<bool, String> { match v { "true" =
 
 // ── Running ──
 /// One converted script.
+/// A condition of the source. n = how often it was asked, had a value missing, was true. name = what it is kept in ("" = nothing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked { pub line: u32, pub name: S, pub text: S, pub n: [u64; 3] }
 pub trait Script {
     fn plots(&self) -> &'static [S];
     /// One closed bar → values in the order of plots.
     fn bar(&mut self, b: Bar, out: &mut Vec<f64>);
     fn broker(&self) -> &crate::broker::Broker;
+    /// How its conditions came out on the chart's own bars (empty = it was made without counting).
+    fn watched(&self) -> Vec<Asked> { vec![] }
 }
 impl Script for Box<dyn Script> {
     fn plots(&self) -> &'static [S] { (**self).plots() }
     fn bar(&mut self, b: Bar, out: &mut Vec<f64>) { (**self).bar(b, out) }
     fn broker(&self) -> &crate::broker::Broker { (**self).broker() }
+    fn watched(&self) -> Vec<Asked> { (**self).watched() }
 }
 thread_local!(static WHY: Cell<Option<String>> = const { Cell::new(None) });
 /// f, with a stop of the script (a panic) turned into its reason. at = bars done, for the message.

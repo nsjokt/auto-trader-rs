@@ -21,7 +21,7 @@ const ASKED: Record<string, [string, string]> = {
   'survivorship': [msg('Survives delisted coins'), msg('Coins that vanished are missing from the data. An average loss is added for one trade in twenty.')],
   'regime (years)': [msg('Earns in most years'), msg('At least seven years in ten must be winners, so that one kind of market does not carry it.')],
   'exchange consistency': [msg('Works on other exchanges too'), msg('The same rule on the same days elsewhere must also earn.')],
-  'T1 share of the best year': [msg('No single year made most of it'), msg('The best year may hold at most half of the profit.')],
+  'T1 share of the best year': [msg('No single year made most of it'), msg('Each year counts by its return on the money held when it began. The best year may bring at most half of them together.')],
   'T2 yearly return without that year': [msg('Beats a deposit without its best year'), msg('Without that year it must still earn more than 3% a year.')],
   'T3 losing years': [msg('Few losing years'), msg('At most one year in three may lose.')],
   'T4 worst month': [msg('No terrible month'), msg('The worst month may not lose 15% or more.')],
@@ -38,6 +38,7 @@ const ASKED: Record<string, [string, string]> = {
 const NOTED: Record<string, [string, string]> = {
   'better than luck after that many tries': [msg('Better than the luckiest of that many tries'), msg('Try enough useless rules and one of them looks good. This says how sure it is that the rule is better than that one. 95% is the usual bar.')],
   'the best parameter set is luck': [msg('Was the best setting only luck'), msg('The setting that was best in one half of the time is looked at in the other half. This is how often it is then among the worse ones: 50% is a coin toss.')],
+  'conditions that were never true': [msg('Conditions that were never true'), msg('A condition that is never true keeps the rule from trading, or has no effect. Look here first when there are few trades or none.')],
 };
 const MARK = { fail: ['✗', 'down', msg('failed')], unknown: ['?', 'muted', msg('could not be told')], caution: ['!', 'warn', msg('a person decides')], pass: ['✓', 'up', msg('passed')] } as const;
 const SAID = { fail: msg('Did not pass'), unknown: msg('Not decided'), caution: msg('A person decides'), pass: msg('Not refuted') } as const;

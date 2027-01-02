@@ -5,6 +5,7 @@
 //! Coin wallet = realized profit (no open profit while holding) · cash interest of the stock wallets = fixed at the rate in the present config.
 pub mod calc;
 pub mod feed;
+pub mod recheck;
 pub mod render;
 pub mod run;
 

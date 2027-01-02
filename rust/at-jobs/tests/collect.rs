@@ -105,3 +105,16 @@ fn basis_alerts_once_above_ten_percent() {
     assert!(go(&[("BTC-USD-270326", 73, 0.01), ("ETH-USD-270326", 73, f64::NAN)]).unwrap().contains("no price: ETH-USD-270326"));
     assert!(basis(&st, &out, NOW, &|_| ok(json!({"code": "50011", "data": [{}]}))).is_err() && basis(&st, &out, NOW, &|_| ok(json!({"code": "0", "data": []}))).is_err());
 }
+
+/// A contract without an expiry neither stops the others nor makes their alert go out at every run.
+#[test]
+fn a_contract_without_an_expiry_is_left_out() {
+    let d = dir("basis_odd");
+    let (st, out) = (d.join("s/basis_state.json"), d.join("out"));
+    std::fs::create_dir_all(d.join("s")).unwrap();
+    let f = json!([{"instId": "BTC-USD-270326", "expTime": ((NOW + 73 * DAY) / 1000).to_string()}, {"instId": "ETH-USD-270326"}]);
+    let t = json!([{"instId": "BTC-USD-270326", "last": (100.0 * (1.0 + 0.12 * 73.0 / 365.0)).to_string()}]);
+    let go = |now: i64| basis(&st, &out, now, &|u| ok(json!({"code": "0", "data": if u.contains("instruments") { f.clone() } else if u.contains("instType=FUTURES") { t.clone() } else { json!([{"last": "100"}]) }})));
+    for k in 0..4 { assert!(go(NOW + k * 900_000_000).unwrap().contains("ETH-USD-270326 (no expiry)")); }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+}

@@ -29,19 +29,22 @@ pub fn known() -> Vec<&'static str> {
     l
 }
 /// origin = the name of the source for the header of the output.
-pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
+pub fn convert(src: &str, origin: &str) -> Result<Out, Vec<Fail>> { pine(src, origin, false) }
+fn pine(src: &str, origin: &str, watch: bool) -> Result<Out, Vec<Fail>> {
     let (version, toks) = lex::lex(src).map_err(|e| vec![e])?;
     if !(5..=6).contains(&version) { return Err(vec![Fail::new(1, format!("Pine v{version} — only v5 and v6 are converted"))]) }
     let tree = parse::parse(toks).map_err(|e| vec![e])?;
-    let l = lower::lower(tree, version).map_err(|e| vec![e])?;
+    let l = lower::lower(tree, version, watch).map_err(|e| vec![e])?;
     emit::emit(l, origin)
 }
 pub fn is_python(file: &str) -> bool { file.ends_with(".py") }
 /// The same for a file of the plug-in folder: its name says which language it is in.
-pub fn convert_file(file: &str, src: &str, origin: &str) -> Result<Out, Vec<Fail>> {
-    if !is_python(file) { return convert(src, origin) }
+pub fn convert_file(file: &str, src: &str, origin: &str) -> Result<Out, Vec<Fail>> { convert_as(file, src, origin, false) }
+/// watch: the script also counts its conditions (`Script::watched`). It decides the same.
+pub fn convert_as(file: &str, src: &str, origin: &str, watch: bool) -> Result<Out, Vec<Fail>> {
+    if !is_python(file) { return pine(src, origin, watch) }
     let tree = python::lex(src).and_then(python::parse).map_err(|e| vec![e])?;
-    emit::emit(lower::lower(tree, 6).map_err(|e| vec![e])?, origin)
+    emit::emit(lower::lower(tree, 6, watch).map_err(|e| vec![e])?, origin)
 }
 /// Symbols the text names, one Fail each: a text in the symbol place of `request.*(…)` or `input.symbol(…)`, or one shaped like a ticker ("EXCHANGE:SYMBOL", "ABCUSDT").
 /// It does not see a symbol put together while running or passed through a variable — a symbol asked for that way stops the run, because only the chart's own bars are given.

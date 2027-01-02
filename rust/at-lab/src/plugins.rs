@@ -11,6 +11,7 @@ use at_engines::plugins::{find, words_why, Plugin, Words, BUILT, PRIVATE};
 use at_engines::spec::iso_day;
 use at_pine::play::Span;
 use at_pine::convert::is_python;
+use at_pine::rt::Asked;
 use at_pine::plugins::{files, hash, is_script, IDEA, LLM};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +28,28 @@ pub fn candidates() -> &'static [Candidate] {
 fn signal(b: &Bars, p: &[f64; 4]) -> Signals { play(&BUILT[p[0] as usize], b) }
 pub fn play(x: &Plugin, b: &Bars) -> Signals {
     match x.make { None => Signals { stop: format!("{}: a rejected file", x.file), ..Default::default() }, Some(make) if x.strategy => fills(b, make), Some(make) => columns(b, make, x.long, x.short, x.exit, x.hold) }
+}
+/// The conditions of a strategy file that were never true on these bars, or could never be told (M110.2). None = not a strategy file.
+pub fn never(id: &str, syms: &[(String, Sym)]) -> Option<Res<Vec<String>>> {
+    let make = find(id)?.make?;
+    Some(syms.iter().map(|(base, s)| crate::pine::asked(&s.sig, make).map_err(|e| format!("{base}: {e}"))).collect::<Res<Vec<_>>>().map(|l| dead(&l)))
+}
+/// One line per cause: a condition that could not be true only because a part of it never was is left out. l = the same conditions once per symbol.
+pub fn dead(l: &[Vec<Asked>]) -> Vec<String> {
+    let mut all: Vec<Asked> = vec![];
+    for a in l.iter().flatten() {      // a function called with two kinds of values is in the code twice
+        match all.iter_mut().find(|x| (x.line, x.name, x.text) == (a.line, a.name, a.text)) { Some(x) => for i in 0..3 { x.n[i] += a.n[i] }, None => all.push(a.clone()) }
+    }
+    all.retain(|a| a.n[2] == 0);
+    let words = |s: &str| s.split(|c: char| !c.is_alphanumeric() && c != '_').map(String::from).collect::<Vec<_>>();
+    let part = |a: &Asked, b: &Asked| a != b && (a.text != b.text && a.text.contains(b.text) || !b.name.is_empty() && words(a.text).iter().any(|w| w == b.name));
+    let first: Vec<&Asked> = all.iter().filter(|a| !all.iter().any(|b| part(a, b))).collect();
+    let first = if first.is_empty() { all.iter().collect() } else { first };      // two that wait for each other
+    first.iter().map(|a| format!("line {}: {} — {}", a.line, a.text, match a.n {
+        [0, ..] => "never asked on these bars: what stands before it settled it every time, or only another interval asks it".into(),
+        [n, no, _] if n == no => format!("unknown: a value was missing on all {n} bars"),
+        [n, no, _] => format!("false on all {n} bars{}", if no > 0 { format!(", a value was missing on {no} of them") } else { String::new() }),
+    })).collect()
 }
 /// What the paper engine makes of a strategy file, next to its script: both must hold the same from and to the same bars, over the whole history. None = not a strategy file.
 /// An emergency stop the script does not know of is counted, not failed: it is there on purpose (the user, 2026-12-30).

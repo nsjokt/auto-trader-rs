@@ -2,6 +2,7 @@
 //!   at-ops settle [--reuse|--full] [--no-fetch] [--start 2020-01-01] [--eq-start 2015-01-02] [--end date] [--out folder] [--bot program]
 //!     --reuse = no replay, only the sums and the screen · --full = from the start instead of resuming (after past data was repaired) · --no-fetch = with the data that is there, nothing fetched
 //!     --out = the results go to results/settlement and reports of this folder (default = the repository)
+//!   at-ops settle --recheck [--out folder]   replays nothing: what each running strategy makes per trade in the last settlement — all years, the last two, this year, without its best trades, at 0.3% more cost
 //!   at-ops release <service…>|all     build → keep clear of the bar close → ledger backup → desk (specs) → the rest → check. Stops when there is code that is not committed
 //!   at-ops ship <service…>|all [--clock daily,stocks|none]   the whole way, unattended (about 45 minutes): screen tests → gate → rehearsal of those bar closes (default daily,stocks) → waits for a quiet moment → release → status → screen check. Stops at the first step that does not end well, or when HEAD moved since the tests. Not wrapped in lock
 //!   at-ops status                     containers · state of each engine · the screen's checks (red = fail)
@@ -15,6 +16,7 @@
 //!   at-ops wait [6]                   until it does not overlap a 2-hour bar close (minutes it will take)
 //!   at-ops lock [--first] <command…>  one at a time on this Mac — takes turns, keeps clear of the bar close, runs at low priority (tests, builds and settlements always go through it). --first = the way for a release
 //!   at-ops tests [--side 4]           only all Rust tests (several bundles at a time). Record = results/gate/tests. Example: at-ops lock at-ops tests
+//!   at-ops test <crate> [--tests file,…] [name]   chosen tests: failures with their reason, and a fail when nothing ran (cargo calls a misspelt name passed). Example: at-ops test at-lab --tests sim funding
 //!   at-ops gate                       all Rust tests → settlement → compared trade by trade with the last settlement. Example: at-ops lock --first at-ops gate
 //!   at-ops mutate <list.yaml> --tests a,b [--only 3,7]      breaks one place at a time: do the tests catch it. Not wrapped in lock — it takes its turn for every entry, so a release or a review can come in between. For a screen list: --tests webapp/src/….test.tsx; tests inside a program: bin:at-bot
 //!   at-ops tree                       for each working folder: may it be removed (commits not in main, changes not committed)
@@ -45,7 +47,7 @@ fn args(a: &[String], on: &[&str], val: &[&str]) -> Res<Args> {
 }
 
 fn cmd_settle(a: &[String]) -> Res<()> {
-    let a = args(a, &["reuse", "full", "no-fetch"], &["start", "eq-start", "end", "out", "bot"])?;
+    let a = args(a, &["reuse", "full", "no-fetch", "recheck"], &["start", "eq-start", "end", "out", "bot"])?;
     if let Some(x) = a.rest.first() { return Err(format!("unknown argument {x}")) }
     let get = |k: &str, d: &str| a.flags.get(k).cloned().unwrap_or(d.into());
     let on = |k: &str| a.flags.contains_key(k);
@@ -53,6 +55,11 @@ fn cmd_settle(a: &[String]) -> Res<()> {
     let data = std::env::var("AT_DATA_ROOT").map_or(root.join("data"), PathBuf::from);
     let to = a.flags.get("out").map_or(root.clone(), PathBuf::from);
     let (raw, now) = (to.join("results/settlement"), at_ops::now_s());
+    if on("recheck") {
+        if a.flags.len() > 1 + usize::from(a.flags.contains_key("out")) + usize::from(a.flags.contains_key("root")) { return Err("--recheck only reads the last settlement — it goes with --out and --root alone".into()) }
+        print!("{}", settle::recheck::table(&at_runtime::yaml::config(&root.join("config.yaml"))?, &raw, now)?);
+        return Ok(())
+    }
     let mut odd = Default::default();
     if !on("reuse") {
         let cfg = at_runtime::yaml::config(&root.join("config.yaml"))?;
@@ -185,6 +192,10 @@ fn go(cmd: &str, a: &[String]) -> Res<()> {
         }
         "hook" => { few(1)?; std::process::exit(hook::go(&root, rest.first().map_or("", String::as_str), &mut std::io::stdin())) }
         "tests" => { few(0)?; let n = match flag("side") { "" => tools::SIDE, x => x.parse().map_err(|_| format!("--side is no number {x}"))? }; verdict(tools::suite(&root, &root.join("results/gate"), n)?) }
+        "test" => {
+            few(2)?;
+            verdict(tools::some(&root, rest.first().ok_or("the name of a crate is needed")?, &list(flag("tests")), rest.get(1).map_or("", String::as_str))?)
+        }
         "gate" => { few(0)?; verdict(tools::gate(&root, &std::env::current_exe().map_err(|e| e.to_string())?)?) }
         "mutate" => {
             few(1)?;

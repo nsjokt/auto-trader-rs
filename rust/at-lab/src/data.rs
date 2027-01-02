@@ -30,7 +30,7 @@ impl Bars {
 /// One symbol: signal bars + fill bars (may be the same). next[k] = index of the fill bar at the open after signal bar k, per = fill bars in one signal bar.
 /// With separate fill bars, missing hours are filled with NaN bars so that index = time. acc = sum of funding rates settled up to the start of that bar.
 #[derive(Clone, Debug)]
-pub struct Sym { pub sig: Bars, pub path: Bars, pub next: Vec<usize>, pub per: usize, pub acc: Vec<f64>, pub from: f64, pub print: String }
+pub struct Sym { pub sig: Bars, pub path: Bars, pub next: Vec<usize>, pub per: usize, pub acc: Vec<f64>, /** funding settled after the start and before the end of each bar of path */ pub within: Vec<f64>, pub from: f64, pub print: String }
 
 /// Why a cell cannot be run: it does not fit at all / there is no data / data or run went wrong.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,8 +184,9 @@ pub fn build(mut raw: Bars, tf: f64, split: bool, fund: &[(i64, f64)], print: St
     }
     let next = (0..sig.t.len()).map(|k| if split { ((sig.t[k] + tf - path.t[0]) / step) as usize } else { k + 1 }).collect();
     let sums: Vec<f64> = std::iter::once(0.0).chain(fund.iter().scan(0.0, |a, x| { *a += x.1; Some(*a) })).collect();
-    let acc = path.t.iter().map(|t| sums[before(*t, true)]).collect();
-    Ok(Sym { sig, next, per: if split { (tf / step) as usize } else { 1 }, acc, from: fund.first().map_or(f64::MIN, |x| x.0 as f64 / 1000.0 - FUND_S), path, print })
+    let acc: Vec<f64> = path.t.iter().map(|t| sums[before(*t, true)]).collect();
+    let within = path.t.iter().zip(&acc).map(|(t, a)| sums[before(*t + step, false)] - a).collect();
+    Ok(Sym { sig, next, per: if split { (tf / step) as usize } else { 1 }, acc, within, from: fund.first().map_or(f64::MIN, |x| x.0 as f64 / 1000.0 - FUND_S), path, print })
 }
 
 impl Sym {
@@ -199,6 +200,7 @@ impl Sym {
         s.next.truncate(a);
         s.path.cut(b);
         s.acc.truncate(b);
+        s.within.truncate(b);
         s
     }
 }

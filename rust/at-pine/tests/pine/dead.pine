@@ -1,0 +1,16 @@
+//@version=6
+strategy("dead")
+far = close > ta.sma(close, 50)
+up = close > open
+big(x) => x > 100
+dead = up and close > 1000
+if dead and open < 5
+    strategy.entry("A", strategy.long)
+if up and far
+    strategy.entry("B", strategy.long)
+if big(close)
+    strategy.entry("C", strategy.long)
+if up
+    strategy.entry("D", strategy.long)
+if not up or close == 0
+    strategy.close("D")

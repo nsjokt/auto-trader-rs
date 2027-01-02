@@ -266,7 +266,14 @@ pub fn emit(l: Low, origin: &str) -> Result<Out, Vec<Fail>> {
     wln!(o, "struct W {{ g: G, m: M }}\nimpl W {{\n    fn new(cx: Cx, i: Inputs) -> W {{\n        let bk = Broker::new({});\n        W {{ g: G {{ cx, i, bk, {} }}, m: M::default() }}\n    }}", conf(&l), gen.g.iter().map(|(n, t)| format!("{n}: {}", init(t))).collect::<Vec<_>>().join(", "));
     for u in units.iter().filter(|u| **u > 0) { wln!(o, "    fn unit{u}(&mut self, b: Bar) -> {} {{ self.g.cx.next(b); self.m.unit{u}(&mut self.g) }}", rust(&l.secs[u - 1].1, &l.funs)); }
     let names: Vec<String> = plots.iter().map(|k| l.plots[*k].0.clone()).collect();
-    w!(o, "}}\npub const PLOTS: [S; {}] = {names:?};\npub const STRATEGY: bool = {};\npub struct Pine(W);\nimpl Pine {{ pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>, i: Inputs) -> Pine {{ Pine(W::new(Cx::new(sym, tf, feed), i)) }} }}\nimpl Script for Pine {{\n    fn plots(&self) -> &'static [S] {{ &PLOTS }}\n    fn bar(&mut self, b: Bar, out: &mut Vec<f64>) {{\n        let w = &mut self.0;\n        w.g.cx.next(b);\n        w.g.bk.on_bar(b, w.g.cx.bar_index);\n        let mut row = [NAN; {}];\n        w.m.unit0(&mut w.g, &mut row);\n        w.g.bk.after();\n        out.extend(row);\n    }}\n    fn broker(&self) -> &Broker {{ &self.0.g.bk }}\n}}\n", names.len(), orders, names.len());
+    w!(o, "}}\npub const PLOTS: [S; {}] = {names:?};\npub const STRATEGY: bool = {};\npub struct Pine(W);\nimpl Pine {{ pub fn new(sym: Sym, tf: &str, feed: Rc<dyn Feed>, i: Inputs) -> Pine {{ Pine(W::new(Cx::new(sym, tf, feed), i)) }} }}\nimpl Script for Pine {{\n    fn plots(&self) -> &'static [S] {{ &PLOTS }}\n    fn bar(&mut self, b: Bar, out: &mut Vec<f64>) {{\n        let w = &mut self.0;\n        w.g.cx.next(b);\n        w.g.bk.on_bar(b, w.g.cx.bar_index);\n        let mut row = [NAN; {}];\n        w.m.unit0(&mut w.g, &mut row);\n        w.g.bk.after();\n        out.extend(row);\n    }}\n    fn broker(&self) -> &Broker {{ &self.0.g.bk }}\n", names.len(), orders, names.len());
+    if let Some(l) = &l.watch {
+        // only those that are in the code, and not the ones asked on the bars of another interval only
+        let own = o.split("    fn unit").enumerate().filter(|(i, x)| *i == 0 || x.starts_with("0(")).map(|x| x.1).collect::<String>();
+        let l: Vec<_> = l.iter().enumerate().filter(|(k, _)| own.contains(&format!("g.cx.saw({k}, "))).map(|(k, (line, name, text))| (k, *line, name.as_str(), text.as_str())).collect();
+        wln!(o, "    fn watched(&self) -> Vec<Asked> {{ let w: [(usize, u32, S, S); {}] = {l:?}; w.iter().map(|w| Asked {{ line: w.1, name: w.2, text: w.3, n: self.0.g.cx.asked(w.0) }}).collect() }}", l.len());
+    }
+    o += "}\n";
     Ok(Out { code: o, version: l.version, strategy: orders, plots: names, dropped, inputs: l.inputs.into_iter().map(|i| (i.name, i.ty, i.def)).collect() })
 }
 /// Settings of strategy() — those not written are TradingView's defaults of that version.

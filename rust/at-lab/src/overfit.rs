@@ -34,6 +34,14 @@ pub fn sure(sharpe: f64, floor: f64, t: usize, skew: f64, kurt: f64) -> Option<f
     let d = 1.0 - skew * sharpe + (kurt - 1.0) / 4.0 * sharpe * sharpe;
     (t > 1 && d > 0.0).then(|| below((sharpe - floor) * ((t - 1) as f64).sqrt() / d.sqrt())).filter(|x| x.is_finite())
 }
+/// Returns without the part that comes from holding the market (its weight = the slope of the one on the other).
+fn beyond(own: &[f64], market: &[f64]) -> Vec<f64> {
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let (x, y) = (mean(own), mean(market));
+    let (xy, yy) = own.iter().zip(market).fold((0.0, 0.0), |s, (a, b)| (s.0 + (a - x) * (b - y), s.1 + (b - y).powi(2)));
+    let beta = if yy > 0.0 { xy / yy } else { 0.0 };
+    own.iter().zip(market).map(|(a, b)| a - beta * b).collect()
+}
 /// (Sharpe per return, skew, kurtosis). None when nothing moves.
 fn shape(r: &[f64]) -> Option<(f64, f64, f64)> {
     let (n, mean) = (r.len() as f64, r.iter().sum::<f64>() / r.len() as f64);
@@ -68,16 +76,21 @@ pub fn picked_by_luck(sets: &[Vec<f64>]) -> Option<f64> {
 
 /// Both numbers for one candidate cell. cost = round trip. tried = things tried for this idea so far.
 pub fn notes(c: &Candidate, set: &Set, tf: &str, syms: &[(String, Sym)], cost: f64, tried: usize) -> Res<Vec<Note>> {
+    // to the end of the data, not to the last trade: that is another day for every set
+    let (a, z) = syms.iter().map(|x| x.1.span()).fold((f64::MAX, f64::MIN), |s, x| (s.0.min(x.0), s.1.max(x.1)));
+    let moves = |c: &[(f64, f64)]| -> Vec<f64> { crate::judge::daily(c, (a / DAY).floor() as i64, ((z - 1.0) / DAY).floor() as i64).windows(2).map(|w| if w[0] > 0.0 { w[1] / w[0] - 1.0 } else { 0.0 }).collect() };
     let days = |s: &Set| -> Res<Vec<f64>> {
         let runs = syms.iter().map(|(b, y)| simulate(y, &(c.signal)(&y.sig, &s.p), &s.rules, cost, 0, y.span().0).map_err(|e| format!("{b}: {e}"))).collect::<Res<Vec<_>>>()?;
-        // to the end of the data, not to the last trade: that is another day for every set
-        let (a, z) = syms.iter().map(|x| x.1.span()).fold((f64::MAX, f64::MIN), |s, x| (s.0.min(x.0), s.1.max(x.1)));
-        Ok(crate::judge::daily(&pool(&runs).equity, (a / DAY).floor() as i64, ((z - 1.0) / DAY).floor() as i64).windows(2).map(|w| if w[0] > 0.0 { w[1] / w[0] - 1.0 } else { 0.0 }).collect())
+        Ok(moves(&pool(&runs).equity))
     };
     let own = days(set)?;
     // Sets are compared only where they were measured on the same bars
     let others = c.sets.iter().filter(|s| (s.tf.is_empty() || s.tf == tf) && s.rules.path == set.rules.path).map(days).collect::<Res<Vec<_>>>()?;
     let few = || format!("unknown: {} days, at least {MIN_DAYS} are needed", own.len());
+    // Half the useless rules that only buy looked '95% sure' while the market rose (M110.1): what just holding gave, for the share of it the rule carries, is no skill
+    let held: Vec<Vec<f64>> = syms.iter().map(|(_, y)| moves(&y.sig.t.iter().zip(&y.sig.c).map(|x| (x.0 + y.sig.tf - 1.0, *x.1)).collect::<Vec<_>>())).collect();
+    let market: Vec<f64> = (0..own.len()).map(|i| held.iter().map(|h| h[i]).sum::<f64>() / held.len() as f64).collect();
+    let (own, others) = (beyond(&own, &market), others.iter().map(|o| beyond(o, &market)).collect::<Vec<_>>());
     let luck = if own.len() < MIN_DAYS { few() } else { match shape(&own) {
         None => "unknown: the capital never moves".into(),
         Some((s, skew, kurt)) => {
@@ -90,5 +103,5 @@ pub fn notes(c: &Candidate, set: &Set, tf: &str, syms: &[(String, Sym)], cost: f
         }
     } };
     let picked = if others.len() < 2 { "one parameter set: nothing was picked".into() } else if own.len() < MIN_DAYS { few() } else { picked_by_luck(&others).map_or("unknown: the sets do not cover the same days".into(), |p| format!("{:.0}% ({} parameter sets)", p * 100.0, others.len())) };
-    Ok(vec![Note { name: "better than luck after that many tries", value: luck, rule: "deflated Sharpe ratio; 95% is the usual bar" }, Note { name: "the best parameter set is luck", value: picked, rule: "probability of backtest overfitting; below 5% is good, 50% is a coin toss" }])
+    Ok(vec![Note { name: "better than luck after that many tries", value: luck, rule: "deflated Sharpe ratio of what is left after the share of just holding; 95% is the usual bar" }, Note { name: "the best parameter set is luck", value: picked, rule: "probability of backtest overfitting; below 5% is good, 50% is a coin toss" }])
 }

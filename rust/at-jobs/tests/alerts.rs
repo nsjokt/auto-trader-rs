@@ -215,3 +215,13 @@ fn one_transient_failure_does_not_swap_the_order() {
     flush(&d, t + 60.0, Some(&post as Post)).unwrap();
     assert_eq!(*got.borrow(), ["engine stopped", "engine ok"]);
 }
+
+/// Discord answers 400 to a sender with its own name in it, and such an alert would never arrive.
+#[test]
+fn a_sender_never_carries_the_name_discord() {
+    let (url, h) = server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    assert!(Discord { url }.say("discord", "error", "commands cannot be read").ok());
+    let req = h.join().unwrap();
+    let v: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(v["username"], "auto_trader");
+}

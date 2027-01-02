@@ -83,7 +83,7 @@ pass binance/spot/BTC/1d base: 56 trades · +47.9% a year · deepest fall -64.1%
 pass binance/spot/ETH/1d base: 54 trades · +40.6% a year · deepest fall -74.5% · just holding +32.3% a year
 pass upbit/spot/BTC/1d base: 50 trades · +49.4% a year · deepest fall -65.7% · just holding +50.8% a year
 pass upbit/spot/ETH/1d base: 43 trades · +32.0% a year · deepest fall -71.6% · just holding +36.7% a year
-verdict: fail · fail [concentration (10%, at most 10 trades), regime (years), T3 losing years, placebo] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
+verdict: fail · fail [concentration (10%, at most 10 trades), regime (years), T1 share of the best year, T3 losing years, placebo] · unknown [correlation with operation, the closed last year] · caution [concentration (20 trades)]
 
 == pullback
 pass binance/spot/BTC/4h base: 29 trades · +0.0% a year · deepest fall -34.8% · just holding +45.7% a year

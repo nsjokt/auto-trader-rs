@@ -126,9 +126,10 @@ pub fn basis(state: &Path, outbox: &Path, now_us: i64, get: Get) -> Res<String> 
         let p: Vec<&str> = id.split('-').collect();      // only the form BTC-USD-261225 — variants (_UM and so on) are left out
         let [c, "USD" | "USDT", d] = p[..] else { continue };
         let (Some(s), true) = (spot.get(c), d.len() == 6 && d.bytes().all(|b| b.is_ascii_digit())) else { continue };
-        let days = (num(&f["expTime"]).ok_or_else(|| format!("{id}: no expiry"))? * 1000.0 - now_us as f64) / DAY as f64;
+        let Some(end) = num(&f["expTime"]) else { blind.push(format!("{id} (no expiry)")); continue };
+        let days = (end * 1000.0 - now_us as f64) / DAY as f64;
         if !(30.0..=190.0).contains(&days) { continue }
-        let Some(px) = prices.iter().find(|t| t["instId"] == id).and_then(last) else { blind.push(id); continue };
+        let Some(px) = prices.iter().find(|t| t["instId"] == id).and_then(last) else { blind.push(id.to_string()); continue };
         let gap = px / s - 1.0;
         let ann = gap * 365.0 / days;
         said.push(format!("{id} {days:.0} days {:+.2}% a year", ann * 100.0));

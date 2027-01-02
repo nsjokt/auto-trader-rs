@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 608" role="img" aria-label="The way here in eight steps, from the first Python version in May 2026 to testing the judge itself in January 2027, and what is open">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#e6edf3}
+.h{font-size:20px;font-weight:600}.hs{font-size:13px;fill:#8b949e}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;fill:#8b949e}
+.l{font-size:11.5px;fill:#8b949e}.n{font-size:13px;fill:#8b949e}
+.card{fill:#161b22;stroke:#30363d}.store{fill:#0c1d33;stroke:#1f6feb}.ext{fill:none;stroke:#6e7681;stroke-dasharray:5 4}
+.host{fill:#0d1117;stroke:#30363d}.warn{fill:#1f1a0e;stroke:#d29922}.good{fill:#0f2417;stroke:#3fb950}.bad{fill:#2a1215;stroke:#f85149}
+path{fill:none;stroke-width:1.5}</style>
+<rect width="960" height="608" rx="12" fill="#0d1117"/>
+<text class="h" x="40" y="44">The way here, and what is open</text>
+<text class="hs" x="40" y="66">All of it is paper trading: real prices, simulated orders. Trading with real money has not been tested.</text>
+<text class="l" x="40" y="108">IN PYTHON</text>
+<path d="M40 132H944" stroke="#d29922"/>
+<circle cx="54" cy="132" r="6" fill="#d29922"/>
+<rect class="card" x="40" y="150" width="205" height="112" rx="8"/>
+<text class="l" x="54" y="174">May 2026</text><text class="t" x="54" y="196">First version</text>
+<text class="s" x="54" y="218">Crypto only,</text>
+<text class="s" x="54" y="235">six strategies</text>
+<circle cx="279" cy="132" r="6" fill="#d29922"/>
+<rect class="card" x="265" y="150" width="205" height="112" rx="8"/>
+<text class="l" x="279" y="174">June – July 2026</text><text class="t" x="279" y="196">Rules for doubt</text>
+<text class="s" x="279" y="218">Costs, vanished coins,</text>
+<text class="s" x="279" y="235">the recent years alone</text>
+<circle cx="504" cy="132" r="6" fill="#d29922"/>
+<rect class="card" x="490" y="150" width="205" height="112" rx="8"/>
+<text class="l" x="504" y="174">November 2026</text><text class="t" x="504" y="196">One engine</text>
+<text class="s" x="504" y="218">Backtest and paper trading</text>
+<text class="s" x="504" y="235">make the same decision</text>
+<text class="s" x="504" y="252">on the same bar</text>
+<circle cx="729" cy="132" r="6" fill="#d29922"/>
+<rect class="card" x="715" y="150" width="205" height="112" rx="8"/>
+<text class="l" x="729" y="174">December 2026</text><text class="t" x="729" y="196">120 rules tested</text>
+<text class="s" x="729" y="218">Four rounds of 30.</text>
+<text class="s" x="729" y="235">None was adopted</text>
+<text class="l" x="40" y="296">IN RUST</text>
+<path d="M40 320H920" stroke="#58a6ff"/>
+<circle cx="54" cy="320" r="6" fill="#58a6ff"/>
+<rect class="card" x="40" y="338" width="205" height="112" rx="8"/>
+<text class="l" x="54" y="362">December 21 – 26</text><text class="t" x="54" y="384">Rewritten</text>
+<text class="s" x="54" y="406">Compared trade by trade.</text>
+<text class="s" x="54" y="423">A replay of seven years:</text>
+<text class="s" x="54" y="440">53 s before, 0.23 s after</text>
+<circle cx="279" cy="320" r="6" fill="#58a6ff"/>
+<rect class="card" x="265" y="338" width="205" height="112" rx="8"/>
+<text class="l" x="279" y="362">December 22 – 31</text><text class="t" x="279" y="384">Strategies as files</text>
+<text class="s" x="279" y="406">Pine Script, then a</text>
+<text class="s" x="279" y="423">description in your</text>
+<text class="s" x="279" y="440">own words</text>
+<circle cx="504" cy="320" r="6" fill="#58a6ff"/>
+<rect class="card" x="490" y="338" width="205" height="112" rx="8"/>
+<text class="l" x="504" y="362">December 29 – January 1</text><text class="t" x="504" y="384">Opened</text>
+<text class="s" x="504" y="406">Korean stocks beside US,</text>
+<text class="s" x="504" y="423">Python files, samples,</text>
+<text class="s" x="504" y="440">trades on the chart</text>
+<circle cx="729" cy="320" r="6" fill="#58a6ff"/>
+<rect class="good" x="715" y="338" width="205" height="112" rx="8"/>
+<text class="l" x="729" y="362">January 1, 2027</text><text class="t" x="729" y="384">The judge, judged</text>
+<text class="s" x="729" y="406">Lets almost nothing</text>
+<text class="s" x="729" y="423">useless through, and</text>
+<text class="s" x="729" y="440">misses most good rules</text>
+<text class="l" x="40" y="484">OPEN, NOT DECIDED</text>
+<rect class="ext" x="40" y="500" width="280" height="62" rx="8"/><text class="t" x="54" y="526">Stocks, tested like crypto</text><text class="s" x="54" y="546">The same checks on stock strategies</text>
+<rect class="ext" x="340" y="500" width="280" height="62" rx="8"/><text class="t" x="354" y="526">Korean stocks on paper</text><text class="s" x="354" y="546">Prices are there, trading is not</text>
+<rect class="ext" x="640" y="500" width="280" height="62" rx="8"/><text class="t" x="654" y="526">More countries</text><text class="s" x="654" y="546">One file each, help is welcome</text>
+</svg>

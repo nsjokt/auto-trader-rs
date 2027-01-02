@@ -167,7 +167,7 @@ pub fn compare_equity(name: &str, bot: &Value, again: &Value) -> Vec<Item> {
 
 // ── alerts ──
 /// Result of one run → (texts to send, new state). The first run takes the mismatches already there as its baseline and sends one line. A new mismatch and its clearing are told once each (only for engines compared this time), late data at the third time in a row, the same failure once until it recovers.
-pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, bool)], errors: &BTreeMap<String, String>) -> (Vec<String>, J) {
+pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, bool)], errors: &BTreeMap<String, String>, well: &BTreeSet<String>) -> (Vec<String>, J) {
     let set = |k: &str| -> BTreeSet<String> { state.get(k).map(|v| v.arr().iter().filter_map(|x| x.s().map(String::from)).collect()).unwrap_or_default() };
     let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>();
     let (mut seen, err_seen, mut msgs) = (set("seen"), set("error_seen"), vec![]);
@@ -190,8 +190,10 @@ pub fn alerts(state: &J, ok: &BTreeMap<String, Vec<Item>>, waits: &[(String, boo
         streak.set(e, n);
         if n == WAIT_ALERT_AT { msgs.push(format!("⏳ {e}: the bar that just ended was missing {n} times in a row — check the data collection")) }
     }
-    let now_err: BTreeSet<String> = errors.iter().map(|(k, v)| format!("{k}|{v}")).collect();
+    let mut now_err: BTreeSet<String> = errors.iter().map(|(k, v)| format!("{k}|{v}")).collect();
     msgs.extend(now_err.difference(&err_seen).map(|k| format!("⚠️ Strategy parity failed {}", k.replacen('|', ": ", 1))));
+    // well = the strategies (not engines) compared this time without a failure. One that was not due, or still waits for data, has not recovered
+    now_err.extend(err_seen.into_iter().filter(|k| { let s = k.split('|').next().unwrap_or(""); !well.contains(s) && !errors.contains_key(s) }));
     (msgs, state.clone().with("seen", list(&seen)).with("wait_streak", streak).with("baselined", true).with("error_seen", list(&now_err)))
 }
 
@@ -343,7 +345,9 @@ impl Watch<'_> {
         let ((paper, blocks), gaps) = (paper(db)?, down(&self.root.join("logs"))?);
         let mut bars = last;
         let (mut ok, mut waits, mut errors, mut done, mut history) = (BTreeMap::new(), vec![], BTreeMap::from_iter(lost), vec![], String::new());
+        let mut well = BTreeSet::new();
         for (s, es) in due {
+            well.insert(s.to_string());
             for (e, (name, got)) in es.iter().zip(self.strategy(s, &es, &paper, &blocks, &gaps)) {
                 let (status, error, items, rep) = match got {
                     Got::Ok(i, r) => ("ok", None, i, r), Got::Unsupported => ("unsupported", None, vec![], vec![]),
@@ -366,13 +370,14 @@ impl Watch<'_> {
                 if let Some(b) = bar_no(e, self.now).filter(|_| status != "data_wait") { bars.set(&name, b) }      // waiting = again next time
                 waits.push((name.clone(), status == "data_wait"));
                 if let ("error", Some(w)) = (status, error) { errors.insert(s.to_string(), w); }
+                if matches!(status, "error" | "data_wait") { well.remove(s); }
                 if status == "ok" { ok.insert(name.clone(), items); }
                 done.push((name, status));
             }
         }
         let h = self.out().join("history.jsonl");
         std::fs::OpenOptions::new().create(true).append(true).open(&h).and_then(|mut f| f.write_all(history.as_bytes())).map_err(|e| format!("{}: {e}", h.display()))?;
-        let (msgs, state) = alerts(&state, &ok, &waits, &errors);
+        let (msgs, state) = alerts(&state, &ok, &waits, &errors, &well);
         let sent: Vec<String> = msgs.iter().filter_map(|m| (self.send)(m).err()).collect();      // 'told' is written after the outbox — a death in between tells it once more (better than losing it)
         write(&path, &state.with("last_bar", bars))?;
         if sent.is_empty() { Ok(done) } else { Err(format!("could not leave the alert: {}", sent.join(" · "))) }

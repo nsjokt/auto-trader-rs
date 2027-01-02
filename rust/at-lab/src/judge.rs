@@ -18,7 +18,7 @@ const DAY: f64 = 86400.0;
 const MIN_TRADES: usize = 20;
 const MIN_BARS: usize = 260;
 /// Round-trip slippage on top of the fee: normal · the tool's stress · the upper end of the skill's 'real cost' (0.3 % per side).
-const SLIP: [f64; 3] = [0.002, 0.004, 0.006];
+pub(crate) const SLIP: [f64; 3] = [0.002, 0.004, 0.006];
 const PLACEBOS: usize = 1000;
 const LOOKS: usize = 50;
 const SEED: u64 = 52;
@@ -43,14 +43,17 @@ pub fn fee(venue: &str, market: &str) -> f64 { (if (venue, market) == ("binance"
 fn sum(v: impl Iterator<Item = f64>) -> f64 { v.sum::<f64>() * 100.0 }
 fn date(t: f64) -> String { iso_day((t / DAY).floor() as i64) }
 
-/// Concentration in time, T1–T6. pnl = (exit time, profit); every calendar year and month from the first exit to the last counts (a month without a trade breaks a losing run).
+/// Concentration in time, T1–T6. pnl = (exit time, profit); every calendar year and month from the first exit to the last counts (a month without a trade breaks a losing run). Each year and month is measured on the capital held when it begins, so the years weigh alike though the capital grows.
 pub fn time_axes(pnl: &[(f64, f64)], seed: f64) -> Vec<Axis> {
     let mut by: BTreeMap<(i32, i32), f64> = BTreeMap::new();
     for (t, p) in pnl { let d = date(*t); *by.entry((d[..4].parse().unwrap_or(0), d[5..7].parse().unwrap_or(0))).or_default() += p }      // text made by iso_day, always readable
     let axis = |name, value, rule: &str, ok| Axis { name, value, rule: rule.into(), from: "tool, skill", ok };
     let (Some(a), Some(z)) = (by.keys().next().copied(), by.keys().next_back().copied()) else { return ["T1", "T2", "T3", "T4", "T5", "T6"].map(|n| axis(n, "no trades".into(), "", None)).into() };
     let year: Vec<f64> = (a.0..=z.0).map(|y| by.range((y, 0)..(y + 1, 0)).map(|x| x.1).sum()).collect();
-    let (n, all, best) = (year.len(), year.iter().sum::<f64>(), year.iter().fold(f64::MIN, |m, x| m.max(*x)));
+    let mut held = seed;
+    let back: Vec<f64> = year.iter().map(|p| { let r = if held > 0.0 { p / held } else { -1.0 }; held += p; r }).collect();
+    let (n, sum, best) = (year.len(), back.iter().sum::<f64>(), back.iter().fold(f64::MIN, |m, x| m.max(*x)));
+    let won = held > seed && sum > 0.0;                                          // the percentages alone can add up to a gain while money was lost
     let (mut cap, mut worst, mut run, mut most, mut at) = (seed, 0.0f64, 0, 0, a);
     while at <= z {
         let p = by.get(&at).copied().unwrap_or(0.0);
@@ -61,10 +64,10 @@ pub fn time_axes(pnl: &[(f64, f64)], seed: f64) -> Vec<Axis> {
         at = if at.1 == 12 { (at.0 + 1, 1) } else { (at.0, at.1 + 1) };
     }
     let lost = year.iter().filter(|x| **x < 0.0).count();
-    let rest = if n > 1 { (all - best) / seed / (n - 1) as f64 } else { f64::MIN };
+    let rest = if n > 1 { (sum - best) / (n - 1) as f64 } else { f64::MIN };
     let long = n >= 4;                                                           // with too few years T1–T5 are held back, not failed — neither is a pass
     let hold = |x: bool| long.then_some(x);
-    vec![axis("T1 share of the best year", if all > 0.0 { format!("{:.0}%", best / all * 100.0) } else { "no money made".into() }, "≤ 50%", hold(all > 0.0 && best / all <= 0.5)),
+    vec![axis("T1 share of the best year", if won { format!("{:.0}%", best / sum * 100.0) } else { "no money made".into() }, "≤ 50%", hold(won && best / sum <= 0.5)),
         axis("T2 yearly return without that year", if n > 1 { format!("{:+.1}%", rest * 100.0) } else { "only one year".into() }, "> 3%", hold(rest > 0.03)),
         axis("T3 losing years", format!("{lost}/{n}"), "≤ 1/3", hold(lost * 3 <= n)),
         axis("T4 worst month", format!("{:+.1}%", worst * 100.0), "> -15%", hold(worst > -0.15)),
@@ -253,7 +256,8 @@ pub fn axes(c: &Candidate, set: &Set, syms: &[(String, Sym)], fee: f64, venues: 
     // A script with its own fills: trades closed inside a bar were filled exactly on the line (slippage 0)
     let inside: usize = sigs.iter().map(|g| g.inside).sum();
     let why = if inside > 0 { vec!["the script fills right on its line within the bar (slippage 0)"] } else { why };
-    out.push(Axis { name: "fill assumptions", value: if r.stop <= 0.0 && inside == 0 { "no stop".into() } else if why.is_empty() { format!("looks from the open · stop slippage {:.1}%", r.stop_slip * 100.0) } else { why.join(" · ") }, rule: "the stop is not filled too favourably".into(), from: "added", ok: Some(why.is_empty()) });
+    let why = if r.take > 0.0 && !r.open_first { [why, vec!["a take-profit reached later in the bar is paid although the exit was due at its open (open_first off)"]].concat() } else { why };
+    out.push(Axis { name: "fill assumptions", value: if !why.is_empty() { why.join(" · ") } else if r.stop <= 0.0 { "no stop".into() } else { format!("looks from the open · stop slippage {:.1}%", r.stop_slip * 100.0) }, rule: "the stop is not filled too favourably".into(), from: "added", ok: Some(why.is_empty()) });
     Ok(out)
 }
 
@@ -330,7 +334,11 @@ pub fn run(a: &Ask, settle: &Path, out: &Path, book: &Book) -> Res<(&'static str
     let tried = book.tried(&a.name, &[(key.clone(), format!("{} {market} {target} {tf}", set.name))], a.now)?;
     let fee = fee(&a.venues[0], market);
     let mut l = axes(c, set, &seen, fee, &venues, &ops, limit, tried, a.workers)?;
-    let notes = crate::overfit::notes(c, set, tf, &seen, 2.0 * fee + SLIP[0], tried)?;
+    let mut notes = crate::overfit::notes(c, set, tf, &seen, 2.0 * fee + SLIP[0], tried)?;
+    if let Some(n) = crate::plugins::never(&a.name, &seen) {
+        let n = n.unwrap_or_else(|e| vec![format!("unknown: {e}")]);
+        notes.push(crate::overfit::Note { name: "conditions that were never true", value: if n.is_empty() { "none".into() } else { n.join(" · ") }, rule: "how often each condition of the file was true on the bars judged here; one that never is keeps the rule from trading, or does nothing" });
+    }
     l.extend(crate::plugins::axis(&a.name, &cfg[&a.name], &syms));
     let sound = l.iter().all(|a| ["pass", "caution"].contains(&word(a)));
     let (value, ok) = book.last_year(&a.name, &key, a.now, sound, &|from| trials::since(c, set, &syms, 2.0 * fee + SLIP[1], from))?;

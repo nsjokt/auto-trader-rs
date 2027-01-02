@@ -1,4 +1,5 @@
 //! Testing strategy candidates (M104.1) — design docs/2026-12-27-m104-lab-design.md. It only measures: trading, config and data/ are not changed.
+pub mod calibrate;
 pub mod candidates;
 pub mod data;
 pub mod engine;

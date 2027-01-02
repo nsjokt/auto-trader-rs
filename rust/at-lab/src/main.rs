@@ -10,6 +10,8 @@
 //!   at-lab judge <candidate> --venues binance,okx,bybit --markets perp --targets BTC+ETH --tfs 1d [--sets name] [--settle settlement folder] [--workers N] [--data folder] [--out folder] [--root repository]
 //!     Promotion verdict (one cell, first exchange = where it would run). The period is always all of the data — it cannot be chosen. Exit code 0 pass · 2 fail, unknown or caution · 1 the run failed. Writes neither config nor waiting list.
 //!     --targets: a comma = another cell, + = the symbols of one cell · --no-common = each cell uses all its own data instead of the common period · --trades = one line per trade
+//!   at-lab calibrate [--venue binance] [--market spot] [--targets BTC+ETH] [--tf 1d] [--rules channel,…] [--runs 400] [--workers N] [--data folder] [--out file] [--root repository]
+//!     How often the judge is wrong: judges rules that enter by dice and rules on prices whose direction was tossed anew (every pass is a mistake), then the same with a trend of known size put in (every miss is one). Keeps no count of tries.
 //!   at-lab data [--fetch] [--venues …] [--markets …] [--targets BTC+ETH,SOL] [--tfs …] [--data folder] [--workers N] [--root repository]
 //!     Before measuring, looks at the bar and funding files the cells will read: end time · missing bars · bad values. Exit code 1 when one is stale, missing or faulty.
 //!     --fetch = gets the files that are missing for the symbols named in --targets, continues stale files from the exchange, asks it for the bars missing in between (what it does not have either is written to data/holes.json) and looks again. A cell stops at a hole nobody asked about. When an overlapping bar differs from the exchange's value it says so and replaces it
@@ -65,6 +67,20 @@ fn go() -> Res<(String, i32)> {
         if root.is_none() { a.root = at_lab::llm::main_tree(&a.root)? }      // judged only once — looks at the results of the main folder, so that another working folder cannot measure it again
         a.data = data.map_or(a.root.join("data"), PathBuf::from);
         return at_lab::ledger::run(&a);
+    }
+    if name == "calibrate" {
+        let mut f: HashMap<String, String> = HashMap::new();
+        while let Some(x) = it.next() { if !["--venue", "--market", "--targets", "--tf", "--rules", "--runs", "--workers", "--data", "--out", "--root"].contains(&x.as_str()) { return Err(format!("unknown argument {x}")) } let v = it.next().ok_or_else(|| format!("{x} has no value"))?; f.insert(x, v); }
+        let (root, now) = (at_ops::root(f.get("--root"))?, at_ops::now_s());
+        let text = |k: &str, d: &str| f.get(k).map_or(d.to_string(), |s| s.clone());
+        let num = |k: &str, d: usize| f.get(k).map_or(Ok(d), |v| v.parse::<usize>().map_err(|_| format!("{k}: not a number ({v})")));
+        let a = at_lab::calibrate::Ask { data: f.get("--data").map_or(root.join("data"), PathBuf::from), venue: text("--venue", "binance"), market: text("--market", "spot"), target: text("--targets", "BTC+ETH").to_uppercase(), tf: text("--tf", "1d"), rules: text("--rules", "channel").split(',').map(String::from).collect(), runs: num("--runs", 400)?, workers: num("--workers", std::thread::available_parallelism().map_err(|e| e.to_string())?.get())?, now };
+        let md = at_lab::calibrate::run(&a)?;
+        let out = f.get("--out").map_or(root.join("results/lab/calibrate").join(format!("{}.md", at_ops::settle::today(now))), PathBuf::from);
+        if let Some(d) = out.parent() { std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))? }
+        at_ops::replace(&out, &md)?;
+        print!("{md}");
+        return Ok((format!("→ {}", out.display()), 0));
     }
     if name == "llm" { return at_lab::llm::run(it) }
     if name == "words" { return at_lab::llm::words::run(it) }

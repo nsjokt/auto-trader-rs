@@ -4,7 +4,8 @@ import { pnlClass, usd, usdPct } from '../lib/format';
 import { srv, t } from '../i18n';
 import { about } from '../lib/strategy';
 
-const BAD = (b: string) => b !== 'ok' && b !== 'none';
+/** The same as on the Ops page (at-web calc/ops.rs): waiting for data or a strategy that cannot be compared is no fault. */
+export const BAD = (b: string) => b !== 'ok' && b !== 'none' && b !== 'wait' && b !== 'unsupported';
 
 export default function EngineList({ engines, selected, onSelect, extras }:
   { engines: Engine[]; selected?: string; onSelect: (e: string) => void; extras?: Extra[] }) {

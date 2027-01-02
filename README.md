@@ -110,6 +110,11 @@ now:                        Pine → Rust,  Python → Rust
 
 The limits: not all of Pine is supported, and conversion only makes sure the rules are the same. It says nothing about whether they make money.
 
+## Where it came from and where it goes
+![The way here in eight steps, from the first Python version to testing the judge itself, and what is open](docs/img/journey.svg)
+
+What was learned on the way, and what will not be done: [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Documentation
 | Document | Read it for |
 |---|---|

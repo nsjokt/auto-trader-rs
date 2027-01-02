@@ -88,6 +88,7 @@ fn place(s: &Sym, g: &Signals, late: usize) -> Res<(Vec<i8>, Vec<bool>)> {
 pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: f64) -> Res<Run> {
     if !(cost > 0.0 && cost < 1.0) { return Err(format!("the cost must be above 0 ({cost})")) }
     if !g.stop.is_empty() { return Err(g.stop.clone()) }
+    if r.lock && r.hold == 0 { return Err("lock waits for the time stop, and there is none (hold 0)".into()) }
     let (b, n) = (&s.path, s.path.t.len());
     let from = b.t.partition_point(|t| *t < start);
     if n - from < 2 { return Err(format!("only {} bars after the start", n - from)) }
@@ -100,8 +101,12 @@ pub fn simulate(s: &Sym, g: &Signals, r: &Rules, cost: f64, late: usize, start: 
         let net = |x: f64, k: usize| d * (x / p - 1.0) - d * (s.acc[k] - s.acc[i]) - cost;
         let marks = if reason == "eod" { i..j + 1 } else { i..j };
         for k in marks.filter(|k| !b.c[*k].is_nan()) { run.equity.push((b.t[k], (cap * (1.0 + net(b.c[k], k))).max(0.0))); held += 1 }
+        // Funding settled within the bar of the exit. Held to its end = all of it. Closed on a line inside = at an unknown time: what would be paid is paid, what would be received is not
+        // shortcut: not with the optimistic old rules (open_first off: judge refuses those with a stop or a take-profit) and not on bars shorter than 8 hours (one settlement at most, at the very start), so that both stay equal to the old Python tool trade by trade
+        let extra = if (r.open_first || g.fills.is_some()) && b.tf >= 8.0 * 3600.0 { d * s.within[j] } else { 0.0 };
+        let extra = match reason { "eod" => extra, "time_stop" | "signal_exit" => 0.0, "script" if x == b.o[j] => 0.0, _ => extra.max(0.0) };
         let gone = r.stop == 0.0 && mae <= -1.0;                                  // a short without a stop whose price doubles = liquidated on the spot (coming back earns nothing)
-        let (ret, reason) = if gone { (-1.0, "liquidated") } else { (net(x, j), reason) };
+        let (ret, reason) = if gone { (-1.0, "liquidated") } else { (net(x, j) - extra, reason) };
         let cap = (cap * (1.0 + ret)).max(0.0);
         run.trades.push(Trade { side, entry_t: b.t[i], exit_t: b.t[j], entry: p, exit: x, reason, ret, bars: j - i, mae });
         run.equity.push((b.t[j], cap));

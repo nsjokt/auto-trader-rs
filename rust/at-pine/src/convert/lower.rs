@@ -45,7 +45,7 @@ pub struct Call { pub fun: usize, pub args: Vec<Option<Exp>>, pub stm: usize, pu
 pub struct Input { pub name: String, pub ty: &'static str, pub def: String }
 pub struct Low {
     pub version: u32, pub strategy: bool, pub conf: Vec<(String, String)>, pub vars: Vec<Var>, pub infos: Vec<Info>, pub funs: Vec<Fun>, pub calls: Vec<Call>, pub inputs: Vec<Input>,
-    pub plots: Vec<(String, usize)>, pub secs: Vec<(usize, Ty)>, pub muts: Vec<(usize, usize)>, pub drops: Vec<(String, u32)>, pub notes: Vec<String>,
+    pub plots: Vec<(String, usize)>, pub secs: Vec<(usize, Ty)>, pub muts: Vec<(usize, usize)>, pub drops: Vec<(String, u32)>, pub notes: Vec<String>, /** conditions that are counted: line, the name they are kept in, text */ pub watch: Option<Vec<(u32, String, String)>>,
     defs: HashMap<String, Vec<(usize, Vec<Param>, Vec<St>, bool)>>, enums: HashMap<String, Vec<String>>, types: HashMap<String, usize>, fields: Vec<Vec<Param>>,
     scopes: Vec<HashMap<String, usize>>, outs: Vec<Vec<Stm>>, parents: Vec<usize>, loops: Vec<usize>, cur: usize, owner: usize, n: usize, assigned: HashSet<String>, heavy: HashSet<String>, hint: Option<String>, line: u32, base_loop: usize, depth0: usize, lazy: bool, series: HashMap<String, usize>, busy: Vec<usize>, declared: bool,
 }
@@ -107,8 +107,33 @@ fn inside<'a>(e: &'a X, f: &mut dyn FnMut(&'a X), s: &mut dyn FnMut(&'a St)) {
 fn dotted(e: &X) -> Option<String> { match &e.e { Ex::Name(n) => Some(n.clone()), Ex::Attr(a, n) => Some(format!("{}.{n}", dotted(a)?)), _ => None } }
 fn root(e: &X) -> Option<&str> { match &e.e { Ex::Name(n) => Some(n), Ex::Attr(a, _) => root(a), _ => None } }
 
-pub fn lower(tree: Vec<St>, version: u32) -> R<Low> {
-    let mut l = Low { version, strategy: false, conf: vec![], vars: vec![], infos: vec![], funs: vec![Fun { name: "main".into(), obj: false, params: vec![], body: vec![], ret: None, key: vec![], stateful: true, looks: false }], calls: vec![], inputs: vec![], plots: vec![], secs: vec![], muts: vec![], drops: vec![], notes: vec![],
+/// An expression as it is written in the source, near enough to find it there.
+fn say(x: &X) -> String {
+    let all = |v: &[X]| v.iter().map(say).collect::<Vec<_>>().join(", ");
+    let side = |x: &X| if matches!(x.e, Ex::Bin(..) | Ex::Tern(..)) { format!("({})", say(x)) } else { say(x) };
+    match &x.e {
+        Ex::Num(v, _) => v.to_string(),
+        Ex::Str(s) => format!("{s:?}"),
+        Ex::Name(n) => n.clone(),
+        Ex::Attr(a, n) => format!("{}.{n}", say(a)),
+        Ex::Index(a, k) => format!("{}[{}]", side(a), say(k)),
+        Ex::Call(f, _, a) => format!("{}({})", say(f), a.iter().map(|(n, x)| n.as_ref().map_or(String::new(), |n| format!("{n}=")) + &say(x)).collect::<Vec<_>>().join(", ")),
+        Ex::Bin(o, a, b) => {
+            let rank = |o: &str| match o { "or" => 0, "and" => 1, "+" | "-" => 3, "*" | "/" | "%" => 4, _ => 2 };
+            let part = |x: &X, least: i32| match &x.e { Ex::Bin(i, ..) if rank(i) < least => format!("({})", say(x)), Ex::Tern(..) => format!("({})", say(x)), _ => say(x) };
+            format!("{} {o} {}", part(a, rank(o)), part(b, rank(o) + i32::from(rank(o) > 1)))
+        }
+        Ex::Un("not", a) => format!("not {}", side(a)),
+        Ex::Un(o, a) => format!("{o}{}", side(a)),
+        Ex::Tern(a, b, c) => format!("{} ? {} : {}", say(a), side(b), side(c)),
+        Ex::Tuple(v) => format!("[{}]", all(v)),
+        Ex::Color | Ex::Block(_) => "…".into(),
+    }
+}
+
+/// watch: the code counts how often each condition was asked and was true (M110.2). Without it the code is what it always was.
+pub fn lower(tree: Vec<St>, version: u32, watch: bool) -> R<Low> {
+    let mut l = Low { version, strategy: false, conf: vec![], vars: vec![], infos: vec![], funs: vec![Fun { name: "main".into(), obj: false, params: vec![], body: vec![], ret: None, key: vec![], stateful: true, looks: false }], calls: vec![], inputs: vec![], plots: vec![], secs: vec![], muts: vec![], drops: vec![], notes: vec![], watch: watch.then(Vec::new),
         defs: HashMap::new(), enums: HashMap::new(), types: HashMap::new(), fields: vec![vec![]], scopes: vec![HashMap::new()], outs: vec![vec![]], parents: vec![], loops: vec![], cur: 0, owner: 0, n: 0, lazy: false, assigned: HashSet::new(), heavy: HashSet::new(), hint: None, line: 0, base_loop: 0, depth0: 1, series: HashMap::new(), busy: vec![], declared: false };
     l.var("broker", Void, 0);
     each(&tree, &mut |_| {}, &mut |s| if let Sk::Assign { to, .. } = &s.k { if let Ex::Name(n) = &to.e { l.assigned.insert(n.clone()); } });
@@ -335,7 +360,7 @@ impl Low {
                 }
                 self.hint = Some(name.clone());
                 let id = self.open(s.line);
-                let e = self.expr(val)?;
+                let e = if first == First::Let { self.cond(val, name)? } else { self.expr(val)? };
                 self.hint = None;
                 self.line = s.line;
                 let e = if *mode == Mode::Varip { self.mark(e, "varip (a value that changes inside the bar)") } else { e };
@@ -387,7 +412,7 @@ impl Low {
                             return Ok(());
                         }
                         let id = self.open(s.line);
-                        let e = self.expr(&val)?;
+                        let e = self.cond(&val, n)?;
                         let e = if self.vars[v].owner != self.owner { self.mark(e, "a function changes a variable outside it") } else { e };
                         let e = if self.version >= 6 && self.vars[v].ty == Bool && e.ty == Na { self.mark(e, NO_BOOL_NA) } else { e };
                         self.set(id, v, e, First::No);
@@ -421,7 +446,7 @@ impl Low {
         match &s.k {
             Sk::If { c, a, b } => {
                 let id = self.open(s.line);
-                let c = self.expr(c)?;
+                let c = self.cond(c, "")?;
                 let c = self.cast(c, &Bool);
                 let a = self.block(id, a, to, |_| Ok(()))?;
                 let b = if let [St { k: Sk::If { .. }, .. }] = &b[..] { self.parents.push(id); self.scopes.push(HashMap::new()); self.outs.push(vec![]); self.control(&b[0], to)?; self.scopes.pop(); self.parents.pop(); self.outs.pop().expect("slot") } else { self.block(id, b, to, |_| Ok(()))? };
@@ -494,6 +519,29 @@ impl Low {
         self.line = old;
         r
     }
+    /// A condition: counted when watching, and where it compares with a value that is not there yet that is told apart. to = the name it is kept in.
+    fn cond(&mut self, x: &X, to: &str) -> R<Exp> {
+        // a bare name was counted where it got its value
+        if self.watch.is_none() || !matches!(x.e, Ex::Bin(..) | Ex::Un(..) | Ex::Call(..)) { return self.expr(x) }
+        let mut pair = None;
+        let mut e = match &x.e {
+            Ex::Bin(op, a, b) if matches!(*op, "<" | ">" | "<=" | ">=" | "==" | "!=") => {
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                if a.ty.num() && b.ty.num() && a.ty != Na && b.ty != Na && !(a.konst && b.konst) {
+                    pair = Some(format!("let (a_, b_) = ({}, {}); ", num(&a), num(&b)));
+                    self.binary(op, Exp { code: "a_".into(), ..a }, Exp { code: "b_".into(), ..b })
+                } else { self.binary(op, a, b) }
+            }
+            _ => self.expr(x)?,
+        };
+        if e.ty != Bool || e.konst { return Ok(e) }      // what never changes is no condition
+        let l = self.watch.as_mut().expect("asked above");
+        l.push((x.line, to.into(), say(x)));
+        e.code = format!("{{ {}let v_ = {}; g.cx.saw({}, {}, v_) }}", pair.as_deref().unwrap_or(""), e.code, l.len() - 1, if pair.is_some() { "na(a_) || na(b_)" } else { "false" });
+        Ok(e)
+    }
+    /// One side of and / or is a condition of its own; a and b and c is one row of three.
+    fn side(&mut self, op: &str, x: &X) -> R<Exp> { if matches!(&x.e, Ex::Bin(o, ..) if *o == op) { self.expr(x) } else { self.cond(x, "") } }
     fn expr_(&mut self, x: &X) -> R<Exp> {
         Ok(match &x.e {
             Ex::Num(v, i) => self.k(if *i { Int } else { Float }, format!("{v:?}")),
@@ -516,6 +564,14 @@ impl Low {
             }
             Ex::Index(a, k) => self.past(a, k)?,
             Ex::Call(f, g, args) => self.call(f, g, args)?,
+            Ex::Bin(op @ ("and" | "or"), a, b) if self.watch.is_some() => {
+                let a = self.side(op, a)?;
+                let was = self.lazy;
+                self.lazy |= self.version >= 6;
+                let b = self.side(op, b);
+                self.lazy = was;
+                self.binary(op, a, b?)
+            }
             Ex::Bin(op, a, b) => { let a = self.expr(a)?; let b = if self.version >= 6 && matches!(*op, "and" | "or") { self.later(b)? } else { self.expr(b)? }; self.binary(op, a, b) }
             Ex::Un(op, a) => {
                 let a = self.expr(a)?;
@@ -593,10 +649,10 @@ impl Low {
         e.d.state.push(("seen".into(), "Seen".into()));
         format!("self.seen.back(g.cx.bar_index, {k})")
     }
-    /// A constant is na too on bars that have no past.
+    /// A constant is na too on bars that have no past, a constant condition false.
     fn past_of_const(&self, x: Exp, k: &Exp) -> Exp {
-        if !matches!(x.ty, Int | Float) || k.konst && k.code.parse() == Ok(0.0) { return x }
-        self.mix(x.ty.clone(), format!("(if lt(g.cx.bar_index, {}) {{ NAN }} else {{ {} }})", num(k), num(&x)), &[&x, k])
+        if !matches!(x.ty, Int | Float | Bool) || k.konst && k.code.parse() == Ok(0.0) { return x }
+        self.mix(x.ty.clone(), if x.ty == Bool { format!("(if lt(g.cx.bar_index, {}) {{ false }} else {{ {} }})", num(k), x.code) } else { format!("(if lt(g.cx.bar_index, {}) {{ NAN }} else {{ {} }})", num(k), num(&x)) }, &[&x, k])
     }
     /// The value of a name k bars ago.
     fn past_of(&mut self, v: usize, k: &Exp) -> R<Exp> {

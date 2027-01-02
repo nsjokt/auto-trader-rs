@@ -92,7 +92,7 @@ pub(crate) const RETIRED: &[&str] = &["capital_glide", "reflection", "madist", "
 /// Switched-on sections no strategy of this build answers to — a strategy file taken out or refused, or a misspelt name. The other engines go on; a position left behind is closed by `retire`.
 pub fn lost(cfg: &Value) -> Vec<String> {
     let known = |k: &str| crate::plugins::SECTIONS.contains(&k) || strategies().iter().any(|s| s.decl.id == k);
-    cfg.as_object().into_iter().flatten().filter(|(k, v)| truthy(&v["enabled"]) && !known(k)).map(|(k, _)| match crate::plugins::refused(k) {
+    cfg.as_object().into_iter().chain(cfg["equity"].as_object()).flatten().filter(|(k, v)| truthy(&v["enabled"]) && !known(k)).map(|(k, _)| match crate::plugins::refused(k) {
         w if w.is_empty() => format!("config {k}: switched on, but there is no such strategy — no file in strategies/ is named {k}"),
         w => format!("config {k}: switched on, but the file is not usable{w}"),
     }).collect()

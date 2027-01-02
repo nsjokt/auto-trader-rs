@@ -36,6 +36,8 @@ impl Reply {
 pub type Post<'a> = &'a dyn Fn(&str, &str, &str) -> Reply;      // (sender's name, level, text)
 
 pub struct Discord { pub url: String }
+/// Discord refuses a sender whose name contains its own (HTTP 400): the alert that its commands cannot be read would never arrive.
+fn name(user: &str) -> String { user.to_lowercase().contains("discord").then(|| "auto_trader".into()).unwrap_or_else(|| user.into()) }
 impl Discord {
     pub fn from_env() -> Option<Discord> {
         let var = |k| std::env::var(k).unwrap_or_default();
@@ -47,12 +49,12 @@ impl Discord {
         let (mark, color, _) = level(lv).unwrap_or(("", 0x95A5A6, false));
         let mut t = redact(&format!("{mark} [{}] {text}", lv.to_uppercase()));
         if t.chars().count() > DESC_MAX { t = t.chars().take(DESC_MAX - 7).collect::<String>() + " …(cut)" }
-        let v = json!({"username": user, "embeds": [{"description": t, "color": color}]});
+        let v = json!({"username": name(user), "embeds": [{"description": t, "color": color}]});
         self.curl(10, &format!("header = \"Content-Type: application/json\"\ndata-raw = {}\n", q(&v.to_string())))
     }
     /// A text (up to 2,000 characters) with one file attached.
     pub fn file(&self, user: &str, text: &str, path: &Path) -> Reply {
-        let v = json!({"username": user, "content": redact(text)});
+        let v = json!({"username": name(user), "content": redact(text)});
         self.curl(30, &format!("form = {}\nform = {}\n", q(&format!("payload_json={};type=application/json", q(&v.to_string()))), q(&format!("file=@{}", q(&path.to_string_lossy())))))
     }
     /// The address is a credential → it goes in on stdin, not as an argument (so the process list does not show it), and is erased from error texts too.

@@ -125,12 +125,10 @@ impl Engine for Directional {
         Ok(())
     }
 
-    /// Even with the disaster stop switched off (0) we look whether prices come.
-    fn held(&self) -> Vec<(String, String)> { self.pos.iter().filter(|_| self.sl_pct <= 0.0).map(|_| (self.inst.id.clone(), self.inst.symbol.clone())).collect() }
+    /// Also with the disaster stop switched off (0): the desk needs the price of what is held, and a quote outage must be seen.
     fn guard_targets(&self) -> Vec<GuardTarget> {
-        if self.sl_pct <= 0.0 { return vec![] }
         self.pos.iter().map(|p| GuardTarget { pid: p.pid.clone(), inst_id: self.inst.id.clone(), symbol: self.inst.symbol.clone(),
-            pos: Pos { side: Side::Long, entry: p.entry, stop: Some(p.entry * (1.0 - self.sl_pct)), take_profit: None, liq_price: None, trail_pct: None, trail_peak: None, entered_at: None, leverage: 1.0 } }).collect()
+            pos: Pos { side: Side::Long, entry: p.entry, stop: (self.sl_pct > 0.0).then(|| p.entry * (1.0 - self.sl_pct)), take_profit: None, liq_price: None, trail_pct: None, trail_peak: None, entered_at: None, leverage: 1.0 } }).collect()
     }
     fn guard_close(&mut self, cx: &mut Ctx, _: &str, reason: Reason) -> Res<()> {
         match reason { Reason::Stop => self.close(cx, "catastrophic_sl"), o => Err(format!("not a watch reason of directional: {o:?}")) }

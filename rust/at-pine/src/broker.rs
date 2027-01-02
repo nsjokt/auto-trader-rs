@@ -64,8 +64,10 @@ impl Broker {
     fn slip(&self, dir: f64) -> f64 { dir * self.c.slip * self.c.tick }
     /// The value on the tick grid. One that is on it already stays as it is (multiplying again changes the last bit, and a fill at the open would differ from the open).
     fn snap(&self, p: f64) -> f64 { let q = (p / self.c.tick).round() * self.c.tick; if (q - p).abs() <= p.abs() * 1e-12 { p } else { q } }
+    /// The price n ticks up, as a file holds it: 10210 × 0.01 is a hair above 102.1, and a bar whose high is exactly the line would miss it. 10210 ÷ 100 is the nearest number there is.
+    fn price(&self, n: f64) -> f64 { let per = (1.0 / self.c.tick).round(); if (per * self.c.tick - 1.0).abs() < 1e-12 { n / per } else { n * self.c.tick } }
     /// A limit to buy or a stop to sell rounds down, a limit to sell or a stop to buy rounds up (within 1e-4 of a tick it is that tick).
-    fn tick(&self, p: f64, up: bool) -> f64 { if na(p) { return N } let n = p / self.c.tick; (if up { (n - 1e-4).ceil() } else { (n + 1e-4).floor() }) * self.c.tick }
+    fn tick(&self, p: f64, up: bool) -> f64 { if na(p) { return N } let n = p / self.c.tick; self.price(if up { (n - 1e-4).ceil() } else { (n + 1e-4).floor() }) }
     fn unit(&self, p: f64) -> f64 { let p = p * self.c.point; match self.c.fee { Fee::Percent => p * (1.0 + self.c.fee_value / 100.0), Fee::Contract => p + self.c.fee_value, Fee::Order => p } }
     /// The money of the default size is rounded to ten significant digits before dividing.
     fn ten(x: f64) -> f64 { if !(x > 0.0) { return x } let s = 10f64.powf(9.0 - x.log10().floor()); (x * s + 0.5).floor() / s }

@@ -280,3 +280,20 @@ fn an_exit_for_everything_leaves_nothing_whatever_the_quantity() {
         x = (x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)) % 1_000_000_000_000 + 2;
     }
 }
+
+/// A line on the tick grid is that very price: a bar whose high or low is exactly the line fills it (102.1 came out as 102.10000000000001, and the stop was missed).
+#[test]
+fn a_line_touched_exactly_is_filled() {
+    for (tick, unit) in [(0.01, 100.0), (0.05, 20.0), (0.0001, 10000.0)] {
+        for n in 1001..6000 {
+            let line = f64::from(n) / unit;      // the price as a file holds it
+            let (flat, hit) = ([line - 9.0 * tick; 4], [line - 9.0 * tick, line, line - 9.0 * tick, line - 9.0 * tick]);
+            let b = play(Conf { tick, ..conf() }, &[flat, hit, flat], |k, b| if k == 0 { b.entry("S", false, N, line, N, "", 0.0) });
+            assert_eq!(b.closed.len() + b.open.len(), 1, "a limit to sell at {line}");
+        }
+    }
+    // The stop comes on its bar and does not turn into the take-profit of the next one
+    let bars = [[100.0; 4], [100.0, 100.5, 99.5, 100.0], [100.0, 102.1, 99.9, 100.5], [100.5, 100.6, 96.0, 96.5]];
+    let b = play(conf(), &bars, |k, b| if k == 0 { b.entry("S", false, N, N, N, "", 0.0); b.exit("X", "S", N, N, [N, 96.66, N, 102.1], FLAT) });
+    assert_eq!(trades(&b), [(-1.0, 1.0, 1.0, 100.0, 2.0, 102.1)]);
+}

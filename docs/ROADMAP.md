@@ -4,6 +4,8 @@ One person's project, built with an AI coding assistant. This page says what was
 
 > Everything so far is paper trading: real prices, simulated orders. **Trading with real money has not been tested.**
 
+![The way here in eight steps, and what is open](img/journey.svg)
+
 ## The way here
 
 | When | What |
@@ -16,18 +18,19 @@ One person's project, built with an AI coding assistant. This page says what was
 | December 29 | This repository opened |
 | December 30 | Markets as plug-ins: daily prices of Korean stocks beside those of the US |
 | January 1, 2027 | Python strategy files, three samples with their returns, every trade of a test on the chart |
+| January 1, 2027 | The judge itself put to the test, and a condition that never came true is named |
 
 ## What we learned
 - **Most ideas fail.** In December 2026, 120 rules went through the tests in four rounds of 30. None was adopted. They were about trend, short moves, what happens inside one-minute bars, and combinations of the better parts of the rounds before.
 - **Profit on average is not enough.** In the first round 28 of the 30 rules made money on average. Almost all of it came from being long in two rising markets.
 - **The backtest has to be the program that trades.** While there were two, their results differed, and it took a full review to find out why.
 - **A test can look like proof and be luck.** So every try for an idea is counted, each try makes the limit stricter, and the last year of prices is opened only once.
+- **Our own judge errs on the side of no.** We let it judge rules whose right answer is known, 1000 tries each on daily prices of Bitcoin and Ether. Useless rules passed in 0 to 0.4% of the tries. A strong trend hidden in the prices was found in only 2 to 11%, depending on the rule. So a pass means something, and a "fail" on two coins is weak evidence against an idea.
 
 That is why so much of this repository is about testing and so little about strategies.
 
 ## Next
-- [ ] **Test the tests.** Feed the judge prices in which there is nothing to find and count how often it says pass. Then hide something in them and count how often it is found.
-- [ ] **Name the dead condition.** When a strategy never trades, say which of its conditions never came true.
+Nothing is scheduled. The paper trades add up, and each is compared with a replay of the same days.
 
 ## Open, not decided
 - Testing strategies on stocks with the same checks as crypto
